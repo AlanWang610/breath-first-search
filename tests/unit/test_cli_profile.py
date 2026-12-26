@@ -116,6 +116,32 @@ def test_a_floor_can_be_raised_from_the_command_line_and_not_lowered() -> None:
     assert load_standing().floors.dry_gap_hard_min == 90.0
 
 
+def test_a_weight_nothing_would_read_is_refused_and_show_says_what_the_others_do() -> None:
+    """It was accepted for every entry and read for surface (scope 8.4, ADR 0132)."""
+    said = _longrun("profile", "set", "stops_tolerance", "2", "--weight", "1")
+    assert "2, weight +1" in said
+    for entry, value in (("sun.hot", "-1"), ("scenery_vs_directness", "1")):
+        refused = _longrun("profile", "set", entry, value, "--weight", "1", code=2)
+        assert "how strongly already" in refused
+    assert "no flag" in _longrun(
+        "profile", "set", "detour_tolerance_pct", "5", "--weight", "1", code=2
+    )
+    refused = _longrun("profile", "set", "water_gap_max_min", "60", "--weight", "-0.5", code=2)
+    assert "never for less" in refused
+    _longrun("profile", "set", "water_gap_max_min", "60", "--weight", "0.5")
+    assert _tool("profile_set")(key="sun", value={"hot": 1}, weight=1)["checked"] is False
+
+    shown = _longrun("profile", "show")
+    assert "once at 0, double at 1, not at all at -1" in shown
+    assert "stops_tolerance: stretches with more stops" in shown and "never less than" in shown
+    assert "Read for surface" not in _longrun("profile", "set", "--help")
+    told = _tool("profile")()
+    entries = told["entries"]
+    assert "double at 1" in told["weights"]
+    assert "more stops" in entries["stops_tolerance"]["weight_means"]
+    assert entries["sun"]["weight_means"] is None
+
+
 # --- say --------------------------------------------------------------------------
 
 

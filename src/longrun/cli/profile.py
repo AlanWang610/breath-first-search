@@ -54,7 +54,7 @@ def show(profile_path: Path | None = _PROFILE) -> None:
     from longrun.core.preferences.remarks import inferred_lines, load_remarks, profile_in_use
     from longrun.core.preferences.standing import load_standing, standing_dir
     from longrun.core.preferences.store import describe_entry
-    from longrun.core.preferences.wording import AXIS_MEANINGS
+    from longrun.core.preferences.wording import AXIS_MEANINGS, WEIGHT_MEANINGS, WEIGHT_SCALE
 
     where = standing_dir(profile_path)
     with _refusals():
@@ -73,6 +73,9 @@ def show(profile_path: Path | None = _PROFILE) -> None:
         typer.echo(f"    you usually start at {curves.habits.typical_start}")
     for line in inferred_lines(profile, only={"pacing"}, noted=True):
         typer.echo(f"    {line}")
+    typer.echo(f"weights (`profile set ... --weight`), how much each counts {WEIGHT_SCALE}:")
+    for key, counted in WEIGHT_MEANINGS.items():
+        typer.echo(f"    {key}: {counted}")
     typer.echo("safety floors (they can be raised, never lowered):")
     for key, value in standing.floors.model_dump().items():
         typer.echo(f"    {key}: {value:g}")
@@ -106,7 +109,10 @@ def set_command(
     key: str = typer.Argument(..., help="An entry, or a part of one: surface, sun.hot."),
     value: str = typer.Argument(..., help="Its value: dirt, 3, true, -0.5."),
     weight: float | None = typer.Option(
-        None, "--weight", help="How strongly, -1 to 1. Read for surface."
+        None,
+        "--weight",
+        help="How much it counts when two lines are compared, -1 to 1: 0 once, 1 double, -1 not at "
+        "all. For surface, how strongly you want it. `profile show` says which entries have one.",
     ),
     profile_path: Path | None = _PROFILE,
 ) -> None:

@@ -319,3 +319,16 @@ def test_a_run_that_grew_names_flagged_ground_only_where_there_is_less_of_it() -
     )
     ferry = got_longer(11_300, 2_300, [], [(500.0, 900.0)])
     assert "goes round" not in ferry and "failed a check or had flagged ground" in ferry
+
+
+def test_the_weight_on_darkness_counts_when_an_hour_is_chosen() -> None:
+    """Scope 8.4's profile weight, where the flags it is about are minutes (ADR 0132)."""
+    rows = [_row("05:00", dark_minutes=2.0), _row("08:00")]
+    dark = [_row("05:00", dark_minutes=40.0), _row("08:00")]
+
+    def hour(rows: list[dict[str, Any]], weight: float) -> int:
+        chosen: int = _pick(rows, darkness_tolerance={"value": False, "weight": weight}).start.hour
+        return chosen
+
+    assert [hour(rows, w) for w in (0.0, 1.0)] == [5, 8]
+    assert [hour(dark, w) for w in (0.0, -1.0)] == [8, 5]

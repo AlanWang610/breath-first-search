@@ -820,3 +820,55 @@ def test_a_way_that_spares_dangerous_road_scores_better_and_says_so(
     assert 90.0 < option.length_delta_m < 900.0
     assert option.hard_ground_delta_m == pytest.approx(-spares_m, abs=1.0)
     assert option.better is better
+
+
+@pytest.mark.parametrize(("weight", "says"), [(0.0, "scores no better"), (1.0, "scores better")])
+def test_other_ways_are_compared_by_the_weights_the_runner_gave(
+    wired: None,
+    stored: Plan,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    weight: float,
+    says: str,
+) -> None:
+    """Scope 8.4's third factor (ADR 0132): the line has a stretch of stops, the way past it a
+    busy road, a little worse. `--weight 1` on stops was saved and changed nothing."""
+    from longrun.core.preferences.store import state_entry
+
+    def flags(name: str, reason: str, severity: float, on_the_line: bool) -> Any:
+        def scorer(route: Any, segments: Any, *_: Any, **__: Any) -> ScorerResult:
+            on_it = max(p.lat for p in route.points) <= LAT + 0.0005
+            flag = Flag(
+                scorer=name,
+                segment_id=segments[0].id,
+                kind=FlagKind.SOFT,
+                tier=Tier.COMFORT,
+                severity=severity,
+                reason_code=reason,
+            )
+            ran = [SegmentMeasurement(segment_id=s.id, values={"x": 1}) for s in segments]
+            return ScorerResult(
+                name=name, flags=[flag] if on_it is on_the_line else [], measurements=ran
+            )
+
+        return scorer
+
+    real = registry.load_scorer
+    stubs = {
+        "stop_density": flags("stop_density", "stops_per_km_above_tolerance", 0.5, True),
+        "segment_hostility": flags("segment_hostility", "lts_3", 0.7, False),
+    }
+    monkeypatch.setattr(
+        registry,
+        "load_scorer",
+        lambda path: next((s for n, s in stubs.items() if registry.SCORERS[n] == path), real(path)),
+    )
+    profile = state_entry(stored.profile, "stops_tolerance", 3, weight)
+    path = tmp_path / "plan.json"
+    path.write_text(
+        stored.model_copy(update={"profile": profile}).model_dump_json(), encoding="utf-8"
+    )
+    args = ["edit", "alternatives", str(path), "--from-m", "900", "--to-m", "1100", "--k", "1"]
+    ran = CliRunner().invoke(cli, [*args, "--fixtures", str(tmp_path), "--out", str(tmp_path)])
+    assert ran.exit_code == 0, ran.output
+    assert says in ran.output

@@ -655,3 +655,118 @@ def test_a_way_left_for_its_length_is_said_to_be_where_nothing_else_is() -> None
     assert left_for_length(_line(TOTAL_M + 400, _road(500.0)), kept, Distance()) is None
     dear = _line(TOTAL_M + 400, _road(200.0))
     assert left_for_length(dear, kept, Distance()) == "longer", "100 m less road for 400 more"
+
+
+# --- the runner's own weight (scope 8.4, ADR 0132) --------------------------------------
+
+
+def _weighed(
+    scorer: str,
+    reason: str,
+    axis: str | None,
+    weight: float = 0.0,
+    *,
+    severity: float = 0.5,
+    kind: FlagKind = FlagKind.SOFT,
+    tier: Tier = Tier.COMFORT,
+    count: int = 1,
+) -> ScorerResult:
+    """One scorer's flags on the first segments, as judged by an entry of this weight."""
+    flags = [
+        _flag(scorer, s.id, tier, kind, severity).model_copy(update={"reason_code": reason})
+        for s in SEGMENTS[:count]
+    ]
+    ran = [SegmentMeasurement(segment_id=s.id, values={}) for s in SEGMENTS]
+    judged = {} if axis is None else {axis: {"value": 1, "weight": weight}}
+    return ScorerResult(name=scorer, flags=flags, measurements=ran, judged_by=judged)
+
+
+_STOPS = ("stop_density", "stops_per_km_above_tolerance", "stops_tolerance")
+_DRY = ("resupply_schedule", "dry_gap_above_tolerance", "water_gap_max_min")
+
+
+def _line_of(label: str, *results: ScorerResult) -> Candidate:
+    return score_candidate(label, results, SEGMENTS, TOTAL_M)
+
+
+@pytest.mark.parametrize(("weight", "times"), [(0.0, 1.0), (1.0, 2.0), (-0.5, 0.5), (-1.0, 0.0)])
+def test_a_soft_flag_counts_by_the_weight_of_the_entry_it_answers_to(
+    weight: float, times: float
+) -> None:
+    made = _line_of("line", _weighed(*_STOPS, weight))
+    assert made.tiers[int(Tier.COMFORT)].weighted_sum == pytest.approx(0.5 * times)
+    assert [r.flag.severity for r in made.ranked] == [0.5], "what was measured is as it was"
+
+
+def test_a_weight_cannot_touch_a_hard_flag_or_take_from_a_safety_matter() -> None:
+    hard = _weighed(*_DRY, -1.0, kind=FlagKind.HARD, tier=Tier.PHYSIOLOGICAL)
+    assert _line_of("line", hard).tier_key()[2:4] == (1.0, 0.5)
+    double = _weighed(*_DRY, 1.0, kind=FlagKind.HARD, tier=Tier.PHYSIOLOGICAL)
+    assert _line_of("line", double).tier_key()[2:4] == (1.0, 0.5)
+    # A file kept by hand can hold what `profile set` refuses.
+    less, more = (
+        _line_of("line", _weighed(*_DRY, w, tier=Tier.PHYSIOLOGICAL)).tier_key()[3] for w in (-1, 1)
+    )
+    assert (less, more) == (0.5, 1.0)
+
+
+def test_a_strength_that_is_in_the_severity_is_not_counted_again() -> None:
+    for scorer, reason, axis in (
+        ("surface_profile", "sustained_unpaved", "surface"),
+        ("sun_exposure", "exposed_against_preference", "sun"),
+        ("scenery", "street_against_preference", "scenery_vs_directness"),
+        ("grade", "hilly_against_preference", "grade"),
+        ("segment_hostility", "place_note", "traffic_tolerance"),
+    ):
+        made = _line_of("line", _weighed(scorer, reason, axis, 1.0))
+        assert made.tiers[int(Tier.COMFORT)].weighted_sum == 0.5, scorer
+
+
+def test_a_weight_decides_between_two_lines_and_what_is_taken() -> None:
+    """Stops on one, a dark stretch on the other: which is better is the runner's to say."""
+
+    def lines(stops: float) -> tuple[Candidate, Candidate]:
+        dark = ("lighting", "unlit_in_darkness", "darkness_tolerance")
+        with_stops = _line_of("line", _weighed(*_STOPS, stops), _weighed(*dark, count=0))
+        with_dark = _line_of(
+            "way", _weighed(*_STOPS, stops, count=0), _weighed(*dark, severity=0.7)
+        )
+        return with_stops, with_dark
+
+    line, way = lines(0.0)
+    assert not gains(way, line) and gains(line, way)
+    assert arbitrate([line, way], segment_id="s").winner == "line"
+    line, way = lines(1.0)
+    assert gains(way, line) and not gains(line, way)
+    assert arbitrate([line, way], segment_id="s").winner == "way"
+    assert best_of([line, way], Distance()).label == "way"
+
+
+def test_a_flag_that_counts_for_nothing_makes_no_way_better() -> None:
+    """Two stops fewer and a few metres more: the metres alone lower every flag before them."""
+    other = _weighed("lighting", "unlit_in_darkness", "darkness_tolerance", count=9)
+    line = score_candidate("line", [_weighed(*_STOPS, -1.0, count=3), other], SEGMENTS, TOTAL_M)
+    way = score_candidate("way", [_weighed(*_STOPS, -1.0), other], SEGMENTS, TOTAL_M + 261)
+    assert way.length_m > line.length_m and not gains(way, line)
+    counted = [_weighed(*_STOPS, 0.0, count=n) for n in (3, 1)]
+    line, way = (_line_of(str(i), each, other) for i, each in enumerate(counted))
+    assert gains(way, line), "it would be, if stops counted"
+    # They are listed for all that, last (scope 8.4: what is left is always listed).
+    results = [_weighed(*_STOPS, -1.0, severity=0.9), _weighed("scenery", "x", None, severity=0.1)]
+    assert [f.scorer for f in residual_flags(results, SEGMENTS, TOTAL_M)] == [
+        "scenery",
+        "stop_density",
+    ]
+
+
+def test_every_entry_has_a_weight_that_counts_or_says_why_it_has_none() -> None:
+    from longrun.core.plan.weighting import ANSWERS_TO
+    from longrun.core.preferences.store import STATABLE
+    from longrun.core.preferences.wording import NO_WEIGHT, WEIGHT_MEANINGS
+    from longrun.core.scorers.rests_on import RESTS_ON
+
+    assert set(WEIGHT_MEANINGS) | set(NO_WEIGHT) == set(STATABLE)
+    assert not set(WEIGHT_MEANINGS) & set(NO_WEIGHT)
+    assert set(ANSWERS_TO.values()) == set(WEIGHT_MEANINGS) - {"surface"}
+    for (scorer, _), axis in ANSWERS_TO.items():
+        assert axis in RESTS_ON[scorer], "or the result would not hold the weight"

@@ -21,4 +21,28 @@ AXIS_MEANINGS: dict[str, str] = {
     "scenery_vs_directness": "+1 seeks paths over streets, -1 the shortest way",
 }
 
-__all__ = ["AXIS_MEANINGS"]
+#: What counts for more or less by an entry's `weight`, for each that has one (ADR 0132), and by
+#: how much. `core.plan.weighting` does it, and for surface the router and the scorer.
+WEIGHT_SCALE = "when two lines are compared: once at 0, double at 1, not at all at -1"
+WEIGHT_MEANINGS: dict[str, str] = {
+    "water_gap_max_min": "dry stretches past this, never less than once",
+    "toilet_gap_max_min": "stretches past this",
+    "carry_capacity_ml": "dry stretches past what you carry, never less than once",
+    "traffic_tolerance": "roads busier than this, short of the highest level",
+    "surface": "how strongly you want it; below 0 avoids it",
+    "grade": "climbs and descents past the limits; hills have their own number",
+    "stops_tolerance": "stretches with more stops than this",
+    "darkness_tolerance": "unlit stretches in the dark",
+}
+
+#: Why the other entries have none.
+NO_WEIGHT: dict[str, str] = {
+    "sun": "cool and hot are how strongly already",
+    "detour_tolerance_pct": "it is a limit on the length, and raises no flag",
+    "scenery_vs_directness": "its value is how strongly already",
+}
+
+#: Entries whose flags are about water, which may count for more and never for less.
+WEIGHT_ONLY_ADDS = ("water_gap_max_min", "carry_capacity_ml")
+
+__all__ = ["AXIS_MEANINGS", "NO_WEIGHT", "WEIGHT_MEANINGS", "WEIGHT_ONLY_ADDS", "WEIGHT_SCALE"]

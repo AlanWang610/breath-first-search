@@ -25,7 +25,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.preferences.remarks import inferred_lines, profile_in_use
         from longrun.core.preferences.standing import load_standing
         from longrun.core.preferences.store import describe_entry
-        from longrun.core.preferences.wording import AXIS_MEANINGS
+        from longrun.core.preferences.wording import AXIS_MEANINGS, WEIGHT_MEANINGS, WEIGHT_SCALE
 
         held = profile_in_use()
         standing = load_standing()
@@ -36,9 +36,11 @@ def register(server: Any, settings: ToolSettings) -> None:
                     **getattr(held, key).model_dump(mode="json"),
                     "text": describe_entry(getattr(held, key)),
                     "meaning": meaning,
+                    "weight_means": WEIGHT_MEANINGS.get(key),
                 }
                 for key, meaning in AXIS_MEANINGS.items()
             },
+            "weights": f"How much each counts {WEIGHT_SCALE}.",
             "pacing_from": held.pacing.value.provenance,
             "inferred_from_remarks": inferred_lines(held),
             "noted_from_remarks": [
@@ -56,8 +58,9 @@ def register(server: Any, settings: ToolSettings) -> None:
     @server.tool(
         name="profile_set",
         description=(
-            "Scope 6.3: set one profile entry as stated. Answers what would change; writes "
-            "only with confirmed=true, after the runner has said yes to that change."
+            "Scope 6.3: set one profile entry as stated. `weight`, -1 to 1, is how much going past "
+            "it counts between two lines (`profile` says for which entries). Answers what would "
+            "change; writes only with confirmed=true, after the runner has said yes to that change."
         ),
     )
     def profile_set(

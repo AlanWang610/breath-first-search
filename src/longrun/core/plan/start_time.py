@@ -29,6 +29,7 @@ from longrun.core.models.plan import StartChoice
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.models.request import TimeConstraints, TimeWindow
 from longrun.core.plan.constraints import overruns_min
+from longrun.core.plan.weighting import profile_factor
 from longrun.core.preferences.floors import WBGT_HARD_C
 
 #: Scope 8.3's soft heat line. Below it one start is not cooler in any way that matters.
@@ -168,6 +169,7 @@ def _key(
     peak = row.get("peak_wbgt_c")
     heat = 0.0 if peak is None else float(peak)
     dark = 0.0 if profile.darkness_tolerance.value else float(row.get("dark_minutes") or 0.0)
+    dark *= profile_factor(profile.darkness_tolerance.weight)
     sunlit = float(row.get("sunlit_fraction") or 0.0)
     sun = round(-_sun_sign(row, profile) * sunlit, 2)
     return (

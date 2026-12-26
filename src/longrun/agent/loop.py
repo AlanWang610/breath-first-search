@@ -1032,6 +1032,8 @@ def _next_stretch(pad: Scratchpad, search: _Search) -> _Stretch | None:
         at = index_of.get(flag.segment_id)
         if at is None or flag.scorer in NOT_A_DETOURS_BUSINESS:
             continue
+        if item.weighted == 0.0 < flag.severity:  # the runner has it count for nothing
+            continue
         segment = pad.segments[at]
         middle = segment.cum_start_m + segment.length_m / 2
         if search.has_tried(middle, shut=_is_shut(flag)):

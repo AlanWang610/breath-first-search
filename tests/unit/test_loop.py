@@ -954,6 +954,59 @@ def test_the_imagery_step_is_reported_rather_than_skipped(tmp_path: Path, improv
 # --- what a round may not touch, and where it goes next ------------------------
 
 
+@pytest.mark.parametrize(("weight", "rounds"), [(None, 0), (1.0, 1)])
+def test_a_round_takes_the_way_the_runners_weights_are_for(
+    tmp_path: Path, weight: float | None, rounds: int
+) -> None:
+    """A weight was accepted, saved and read by nothing but surface (ADR 0132)."""
+    from longrun.core.scorers.rests_on import judged_by
+
+    def one(name: str, reason: str, severity: float, segment_id: str, ctx: Any) -> ScorerResult:
+        flag = _flag(segment_id, severity).model_copy(
+            update={"scorer": name, "reason_code": reason}
+        )
+        held = judged_by(name, ctx.profile, ctx.standing)
+        ran = [SegmentMeasurement(segment_id=segment_id, values={"x": 1})]
+        flags = [flag] if severity else []
+        return ScorerResult(name=name, flags=flags, measurements=ran, judged_by=held)
+
+    def fake(route: Route, request: Any, ctx: Any, **kwargs: Any) -> ScoredRoute:
+        segments = segment_route(route, max_len_m=1000.0)
+        moved = any(abs(p.lat - STREET) > 1e-9 for p in route.points)
+        stops, dark = (0.0, 0.7) if moved else (0.5, 0.0)
+        at = segments[5].id
+        results = [
+            one("stop_density", "stops_per_km_above_tolerance", stops, at, ctx),
+            one("lighting", "unlit_in_darkness", dark, segments[2].id, ctx),
+        ]
+        return replace(_scored(route, []), results=results)
+
+    request = _request()
+    if weight is not None:
+        given = {"stops_tolerance": {"value": 3.0, "weight": weight}}
+        request = request.model_copy(update={"overrides": given})
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(loop, "score_once", fake)
+        outcome = plan_route(
+            request, _ctx(tmp_path), start_at=START, route=_route(), router=StubRouter()
+        )
+    assert outcome.scratchpad.round == rounds
+
+
+def test_a_flag_that_counts_for_nothing_gets_no_round(tmp_path: Path, improving: None) -> None:
+    """At -1 a stretch is listed and not worked on: no way round it could be better for it."""
+    from longrun.core.plan import weighting
+
+    router = StubRouter()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(weighting, "profile_weight", lambda *_: 0.0)
+        outcome = plan_route(
+            _request(), _ctx(tmp_path), start_at=START, route=_route(), router=router
+        )
+    assert router.asked == 0
+    assert outcome.plan is not None and outcome.plan.residual_flags
+
+
 def test_the_loop_moves_on_from_a_segment_it_cannot_fix(tmp_path: Path) -> None:
     """Scope 8.1 step 6 says "for each". The loop stopped at the first stretch with no
     better line, so one unfixable flag hid every fixable one behind it."""

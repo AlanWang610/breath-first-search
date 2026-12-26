@@ -42,7 +42,7 @@ from longrun.core.models.plan import (
 )
 from longrun.core.plan.diff import not_compared, score_deltas
 from longrun.core.plan.lengths import hard_ground, metres
-from longrun.core.plan.weighting import weighted_severity
+from longrun.core.plan.weighting import as_counted, weighted_severity
 
 #: Within a tier, two candidates closer than this in weighted severity are a close call
 #: rather than a win: still settled by the tier key, and recorded so the sheet can say so
@@ -58,7 +58,7 @@ _TIERS = (Tier.SAFETY, Tier.PHYSIOLOGICAL, Tier.COMFORT)
 
 
 class RankedFlag(BaseModel):
-    """A flag with the position weighting applied, ready to sort."""
+    """A flag with the position and the runner's own weight applied, ready to sort."""
 
     flag: Flag
     fraction: float = Field(ge=0.0, le=1.0)
@@ -166,7 +166,7 @@ def rank_flags(
                 RankedFlag(
                     flag=flag,
                     fraction=fraction,
-                    weighted=weighted_severity(flag, fraction),
+                    weighted=weighted_severity(flag, fraction, result.judged_by),
                 )
             )
 
@@ -339,13 +339,17 @@ def _without_worse(
 
 def _flags_apart(way: Candidate, line: Candidate, tier: Tier) -> list[ScoreDelta]:
     """What a sheet would say of the flags of one tier: `way` less `line`."""
-    said = worth_saying(score_deltas(line.results, way.results))
-    return [each for each in said if each.tier == tier]
+    return [each for each in worth_saying(_moved(line, way)) if each.tier == tier]
+
+
+def _moved(kept: Candidate, other: Candidate) -> list[ScoreDelta]:
+    """What `other` flags differently from `kept`, each flag as much as the runner has it count."""
+    return score_deltas(as_counted(kept.results), as_counted(other.results))
 
 
 def _milder(way: Candidate, line: Candidate, tier: Tier) -> bool:
     """Whether every scorer of the tier that tells them apart is for `way`."""
-    moved = [d for d in score_deltas(line.results, way.results) if d.tier == tier]
+    moved = [d for d in _moved(line, way) if d.tier == tier]
     return bool(worth_saying(moved)) and all(max(d.hard, d.soft, d.severity) <= 0 for d in moved)
 
 
@@ -357,7 +361,7 @@ def _spares_road(way: Candidate, line: Candidate, tier: Tier) -> bool:
 def _nothing_against(way: Candidate, line: Candidate) -> bool:
     if not_compared(line.results, way.results):
         return False
-    said = worth_saying(score_deltas(line.results, way.results))
+    said = worth_saying(_moved(line, way))
     return all(max(d.hard, d.soft) <= 0 and d.severity < TOO_SMALL_TO_SAY for d in said) and all(
         way.hard_m(tier) - line.hard_m(tier) <= ALIKE_M for tier in _TIERS
     )
@@ -425,7 +429,7 @@ def left_for_length(
     other: Candidate, kept: Candidate, distance: Distance
 ) -> Literal["distance", "longer"] | None:
     """Why `other` was left for `kept`, where its length is all there is against it."""
-    said = worth_saying(score_deltas(kept.results, other.results))
+    said = worth_saying(_moved(kept, other))
     if any(max(d.hard, d.soft, d.severity) > 0 for d in said) or ground_to_say_m(other, kept) > 0:
         return None
     if abs(other.length_m - kept.length_m) <= ALIKE_M:
