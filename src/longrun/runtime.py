@@ -373,13 +373,26 @@ def live_transit(cache: Any, budget: Budget | None = None, *, offline: bool = Fa
 
     The one clock here that is not the plan's: whether an agency's feed can say anything about
     a run depends on when the plan is made. `core/` reads no clock, so it is handed one.
+
+    It is read once, at the first question. The feeds' answers are kept by the minute, so a plan
+    of three minutes asked each of them up to four times and had to be made again in the same
+    four; and its boards were of different moments.
     """
     from longrun.core.data.realtime import LiveTransit
 
-    return LiveTransit(cache, budget, offline=offline, now=lambda: datetime.now(UTC))
+    read: list[datetime] = []
+
+    def moment() -> datetime:
+        if not read:
+            now = datetime.now(UTC).isoformat()
+            said = now if budget is None else budget.decided("live now", now)
+            read.append(datetime.fromisoformat(said))
+        return read[0]
+
+    return LiveTransit(cache, budget, offline=offline, now=moment)
 
 
-def plan_extractor(*, search: bool = False) -> Any:
+def plan_extractor(*, search: bool = False, budget: Budget | None = None) -> Any:
     """The tier-4 extractor a plan asks, and a cassette recording asks the same one (M22.11).
 
     Built here because this is the one layer that may see both halves: the page book, the

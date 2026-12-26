@@ -15,12 +15,14 @@ import pytest
 
 from longrun.core.data.cache import SqliteCache
 from longrun.core.data.realtime import (
+    NOT_ASKED,
     LiveTransit,
     NotAFeed,
     alerts_during,
     decode_alerts,
     decode_trips,
 )
+from longrun.core.data.replay import Tape
 from longrun.core.data.timetable import (
     SLICE_FILE,
     FileTimetable,
@@ -31,6 +33,8 @@ from longrun.core.data.timetable import (
     write_slice,
 )
 from longrun.core.models.context import Budget
+from longrun.core.models.measurement import ScorerResult
+from longrun.core.scorers.transit import LIVE_SOURCE, TIMETABLE_SOURCE, record_departures
 
 #: Saturday 2026-09-12, 18:20 in California.
 NOW = datetime(2026, 9, 13, 1, 20, tzinfo=UTC)
@@ -201,6 +205,70 @@ def test_offline_asks_for_nothing_live(tmp_path: Path) -> None:
     agency = _Agency()
     board = _board(tmp_path, agency, offline=True)
     assert agency.asked == [] and board.checked and board.live_reason is None
+
+
+def test_a_plan_made_again_offline_has_the_live_departures_it_had(tmp_path: Path) -> None:
+    """They were left out, so a stop that was closed that evening was served in the replay, and
+    the way out of the run went by it (ADR 0116)."""
+    skipped = _update("A", _field(4, "P1") + _field(5, 1))
+    agency = _Agency(
+        trips=_feed(skipped, _update("B", _stop("P1", delay=300))),
+        alerts=_feed(_alert("Trains are not stopping at Embarcadero tonight", stop="P1")),
+    )
+    write_slice(_slice(), tmp_path / SLICE_FILE)
+
+    def board(cache: SqliteCache) -> Any:
+        live = LiveTransit(cache, Budget(), now=lambda: NOW, get=agency)
+        return FileTimetable(tmp_path, live=live).board("t:P1", HERE, utc_offset_hours=OFFSET)
+
+    with SqliteCache(tmp_path / "c.sqlite") as cache:
+        cache.tape = Tape()
+        made, kept = board(cache), cache.tape.to_keep()
+    asked = list(agency.asked)
+    assert made.live_at == NOW and made.cancelled and made.alerts
+    with SqliteCache(tmp_path / "c.sqlite", offline=True) as cache:
+        cache.own, cache.tape = True, Tape(kept)
+        assert board(cache) == made
+        assert cache.tape.missing is None and agency.asked == asked
+        # With no plan to follow, nobody was asked, and that is not the same as no news.
+        cache.tape = None
+        alone = board(cache)
+    assert alone.live_reason == NOT_ASKED and alone.alerts == [] and alone.cancelled == []
+
+
+@pytest.mark.parametrize(
+    ("own", "now", "says"),
+    [(True, NOW, True), (False, NOW, False), (True, NOW - timedelta(days=30), False)],
+    ids=["own", "recording", "too far ahead"],
+)
+def test_offline_the_sheet_says_nobody_was_asked_for_live_alerts(
+    tmp_path: Path, own: bool, now: datetime, says: bool
+) -> None:
+    write_slice(_slice(), tmp_path / SLICE_FILE)
+    with SqliteCache(offline=True) as cache:
+        cache.own = own
+        live = LiveTransit(cache, Budget(), now=lambda: now, get=_Agency())
+        board = FileTimetable(tmp_path, live=live).board("t:P1", HERE, utc_offset_hours=OFFSET)
+    result = ScorerResult(name="transit_access", version="1", departures=[board])
+    record_departures(result, "departures")
+    read = [entry for entry in result.coverage if entry.source == TIMETABLE_SOURCE]
+    live_ones = [entry for entry in result.coverage if entry.source == LIVE_SOURCE]
+    assert [entry.checked for entry in read] == [True], "the timetable itself was read"
+    assert NOT_ASKED not in str(read[0].reason)
+    assert [(e.checked, e.reason) for e in live_ones] == ([(False, NOT_ASKED)] if says else [])
+
+
+def test_one_plan_is_of_one_moment(tmp_path: Path) -> None:
+    """The feeds' answers are kept by the minute, and a plan is three of them."""
+    from longrun.runtime import live_transit
+
+    budget = Budget(tape=Tape())
+    live = live_transit(SqliteCache(), budget)
+    first = live.now()
+    assert live.now() == first
+    assert budget.tape is not None
+    again = live_transit(SqliteCache(offline=True), Budget(tape=Tape(budget.tape.to_keep())))
+    assert again.now() == first
 
 
 def test_one_plan_asks_a_feed_once_a_minute(tmp_path: Path) -> None:

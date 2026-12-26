@@ -640,6 +640,8 @@ def _amend(
     # Asked about every stop and route in the slice rather than this board's, so a plan's
     # dozen boards are one request and one cache entry.
     said: dict[str, Any] = {}
+    if feed.realtime_trips or feed.realtime_alerts:
+        said = {"live_reason": why} if (why := live.unasked(arrive)) else {}
     if feed.realtime_trips is not None and live.predicts(arrive):
         if not index.slice.trips:
             said["live_reason"] = "the frozen timetable names no trips; freeze it again"
