@@ -27,8 +27,9 @@ from longrun.core.models.measurement import (
     SegmentMeasurement,
     Tier,
 )
+from longrun.core.models.plan import Manifest
 from longrun.core.models.request import PlanRequest
-from longrun.core.plan.pipeline import ScoredRoute, score_once
+from longrun.core.plan.pipeline import ScoredRoute, score_late, score_once
 from longrun.core.scorers import registry
 from longrun.core.scorers.base import NOT_NEEDED, left_early, unavailable
 from longrun.core.scorers.evidence import ALL_ALONG
@@ -202,3 +203,33 @@ def test_a_line_that_is_out_after_the_safety_scorers_is_asked_nothing_more(
     assert asked == set(registry.SAFETY_FIRST) & set(reasons)
     assert ctx.budget.degradation == [], "it is not the plan that ran out"
     assert not whole.cut and whole.results == plain.results and whole.verify == plain.verify
+
+
+def test_what_a_way_is_spared_is_asked_of_the_line_that_is_kept(tmp_path: Path) -> None:
+    line = _route(n=40)
+    request = PlanRequest(mode="repair", date=START.date(), start_time=START.time())
+    ctx = _ctx(tmp_path)
+    name = "start_time_optimizer"
+    another = ScorerResult(
+        name=name,
+        coverage=[CoverageEntry(source="another line's", kind="sweep", checked=True)],
+    )
+    way = score_once(line, request, ctx, start_at=START, stand_ins={name: another})
+    plain = score_once(line, request, _ctx(tmp_path), start_at=START)
+    said = {r.name: r for r in way.results}
+
+    assert way.waiting and said[name] is another
+    assert "another line's" not in {entry.source for entry in way.coverage.entries}
+    assert [r for r in way.results if r.name != name] == [
+        r for r in plain.results if r.name != name
+    ]
+
+    manifest = Manifest()
+    kept = score_late(way, ctx, manifest)
+    assert not kept.waiting and kept.results == plain.results
+    assert [call.tool for call in manifest.tool_calls] == [name]
+
+    def order(entry: CoverageEntry) -> str:
+        return entry.model_dump_json()
+
+    assert sorted(kept.coverage.entries, key=order) == sorted(plain.coverage.entries, key=order)

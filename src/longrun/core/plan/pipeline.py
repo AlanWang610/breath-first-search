@@ -50,7 +50,7 @@ from longrun.core.plan.warnings import (
     of_the_checks,
     told_apart,
 )
-from longrun.core.scorers.registry import run_scorers
+from longrun.core.scorers.registry import NO_STAND_INS, run_late, run_scorers
 from longrun.core.verify.checks import gap_indices
 from longrun.core.verify.runner import gpx_verify
 
@@ -84,6 +84,8 @@ class ScoredRoute:
     coverage: CoverageManifest = field(default_factory=CoverageManifest)
     #: Only the safety scorers were asked, because `enough` was known then (ADR 0129).
     cut: bool = False
+    #: Its `registry.LATE` results are the line's it was weighed against (`score_late`).
+    waiting: bool = False
 
 
 def score_once(
@@ -103,6 +105,7 @@ def score_once(
     elevations: list[float | None] | None = None,
     ways: RouteWays | None = None,
     enough: Callable[[ScoredRoute], bool] | None = None,
+    stand_ins: Mapping[str, ScorerResult] = NO_STAND_INS,
 ) -> ScoredRoute:
     """Score a route once against an open context.
 
@@ -144,6 +147,7 @@ def score_once(
     `enough` is handed the line as the safety scorers and the checks have it. Every check reads
     those scorers and the line itself, so they are what they would be at the end. Where it says
     that this settles the line, nothing more is scored and the result is marked `cut`.
+    `stand_ins` are `run_scorers`'s, and mark it `waiting`: `score_late` has the rest to do.
     """
     outer = ctx.coverage
     ctx.coverage = CoverageManifest()
@@ -167,6 +171,7 @@ def score_once(
             elevations=elevations,
             ways=ways,
             enough=enough,
+            stand_ins=stand_ins,
         )
         if manifest is not None:
             # The cache logs every external call; the manifest wants the ones this pass
@@ -197,6 +202,7 @@ def _score_pass(
     elevations: list[float | None] | None = None,
     ways: RouteWays | None = None,
     enough: Callable[[ScoredRoute], bool] | None = None,
+    stand_ins: Mapping[str, ScorerResult] = NO_STAND_INS,
 ) -> ScoredRoute:
     """The pass itself, with `ctx.coverage` already scoped to it by `score_once`."""
     # Repair mode has no router by design (scope 6.1), so it snaps geometrically instead;
@@ -286,6 +292,7 @@ def _score_pass(
             verify=report,
             caveats=list(eta_vector.caveats),
             cut=cut,
+            waiting=bool(stand_ins) and not cut,
         )
 
     cut = False
@@ -307,6 +314,7 @@ def _score_pass(
         carried_route=carried_route,
         carried_segments=carried_segments,
         enough=None if enough is None else settled,
+        stand_ins=stand_ins,
     )
 
     limits = time_constraint_result(request.time_constraints, eta_vector.etas, start_of(route))
@@ -317,6 +325,19 @@ def _score_pass(
     if manifest is not None:
         record_spend(manifest, ctx.budget)
     return scored
+
+
+def score_late(scored: ScoredRoute, ctx: ScorerContext, manifest: Manifest) -> ScoredRoute:
+    """A line that is kept, with what `score_once` was spared of it."""
+    outer, ctx.coverage = ctx.coverage, scored.coverage
+    ctx.worked_out = WorkedOut(scored.route)
+    try:
+        results = run_late(
+            scored.results, scored.route, scored.segments, ctx, scored.etas, manifest
+        )
+    finally:
+        ctx.coverage, ctx.worked_out = outer, None
+    return replace(scored, results=results, waiting=False)
 
 
 #: Which scorer's copy of a duplicated waypoint to keep. `services_along` and

@@ -16,8 +16,9 @@ from __future__ import annotations
 import importlib
 import inspect
 import time
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import datetime
+from types import MappingProxyType
 from typing import Any, cast
 
 from longrun.core.data.offline import dated, given_when
@@ -332,6 +333,58 @@ def _check_only(only: Collection[str]) -> None:
         )
 
 
+def _measured(
+    name: str,
+    func: Any,
+    route: Any,
+    segments: list[Any],
+    ctx: ScorerContext,
+    etas: list[datetime],
+    prior: list[ScorerResult],
+) -> ScorerResult:
+    try:
+        fresh = _call(func, route, segments, ctx, etas, prior)
+        if fresh.measurements or fresh.flags:
+            # Before what is kept is added: that was judged by what it says it was.
+            fresh.judged_by = judged_by(name, ctx.profile, ctx.standing)
+        return attributed(fresh, segments)
+    except Exception as exc:  # a scorer must never take the whole plan down
+        return unavailable(name, f"scorer failed: {type(exc).__name__}: {exc}")
+
+
+#: The scorers that a way round may be weighed without: they raise no flag, and nothing reads
+#: them but the sheet and the choice of a start in a window. On a long line the sweep of start
+#: times was a sixth of a pass (ADR 0129).
+LATE = frozenset({"start_time_optimizer"})
+
+NO_STAND_INS: Mapping[str, ScorerResult] = MappingProxyType({})
+
+
+def run_late(
+    results: Sequence[ScorerResult],
+    route: Any,
+    segments: list[Any],
+    ctx: ScorerContext,
+    etas: list[datetime],
+    manifest: Manifest,
+) -> list[ScorerResult]:
+    """`results` with the `LATE` scorers' own, where another line's stood in for them."""
+    given = given_when(ctx)
+    out = []
+    for result in results:
+        if result.name in LATE:
+            started = time.perf_counter()
+            func = load_scorer(SCORERS[result.name])
+            result = _measured(result.name, func, route, segments, ctx, etas, list(results))
+            result.coverage = [dated(entry, given) for entry in result.coverage]
+            elapsed_s = time.perf_counter() - started
+            manifest.record(ToolCall(tool=result.name, elapsed_s=elapsed_s))
+            for entry in result.coverage:
+                ctx.coverage.record(entry)
+        out.append(result)
+    return out
+
+
 def run_scorers(
     route: Any,
     segments: list[Any],
@@ -345,6 +398,7 @@ def run_scorers(
     carried_route: Any = None,
     carried_segments: Sequence[Any] | None = None,
     enough: Callable[[list[ScorerResult]], bool] | None = None,
+    stand_ins: Mapping[str, ScorerResult] = NO_STAND_INS,
 ) -> list[ScorerResult]:
     """Run every scorer that exists; report every one that does not.
 
@@ -379,6 +433,9 @@ def run_scorers(
 
     `enough` is asked once, of the safety scorers' results when all of them are in. Where it says
     that no more need be known of this line, the rest are not run and say so (ADR 0129).
+
+    `stand_ins` are another line's results that are used here as they are, for scorers that are
+    asked of this one only if it is kept (`run_late`).
     """
     if only is not None:
         _check_only(only)
@@ -436,6 +493,9 @@ def run_scorers(
             # Nothing of an earlier pass is kept in its place either: nobody looked.
             results.append(unavailable(name, NOT_NEEDED))
             continue
+        if name in stand_ins:
+            results.append(stand_ins[name])
+            continue
         # Above the deadline check, deliberately: a carried scorer costs no latency, so an
         # exhausted budget must not convert it into "not scored". That would take a result
         # the pass already had and throw it away for want of time it never spent.
@@ -467,14 +527,7 @@ def run_scorers(
             results.append(unavailable(name, "scorer not implemented yet"))
             continue
         started = time.perf_counter()
-        try:
-            fresh = _call(func, route, segments, ctx, etas, _prior(name, results))
-            if fresh.measurements or fresh.flags:
-                # Before what is kept is added: that was judged by what it says it was.
-                fresh.judged_by = judged_by(name, ctx.profile, ctx.standing)
-            fresh = attributed(fresh, segments)
-        except Exception as exc:  # a scorer must never take the whole plan down
-            fresh = unavailable(name, f"scorer failed: {type(exc).__name__}: {exc}")
+        fresh = _measured(name, func, route, segments, ctx, etas, _prior(name, results))
         results.append(settle(name, fresh))
         if manifest is not None:
             manifest.record(ToolCall(tool=name, elapsed_s=time.perf_counter() - started))
@@ -487,6 +540,8 @@ def run_scorers(
     # Every answer of the plan so far, and not one scorer's: adapters are asked once for all.
     given = given_when(ctx)
     for result in results:
+        if result.name in stand_ins:
+            continue
         mine = said.get(result.name)
         if mine is not None and given:
             # On the result as well, which a later refresh may bring along as it is. What was kept
@@ -499,6 +554,7 @@ def run_scorers(
 
 
 __all__ = [
+    "LATE",
     "NOT_YET_IMPLEMENTED",
     "PRIOR_DEPENDENCIES",
     "SCORERS",
@@ -508,5 +564,6 @@ __all__ = [
     "carry",
     "closure",
     "load_scorer",
+    "run_late",
     "run_scorers",
 ]
