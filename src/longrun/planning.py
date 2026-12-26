@@ -23,15 +23,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, args_hash, peek
-from longrun.core.data.replay import VERSION, Tape
+from longrun.core.data.replay import VERSION, Tape, again, described
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints, TimeWindow
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
 from longrun.core.plan.warnings import closed_first, next_day
-from longrun.core.routing.base import NoRouteError, RouterUnavailable
-from longrun.core.routing.cached import stood_in
+from longrun.core.routing.base import NoRouteError, RouterUnavailable, RoutingError
+from longrun.core.routing.cached import ROUTE_TOOL, stood_in
 from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 from longrun.core.scorers.evidence import unanswered
 from longrun.regions.placing import PART, Match, Named, fit
@@ -843,7 +843,8 @@ def run_plan(
 
     Offline, from a runner's own cache, this is the plan the same request made online: what its
     clock and its refusals decided is followed (`data.replay`). Where that cannot be done the plan
-    fails with a `CacheMiss` that says why, and never comes out as another line (ADR 0116).
+    fails with a `CacheMiss` that says why, and never comes out as another line (ADR 0116). One
+    that failed online fails with what stopped it then.
     """
     from longrun.runtime import is_dated, is_replay
 
@@ -871,6 +872,10 @@ def run_plan(
             report=report,
             tape=tape,
         )
+    except (RoutingError, BudgetExceeded) as exc:
+        if tape is not None:
+            _keep_failure(cache, tape, exc, given)
+        raise
     finally:
         cache.tape = budget.tape = None
 
@@ -944,14 +949,19 @@ def _run_plan(
     own = is_dated(cache, where.root, offline)
     if offline and own:
         tape, why = _plan_to_follow(cache, plan_args, placed, where, given)
+        if tape is not None and (failed := tape["failed"]) is not None:
+            report(f"offline: at {tape.made_at:%Y-%m-%d %H:%M} UTC this plan could not be made")
+            raise again(failed)
         if tape is not None:
             unrouted = tape["unrouted"]
             chosen = None if unrouted is not None else chosen
-        elif route is None:
+        elif route is None or (chosen is not None and _was_drawn(cache, placed)):
             raise _cannot_follow(plan_args, why)
         elif chosen is not None:
-            # The runner's own line is here, and scoring it needs no plan to have been made.
+            # The runner's own line is here, and nobody ever saw a better one made of it.
             chosen, unrouted = None, f"offline, and {why}"
+    elif tape is not None:
+        tape.of = plan_args
     cache.tape = budget.tape = tape
     if unrouted is not None:
         # On the sheet and not only on the terminal: a line nobody tried to improve and one
@@ -1294,36 +1304,56 @@ def _check_followed(tape: Tape, plan: Plan | None, plan_args: dict[str, Any], ca
     """
     if (miss := tape.missing) is not None:
         raise _gone(miss) from miss
+    if tape.renewed:
+        # Whatever came of it: the heat, the closures and the air on the sheet are of the new one.
+        days: dict[str, set[str]] = {}
+        for tool, _, day in tape.renewed:
+            days.setdefault(tool, set()).update({day} - {STATIC_DAY})
+        named = [t + (f" for {' and '.join(sorted(d))}" if d else "") for t, d in days.items()]
+        raise _cannot_follow(
+            plan_args,
+            f"the plan of {tape.made_at:%Y-%m-%d %H:%M} UTC was made with answers that a later "
+            f"plan has renewed since ({', '.join(sorted(named))})",
+        )
     if plan is None:
         return
     now, then = _came_out(plan), tape["came_out"]
     other = [name for name, value in now.items() if value != then.get(name)]
     if tape.strayed is None and not other:
         return
-    made_at = tape.made_at
-    newer = sorted(
-        {
-            call.tool
-            for call in cache.calls
-            if call.given is not None
-            and made_at is not None
-            and datetime.fromisoformat(call.given).replace(tzinfo=UTC) > made_at + RENEWED_AFTER
-        }
-    )
-    cause = (
-        f"a later plan has renewed answers it was made with ({', '.join(newer)})"
-        if newer
-        else "the map, the terrain or longrun itself has changed on this machine since"
-    )
     raise _cannot_follow(
         plan_args,
-        f"what it holds no longer makes the plan of {made_at:%Y-%m-%d %H:%M} UTC again "
-        f"(not the same: {', '.join(other) or 'how far it looked'}). Most likely {cause}",
+        f"what it holds no longer makes the plan of {tape.made_at:%Y-%m-%d %H:%M} UTC again "
+        f"(not the same: {', '.join(other) or 'how far it looked'}). Most likely the map, the "
+        "terrain or longrun itself has changed on this machine since",
     )
 
 
-#: An answer given this long after a plan began was not one of its own: a plan is three minutes.
-RENEWED_AFTER = timedelta(minutes=15)
+def _was_drawn(cache: Any, points: Sequence[LatLon]) -> bool:
+    """Whether a router drew anything for a line through these points with this cache, or may have.
+
+    A plan leaves a note of it (`MAP_TOOL`). A cache with a router's lines in it and no note at all
+    is of a longrun that kept none, or of a plan that was cut off, and cannot say.
+    """
+    if peek(cache, MAP_TOOL, _map_args(points), STATIC_DAY) is not None:
+        return True
+    tools = {tool for tool, _, _ in cache.keys()}
+    return MAP_TOOL not in tools and ROUTE_TOOL in tools
+
+
+def _keep_failure(cache: Any, tape: Tape, exc: Exception, given: _Given) -> None:
+    """What stopped a plan, for the same request offline. A plan it once came to is worth more to
+    a runner than the router being down the next time, and stays."""
+    if tape.following or tape.of is None:
+        return
+    before = peek(cache, PLAN_TOOL, tape.of, STATIC_DAY)
+    if before is not None and before.get("version") == VERSION and "came_out" in before:
+        return
+    now = datetime.now(UTC)
+    kept = tape.to_keep(
+        made_at=now.isoformat(), failed=described(exc), judged_by=given.judged_by, unrouted=None
+    )
+    cache.put(PLAN_TOOL, args_hash(tape.of), STATIC_DAY, kept)
 
 
 def _gone(miss: CacheMiss) -> CacheMiss:

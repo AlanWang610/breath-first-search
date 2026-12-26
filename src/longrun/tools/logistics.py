@@ -33,13 +33,14 @@ def boards_at(
     `LookupError` with the reason where there is no timetable to read: neither a region
     built here nor a slice under the data root.
     """
-    from longrun.core.data.cache import SqliteCache
     from longrun.core.data.file_store import LayerNotFound
     from longrun.core.data.timetable import boards_near
-    from longrun.runtime import open_transit
+    from longrun.runtime import open_transit, runners_cache
 
     with (
-        SqliteCache(settings.cache_path or ":memory:", offline=settings.offline) as cache,
+        runners_cache(
+            settings.cache_path or ":memory:", offline=settings.offline, root=settings.root
+        ) as cache,
         open_transit(lat, lon, root=settings.root, cache=cache, offline=settings.offline) as (
             layers,
             timetable,

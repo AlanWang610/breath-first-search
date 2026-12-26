@@ -321,18 +321,15 @@ def open_router(
     The cache key carries the plan's own `graph_identity`, so a redraw against a router
     rebuilt since is a miss rather than a stale hit.
     """
-    from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
     from longrun.core.models.geometry import LatLon
     from longrun.core.routing.cached import CachedRouter, stood_in
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.regions.routers import resolve
-    from longrun.runtime import PLAN_LATENCY_BUDGET_S
+    from longrun.runtime import PLAN_LATENCY_BUDGET_S, runners_cache
 
     points = [LatLon(lat=p.lat, lon=p.lon) for p in waypoints]
-    with SqliteCache(
-        settings.cache_path or cache_path_from_env(), offline=settings.offline
-    ) as cache:
+    with runners_cache(settings.cache_path, offline=settings.offline, root=settings.root) as cache:
         chosen = resolve(points, explicit=settings.router_url)
         report(f"routing {len(points)} point(s) through {chosen.note}")
         budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)

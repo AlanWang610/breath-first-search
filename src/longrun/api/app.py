@@ -793,19 +793,16 @@ def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
     behind it: every plan asked one router whatever region it was in, and none could take a
     start window.
     """
-    from longrun.core.data.cache import SqliteCache, cache_path_from_env
     from longrun.core.models.context import Budget
     from longrun.core.preferences.remarks import profile_in_use
     from longrun.planning import Places, Where, build_request, run_plan
-    from longrun.runtime import PLAN_LATENCY_BUDGET_S
+    from longrun.runtime import PLAN_LATENCY_BUDGET_S, runners_cache
     from longrun.tools.base import ToolSettings
 
     settings = ToolSettings.from_env()
     where = Where(root=settings.root, offline=settings.offline)
     budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
-    with SqliteCache(
-        settings.cache_path or cache_path_from_env(), offline=settings.offline
-    ) as cache:
+    with runners_cache(settings.cache_path, offline=settings.offline, root=settings.root) as cache:
         profile = profile_in_use()
         asked = build_request(
             submission.fields(),

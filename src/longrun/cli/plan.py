@@ -19,7 +19,7 @@ import typer
 
 from longrun.agent.loop import MAX_ROUNDS
 from longrun.cli.repair import load_snapshot, write_outputs
-from longrun.core.data.cache import CacheMiss, SqliteCache, cache_path_from_env, offline_from_env
+from longrun.core.data.cache import CacheMiss, offline_from_env
 from longrun.core.models.context import Budget, BudgetExceeded
 from longrun.core.preferences.remarks import profile_in_use
 from longrun.core.preferences.standing import standing_for
@@ -37,7 +37,7 @@ from longrun.planning import (
     read_say,
     run_plan,
 )
-from longrun.runtime import PLAN_LATENCY_BUDGET_S
+from longrun.runtime import PLAN_LATENCY_BUDGET_S, runners_cache
 
 #: Request-file keys that are not `build_request`'s: how to read the file, and how to run it.
 #: `fixtures_from` belongs to the golden suite, whose requests are also run by hand.
@@ -180,7 +180,7 @@ def plan(
     # the plan's ~180 s (scope 6.4).
     budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
 
-    with SqliteCache(cache_path or cache_path_from_env(), offline=offline) as cache:
+    with runners_cache(cache_path, offline=offline, root=fixtures or Path("data")) as cache:
         try:
             said: dict[str, Any] = {}
             settled: list[str] = []

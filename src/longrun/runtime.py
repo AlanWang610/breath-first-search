@@ -125,8 +125,8 @@ def open_context(
         from longrun.adapters.registry import build_registry
 
         dated = is_dated(cache, root, offline)
-        if offline and dated and hasattr(cache, "own"):
-            cache.own = True
+        if hasattr(cache, "own"):
+            cache.own = offline and dated
         ctx = ScorerContext(
             layers=layers,
             rasters=FileRasterStore(
@@ -167,6 +167,19 @@ def is_dated(cache: Any, root: Path, offline: bool) -> bool:
     """Whether a plan is made today: any but the replay of a recording. Offline it is then made from
     what a runner's own cache was told, and says so."""
     return not is_replay(root, offline) or _is_own_cache(cache)
+
+
+def runners_cache(
+    path: Path | str | None = None, *, offline: bool = False, root: Path = Path("data")
+) -> SqliteCache:
+    """The cache a command answers from, which knows from the first question whose it is.
+
+    A name is looked up before there is a plan, and said "not in the cassette" to somebody who
+    has none. `root` is where the layers are: only frozen ones make a cache a recording.
+    """
+    cache = SqliteCache(path or cache_path_from_env(), offline=offline)
+    cache.own = offline and is_dated(cache, root, offline)
+    return cache
 
 
 def _is_own_cache(cache: Cache) -> bool:
@@ -484,6 +497,7 @@ __all__ = [
     "pin_snapshot",
     "pin_terrain",
     "plan_extractor",
+    "runners_cache",
     "region_database",
     "remote_raster_map",
     "today_at",
