@@ -4,6 +4,9 @@
  * A plan says a source could not be checked; this says whether the source was ever there. A
  * region nobody built on this machine is listed as that and not left out, because "not built"
  * and "does not exist" are different answers.
+ *
+ * What loaded is the build's record. How old it is today is asked when the page opens, and one
+ * that nobody built here is asked about too: its layers may be in the database and plan.
  */
 import type { Region } from "../api";
 
@@ -28,17 +31,66 @@ function router(region: Region): string {
   return region.router_answers ? "router answering" : "router not answering";
 }
 
+/** The one thing worth saying before anybody opens it: something here is past its date. */
+function late(region: Region): string {
+  const stale = region.now?.sources.filter((each) => each.state === "STALE").length ?? 0;
+  if (stale > 0) return ` · ${stale} source${stale > 1 ? "s" : ""} past ${stale > 1 ? "their" : "its"} date`;
+  return region.now?.graph === "STALE" ? " · graph behind its streets" : "";
+}
+
 function Bare({ region }: { region: Region }) {
-  return (
+  const head = (
     <>
       <strong>{region.name}</strong>{" "}
-      <span className="muted small">not built on this machine · {router(region)}</span>
+      <span className="muted small">
+        not built on this machine · {router(region)}
+        {late(region)}
+      </span>
+    </>
+  );
+  if (!region.now?.sources.some((each) => each.state !== "missing")) return head;
+  return (
+    <details>
+      <summary>{head}</summary>
+      <Today region={region} />
+    </details>
+  );
+}
+
+function Today({ region }: { region: Region }) {
+  if (!region.now) {
+    return <p className="small">How old it is today: not known, {region.now_unknown ?? "nobody asked"}.</p>;
+  }
+  const { asked_on, sources, warnings, graph, graph_detail, renew } = region.now;
+  return (
+    <>
+      <p className="small">How old it is, asked on {asked_on}:</p>
+      <ul className="small">
+        {warnings.map((each) => (
+          <li key={each}>{each}</li>
+        ))}
+        {sources.map((each) => (
+          <li key={each.source} className={each.state === "current" ? undefined : "bad"}>
+            {each.text}
+          </li>
+        ))}
+        <li className={graph === "current" ? undefined : "bad"}>
+          routing graph: {graph}, {graph_detail}
+        </li>
+      </ul>
+      {renew && (
+        <p className="small">
+          To renew it: <code>{renew}</code>
+        </p>
+      )}
     </>
   );
 }
 
 function Built({ region }: { region: Region }) {
   const loaded = region.layers.filter((layer) => layer.loaded).length;
+  const warnings = region.notes.filter((note) => note.startsWith("warning"));
+  const described = region.notes.filter((note) => !note.startsWith("warning"));
   const unfinished = region.details.filter((step) => !region.steps[step.name]);
   return (
     <details>
@@ -46,6 +98,7 @@ function Built({ region }: { region: Region }) {
         <strong>{region.name}</strong>{" "}
         <span className="muted small">
           {loaded}/{region.layers.length} layers · {router(region)}
+          {late(region)}
         </span>
       </summary>
       <table className="region-layers small">
@@ -89,10 +142,21 @@ function Built({ region }: { region: Region }) {
             {words(step.name)} {step.status}: {step.detail}
           </li>
         ))}
-        {region.notes.map((note) => (
+        {warnings.map((note) => (
           <li key={note}>{note}</li>
         ))}
       </ul>
+      <Today region={region} />
+      {described.length > 0 && (
+        <details className="small">
+          <summary>Each feed and raster ({described.length})</summary>
+          <ul>
+            {described.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        </details>
+      )}
       <p className="muted small">
         Built {region.updated_at?.slice(0, 10) ?? "at an unrecorded time"}
       </p>

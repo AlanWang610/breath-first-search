@@ -128,6 +128,8 @@ export default defineConfig({
       // A labeler of the suite's own, so the Judge panel can record — into `LABELS_DIR`.
       LONGRUN_LABELER: "gesture-suite",
       LONGRUN_LABELS_DIR: LABELS_DIR,
+      // No database: the region panel would say how old this machine's own layers are.
+      LONGRUN_POSTGIS_DSN: "none",
       // A profile of the suite's own; see `PROFILE_PATH`.
       LONGRUN_PROFILE_PATH: PROFILE_PATH,
     },
