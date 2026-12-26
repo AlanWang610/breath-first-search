@@ -25,7 +25,7 @@ from longrun.core.models.measurement import Flag, FlagKind, Tier
 from longrun.core.models.plan import TAKEN_SAID, Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
 from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short, tries, why_stopped
-from longrun.core.plan.by_water import NO_STOP_SAID, is_gap, of_a_gap, tried_for
+from longrun.core.plan.by_water import is_gap, no_stop_said, of_a_gap, tried_for
 from longrun.core.plan.lengths import a_way_round_clears
 from longrun.core.plan.unverified import unverified_in
 from longrun.core.plan.warnings import closed_first, in_the_summary, kept_line, offenders_said
@@ -553,7 +553,6 @@ _OUTCOMES = {
     "too_long": "kept the line; the better way round adds more than it is worth",
     "off_target": "kept the line; every way round takes the run off the distance asked for",
     "no_alternative": "kept the line; the router had no other",
-    "no_stop": f"kept the line; {NO_STOP_SAID}",
 }
 
 
@@ -645,6 +644,8 @@ def _tried_head(each: Attempt) -> str:
         else "ground this line no longer covers"
     )
     why = f" for `{each.reason_code}` ({each.scorer})" if each.reason_code else ""
+    if each.outcome == "no_stop":
+        return f"{where}{why}: kept the line; {no_stop_said(each)}"
     if each.past:
         why += f", by {each.past}"
     ended = _OUTCOMES[each.outcome]

@@ -133,6 +133,44 @@ def test_a_long_dry_stretch_goes_by_water_near_its_middle(tmp_path: Path) -> Non
     assert plan.request.locked == [] and "A long way without open water" not in sheet
 
 
+def test_a_gap_over_twice_the_limit_goes_by_two_at_once(tmp_path: Path) -> None:
+    """80 km in Kansas City had 309 minutes without water. Neither half would be under 150, so no
+    one tap was worth a try, and the longest gaps were the ones nothing was tried on."""
+    long_m = 56_000
+    toilets = [("toilets", m, 0.0, None) for m in range(3_000, long_m, 3_000)]
+    taps = [("drinking_water", m, 300.0, None) for m in (6_000, 19_000, 37_000, 50_000)]
+    _places(tmp_path, *taps, *toilets)
+    kept = ("--lock", "25000-26000")
+    plan, sheet = _repair(tmp_path, *kept, line=_street(long_m))
+
+    first = plan.attempts[0]
+    assert first.outcome == "rerouted" and first.reason_code == "dry_gap_above_hard_floor"
+    both = "water 300 m off the line at km 19.0 and water 299 m off the line at km 37.0"
+    assert first.past == both and f"by {both}: rerouted" in sheet
+    assert _off(plan, 19_000, 300) < 5 and _off(plan, 37_000, 300) < 5
+    assert not [f for f in _gaps(plan) if f.kind is FlagKind.HARD]
+    # What the runner locked between the two is where it was, on a line longer before it.
+    [lock] = [k for k in plan.request.locked if k.source != "loop"]
+    at = [p for p in plan.route.points if lock.start_m - 1 <= p.cum_dist_m <= lock.end_m + 1]
+    assert abs(haversine_m(at[0].lat, at[0].lon, LAT0 + 25_000 * NORTH, LON0)) < 60
+    assert lock.end_m - lock.start_m == pytest.approx(1_000, abs=1) and lock.start_m > 25_020
+
+
+def test_the_one_that_splits_it_best_is_named_where_none_is_enough(tmp_path: Path) -> None:
+    """In those 309 minutes the only tap left two hard gaps of 160: worse by the rule, and what a
+    runner without water for five hours wants to know. The nearest was at the start of them."""
+    long_m = 56_000
+    toilets = [("toilets", m, 0.0, None) for m in range(3_000, long_m, 3_000)]
+    taps = [("drinking_water", 1_000, 210.0, None), ("drinking_water", 28_000, 490.0, None)]
+    _places(tmp_path, *taps, *toilets)
+    plan, sheet = _repair(tmp_path, line=_street(long_m))
+
+    assert _Straight.asked == [] and [a.outcome for a in plan.attempts] == ["no_stop"]
+    [came_of] = [w for w in plan.warnings if w.startswith(NOT_TAKEN_SAID)]
+    named = "the best split is water 489 m off the line at km 28.0, which leaves "
+    assert named in came_of and named in sheet.split("## What was tried")[1]
+
+
 def test_a_toilet_is_gone_by_the_same_way(tmp_path: Path) -> None:
     taps = [("drinking_water", m, 0, None) for m in range(2_000, LONG_M, 2_000)]
     _places(tmp_path, *taps, ("toilets", 13_000, 300, None))
@@ -158,11 +196,11 @@ def test_with_none_near_the_sheet_says_so_and_the_router_is_not_asked(tmp_path: 
     assert _Straight.asked == []
     [tried] = plan.attempts
     assert tried.outcome == "no_stop" and tried.options == []
-    assert "no single stop within 1 km of the line" in sheet.split("## What was tried")[1]
+    assert "no stop within 1 km of the line" in sheet.split("## What was tried")[1]
     [warning] = [w for w in plan.warnings if w.startswith("A long way without open water")]
     assert "the nearest open water off the line is 1601 m from it, at km 13.0" in warning
     [came_of] = [w for w in plan.warnings if w.startswith(NOT_TAKEN_SAID)]
-    assert "no single stop within 1 km" in came_of
+    assert "no stop within 1 km" in came_of
     [gap] = _gaps(plan)
     assert f"- `{gap.segment_id}`" in sheet and "(try 1, below)" in sheet
 
@@ -342,8 +380,11 @@ def test_a_stop_is_drawn_to_with_the_runners_costs_and_not_past_a_fence(tmp_path
     pad = outcome.scratchpad
     assert [a.outcome for a in pad.attempts] == ["no_alternative"], "the tap was never reached"
     [flag] = _gaps(outcome.plan) if outcome.plan else []
-    stop = Stops(ctx).next_for(flag, pad)
-    assert stop is not None and pad.route is not None
+    stops = Stops(ctx)
+    [stop] = stops.next_for(flag, pad)
+    stops.ask([stop])
+    assert stops.next_for(flag, pad) == (), "and is not asked for again"
+    assert pad.route is not None
     model = {"priority": [{"if": "true", "multiply_by": 0.5}]}
     [way] = drawn_through(_Straight(), pad.route, stop, [{"id": "a"}], model, ctx)  # type: ignore[arg-type]
     assert _Straight.asked[-1]["custom_model"] == model

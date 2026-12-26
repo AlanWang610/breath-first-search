@@ -435,8 +435,9 @@ def test_nobody_is_told_to_look_for_a_way_round_a_flood_warning() -> None:
 
 
 def test_nobody_is_told_to_look_for_a_way_round_a_want_of_water() -> None:
-    """Eminence, 50 km: "`longrun repair plan.json` goes on from here", of a gap no repair is
-    for, and after one "try 4, 5", which were for a crossing (results/180)."""
+    """Eminence, 50 km: a gap was listed with the roads that had no way round looked for, and after
+    one "try 4, 5", which were for a crossing (results/180). What is looked for is a way past
+    water, and where none was that is said on a line of its own (ADR 0137)."""
     dry = Flag(
         scorer="resupply_schedule",
         segment_id="s00001",
@@ -469,6 +470,7 @@ def test_nobody_is_told_to_look_for_a_way_round_a_want_of_water() -> None:
     )
     assert "- Longest without open water: 348 min, about 3480 ml to carry" in sheet
     assert "no way round looked for" not in sheet
+    assert "**Long ways without water with no way past any looked for**, at km 0.5" in sheet
     assert "(try 1, below)" not in sheet
 
 

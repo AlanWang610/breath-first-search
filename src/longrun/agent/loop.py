@@ -85,6 +85,7 @@ from longrun.core.plan.by_water import (
     is_gap,
     water_not_taken,
 )
+from longrun.core.plan.by_water import said as gone_by
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.plan.edits import distance_along, rejoin
 from longrun.core.plan.jumps import moved, now_at, said_of, still_loose
@@ -587,11 +588,11 @@ class _Stretch:
     #: Whether it is pieces joined over the good ground between them (`_joined`).
     joined: bool = False
     #: What the line is to go by, where the complaint is that it goes too long without.
-    stop: Stop | None = None
+    stops: tuple[Stop, ...] = ()
 
     @property
     def past(self) -> str | None:
-        return None if self.stop is None else self.stop.text
+        return gone_by(self.stops)
 
     @property
     def runnable(self) -> bool:
@@ -613,6 +614,9 @@ class _Proposal:
     end_m: float
     #: Length of the line it was proposed against, which is what its metres are on.
     before_m: float
+    #: For a way by several stops, each piece of that line that goes and the metres it adds, in
+    #: the order of the line. What is between them stays, and is not locked.
+    parts: tuple[tuple[float, float, float], ...] = ()
 
 
 @dataclass
@@ -1110,11 +1114,11 @@ def _past_a_stop(pad: Scratchpad, search: _Search, flag: Flag) -> _Stretch | Non
     """A gap to be broken at the best place nobody has asked for yet, or `None` with none left."""
     if search.stops is None or search.misses[flag.scorer] >= MAX_MISSES_PER_SCORER:
         return None
-    stop = search.stops.next_for(flag, pad)
-    if stop is None:
+    stops = search.stops.next_for(flag, pad)
+    if not stops:
         return None
     hard, spans = flag.kind is FlagKind.HARD, [_Span(*flag.ground_m[0])]
-    return _Stretch(flag.segment_id, flag.scorer, hard, flag.tier, spans, stop=stop)
+    return _Stretch(flag.segment_id, flag.scorer, hard, flag.tier, spans, stops=stops)
 
 
 def _owed_a_try(pad: Scratchpad, search: _Search) -> _Stretch | None:
@@ -1170,7 +1174,7 @@ def _is_dangerous_road(flag: Flag) -> bool:
 
 def _tries(pad: Scratchpad, stretch: _Stretch) -> list[_Tried]:
     """What asking about a stretch settles: all of it, or of shut ground only the shut parts."""
-    if stretch.stop is not None:
+    if stretch.stops:
         return []  # Twenty kilometres with no tap: nobody asked about the roads on them.
     if stretch.runnable:
         return [_Tried(s.start_m, s.end_m) for s in stretch.spans]
@@ -1244,8 +1248,8 @@ def _spans(
 
 def _flag_of(pad: Scratchpad, stretch: _Stretch) -> Flag | None:
     """The flag a stretch was picked for."""
-    if stretch.stop is not None:
-        return stretch.stop.flag
+    if stretch.stops:
+        return stretch.stops[0].flag
     return _worst_flag(pad, stretch.segment_id, stretch.scorer)
 
 
@@ -1306,7 +1310,8 @@ def _propose(
     none. Where the map and the graph differ, the closed area is asked for after.
 
     A gap in water or toilets closes nothing: the pins either side of where the line comes nearest
-    the stop are joined by way of it, near by and from further off, and the shorter comes first.
+    the stop are joined by way of it, near by and from further off, and the shorter comes first. By
+    several stops it is one line with the shorter piece for each, and the ground between them stays.
     """
     assert pad.route is not None
     route = pad.route
@@ -1331,17 +1336,32 @@ def _propose(
         join = joiner(router, areas, pad.policy.costing())
         offer(pins, between, (without_doubling(without_spurs(path), join) for path in paths), span)
 
-    def ask_by(stop: Stop, within_m: float) -> None:
-        span = _Span(stop.at_m - within_m, stop.at_m + within_m)
-        pins = _pins(pad, span)
-        if pins is None:
-            return
-        a, b, *_ = pins
-        between = route.model_copy(update={"points": _rebased(route.points[a : b + 1])})
-        areas = list(pad.policy.avoid_polygons)
-        assert search.stops is not None
-        paths = drawn_through(router, between, stop, areas, pad.policy.costing(), search.stops.ctx)
-        offer(pins, between, paths, span)
+    def ask_by(stops: tuple[Stop, ...], within: Sequence[float], ctx: ScorerContext) -> None:
+        line = route
+        parts: list[tuple[float, float, float]] = []
+        areas, costing = list(pad.policy.avoid_polygons), pad.policy.costing()
+        # From the last back, so that what is still to come is where it was.
+        wall = route.length_m
+        for stop in reversed(stops):
+            pieces: list[tuple[Route, float, float]] = []
+            for within_m in within:
+                pins = _pins(pad, _Span(stop.at_m - within_m, stop.at_m + within_m))
+                if pins is None or route.points[pins[1]].cum_dist_m > wall + TOUCH_M:
+                    continue
+                a, b, low, high = pins
+                between = route.model_copy(update={"points": _rebased(route.points[a : b + 1])})
+                for path in drawn_through(router, between, stop, areas, costing, ctx):
+                    if _meets(between, path):
+                        high = min(high, wall)
+                        pieces.append(rejoin(line, a, b, path, low_m=low, high_m=high))
+            if not pieces:
+                return
+            before_m = line.length_m
+            line, start_m, end_m = min(pieces, key=lambda piece: piece[0].length_m)
+            parts.insert(0, (start_m, end_m, line.length_m - before_m))
+            wall = start_m
+        made = _Proposal(line, parts[0][0], parts[-1][1], route.length_m, tuple(parts))
+        consider(made, _Span(stops[0].at_m, stops[-1].at_m))
 
     def offer(
         pins: tuple[int, int, float, float], between: Route, paths: Iterable[Route], span: _Span
@@ -1351,35 +1371,40 @@ def _propose(
             if not _meets(between, path):
                 continue
             line, start_m, end_m = rejoin(route, a, b, path, low_m=low, high_m=high)
-            if _unwanted(pad, line, stretch, search) or any(
-                _same_line(line, other.route) for other in out
-            ):
-                continue
-            if more_of_it(line):
-                continue
-            if _off_target(pad, line):
-                if not any(_same_line(line, other) for other in search.off_target):
-                    search.off_target.append(line)
-                continue
-            out.append(_Proposal(line, start_m, end_m, route.length_m))
-            if isinstance(router, CheckedHills) and router.held:
-                note = (
-                    f"a way round km {span.start_m / 1000:.1f} was drawn without your hills "
-                    f"preference: {router.held}"
-                )
-                if note not in pad.manifest.degradation:
-                    pad.manifest.degradation.append(note)
+            consider(_Proposal(line, start_m, end_m, route.length_m), span)
+
+    def consider(made: _Proposal, span: _Span) -> None:
+        line = made.route
+        if _unwanted(pad, line, stretch, search) or any(
+            _same_line(line, other.route) for other in out
+        ):
+            return
+        if more_of_it(line):
+            return
+        if _off_target(pad, line):
+            if not any(_same_line(line, other) for other in search.off_target):
+                search.off_target.append(line)
+            return
+        out.append(made)
+        if isinstance(router, CheckedHills) and router.held:
+            note = (
+                f"a way round km {span.start_m / 1000:.1f} was drawn without your hills "
+                f"preference: {router.held}"
+            )
+            if note not in pad.manifest.degradation:
+                pad.manifest.degradation.append(note)
 
     try:
-        if stretch.stop is not None and search.stops is not None:
-            search.stops.ask(stretch.stop)
-            for within_m in LEAVES_WITHIN_M:
-                ask_by(stretch.stop, within_m)
+        if stretch.stops and search.stops is not None:
+            search.stops.ask(stretch.stops)
+            alone = len(stretch.stops) == 1
+            for within in [(each,) for each in LEAVES_WITHIN_M] if alone else [LEAVES_WITHIN_M]:
+                ask_by(stretch.stops, within, search.stops.ctx)
             out.sort(key=lambda each: each.route.length_m)
         if prohibited or stretch.scorer == "legality":
             for span in stretch.spans:
                 ask(span, None)
-        for span in stretch.spans if stretch.stop is None else ():
+        for span in () if stretch.stops else stretch.spans:
             ask(span, detour_area(route, span.start_m, span.end_m) if avoid else None)
         roomy = any(not _too_long(pad, search, each.route.length_m) for each in out)
         if avoid and stretch.hard and stretch.runnable and stretch.tier is Tier.SAFETY:
@@ -1496,7 +1521,7 @@ def _left_out(
     assert pad.route is not None
     search.refused.append(way)
     # A way past water leaves no ground that it was drawn to leave.
-    ground = [] if stretch.stop else hard_ground(pad.results, pad.segments, stretch.tier)
+    ground = [] if stretch.stops else hard_ground(pad.results, pad.segments, stretch.tier)
     still = None if made is None else hard_ground(made.results, made.segments, stretch.tier)
     return Aside("target" if made is None else "length", goes_round(pad.route, ground, way, still))
 
@@ -1657,8 +1682,22 @@ def _settle(pad: Scratchpad, search: _Search, taken: _Proposal, reason: str) -> 
     that is no longer in the route.
     """
     assert pad.route is not None
-    a, b = taken.start_m, taken.end_m
-    delta = pad.route.length_m - taken.before_m
+    whole = (taken.start_m, taken.end_m, pad.route.length_m - taken.before_m)
+    # From the last back: a piece moves what is after it and nothing before.
+    for piece in reversed(taken.parts or (whole,)):
+        _shift(pad, search, *piece, reason)
+    search.refused.clear()
+
+    # A shaping point the line no longer passes would drag a redraw back to where it was.
+    shape = [
+        point if _off_line_m(pad.route, point) <= THROUGH_M else _nearest(pad.route, point)
+        for point in pad.request.shape_via
+    ]
+    pad.request = pad.request.model_copy(update={"shape_via": shape})
+
+
+def _shift(pad: Scratchpad, search: _Search, a: float, b: float, delta: float, reason: str) -> None:
+    """One piece of the line went, from `a` to `b`, and what came is `delta` metres longer."""
 
     def moved(start: float, end: float) -> tuple[float, float]:
         return (
@@ -1677,22 +1716,12 @@ def _settle(pad: Scratchpad, search: _Search, taken: _Proposal, reason: str) -> 
     pad.locked = [moved_lock(lock) for lock in pad.locked]
     search.tried = [_Tried(*moved(t.start_m, t.end_m), shut=t.shut) for t in search.tried]
     search.joined = [_Tried(*moved(t.start_m, t.end_m), shut=True) for t in search.joined]
-    search.refused.clear()
+    pad.request = pad.request.model_copy(
+        update={"locked": [moved_lock(lock) for lock in pad.request.locked]}
+    )
     # The one lock in this tree that is the loop's own rather than the runner's: nobody
     # asked for it, and "unlock what I locked" must not take it back.
     pad.lock(a, max(b + delta, a + 1.0), reason=reason, source="loop")
-
-    # A shaping point the line no longer passes would drag a redraw back to where it was.
-    shape = [
-        point if _off_line_m(pad.route, point) <= THROUGH_M else _nearest(pad.route, point)
-        for point in pad.request.shape_via
-    ]
-    pad.request = pad.request.model_copy(
-        update={
-            "shape_via": shape,
-            "locked": [moved_lock(lock) for lock in pad.request.locked],
-        }
-    )
 
 
 def _nearest(route: Route, point: LatLon) -> LatLon:

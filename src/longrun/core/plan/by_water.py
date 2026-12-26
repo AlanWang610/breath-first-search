@@ -8,8 +8,9 @@ arbitration of scope 8.4 decides as it does of any other way.
 
 Whether a stop is worth trying is asked of the scorer's own limits (`limits_of`, `judged`), so
 nothing is scored that could not take the flag off or make it milder. Whether it did is asked of
-the scorer again, on the new line. One stop at a time: a gap longer than twice its limit has no
-single stop that brings both halves under it, and is said to have none.
+the scorer again, on the new line. A gap longer than twice its limit has no single stop that
+brings both halves under it, and none that the scorer would call better; such a gap is asked to go
+by two or three at once, each its own short way off the line and back, scored as one line.
 
 Toilets are the same question with another limit, and are answered by the same code.
 """
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections.abc import Iterable, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -53,6 +55,10 @@ if TYPE_CHECKING:  # pragma: no cover
 #: up to three kilometres, and nobody goes further out of their way for a drink.
 REACH_M = 1000.0
 
+#: How many stops one way may go by, where fewer do not help. Three break a gap four times
+#: the limit.
+MOST_AT_ONCE = 3
+
 #: How much of a gap may be left in one piece by a stop that takes no flag off and only makes them
 #: milder. A toilet 1.5 km into 39 in the Ozarks cost three passes to find that out (ADR 0137).
 LEFT_WHOLE = 0.75
@@ -66,6 +72,10 @@ BY_STREET = 1.5
 #: a street over that goes by it: 726 m off a line in Phoenix, the one added 1,795 m and the
 #: other 478.
 LEAVES_WITHIN_M = (0.0, 1250.0)
+
+#: How far apart along the line two stops of one way are at least, so that the way off for the one
+#: has ended before the other's begins: the wider reach of each, and the margin.
+APART_M = 2 * LEAVES_WITHIN_M[-1] + 1000.0
 
 
 @dataclass(frozen=True)
@@ -88,6 +98,15 @@ class Stop:
         return f"{self.place.category} {self.off_m:.0f} m off the line at km {self.at_m / 1000:.1f}"
 
 
+#: What tells one place from another.
+_Key = tuple[str, float, float]
+
+
+def said(stops: Sequence[Stop]) -> str | None:
+    """What a way goes by, for the sheet, or `None` where it goes by nothing."""
+    return " and ".join(stop.text for stop in stops) or None
+
+
 def is_gap(flag: Flag) -> bool:
     return flag.reason_code in GAP_CODES and len(flag.ground_m) == 1
 
@@ -97,22 +116,24 @@ class Stops:
     """What one plan has asked about, so that no stop is asked for twice."""
 
     ctx: ScorerContext
-    asked: set[tuple[WaypointKind, float, float]] = field(default_factory=set)
+    asked: set[_Key] = field(default_factory=set)
     #: What there was for each gap of the line as it stands.
-    _found: dict[Any, list[Stop]] = field(default_factory=dict)
+    _found: dict[Any, tuple[list[tuple[Stop, ...]], str | None]] = field(default_factory=dict)
     _on: Route | None = None
 
-    def next_for(self, flag: Flag, pad: Scratchpad) -> Stop | None:
-        """The best stop nobody has asked for that would break this gap, or `None`."""
+    def next_for(self, flag: Flag, pad: Scratchpad) -> tuple[Stop, ...]:
+        """The best stop nobody has asked for that would break this gap, in the order of the line
+        where it takes several. Empty with none left."""
         if not is_gap(flag) or pad.route is None:
-            return None
-        return next((s for s in self._stops(flag, pad) if _key(s) not in self.asked), None)
+            return ()
+        ways, _ = self._stops(flag, pad, frozenset(self.asked))
+        return next(iter(ways), ())
 
     def has_asked(self, category: WaypointKind) -> bool:
         return any(kind == category for kind, *_ in self.asked)
 
-    def ask(self, stop: Stop) -> None:
-        self.asked.add(_key(stop))
+    def ask(self, stops: Iterable[Stop]) -> None:
+        self.asked.update(_key_of(stop.place) for stop in stops)
 
     def forget(self) -> None:
         """At another hour other places are open."""
@@ -127,7 +148,8 @@ class Stops:
         for flag in (f for r in pad.results for f in r.flags if is_gap(f)):
             if pad.route is None or tried_for(flag, [*pad.attempts, *out]):
                 continue
-            if not self._stops(flag, pad):
+            ways, best = self._stops(flag, pad, frozenset())
+            if not ways:
                 start_m, end_m = flag.ground_m[0]
                 out.append(
                     Attempt(
@@ -139,27 +161,35 @@ class Stops:
                         reason_code=flag.reason_code,
                         tier=flag.tier,
                         outcome="no_stop",
+                        past=best,
                     )
                 )
         return out
 
-    def _stops(self, flag: Flag, pad: Scratchpad) -> list[Stop]:
+    def _stops(
+        self, flag: Flag, pad: Scratchpad, but: AbstractSet[_Key]
+    ) -> tuple[list[tuple[Stop, ...]], str | None]:
         if self._on is not pad.route:
             self._found.clear()
             self._on = pad.route
         # The locks too: a round locks what it moved.
-        key = (flag.reason_code, flag.ground_m, tuple((k.start_m, k.end_m) for k in pad.locked))
+        locks = tuple((k.start_m, k.end_m) for k in pad.locked)
+        key = (flag.reason_code, flag.ground_m, locks, but)
         if key not in self._found:
-            self._found[key] = _worth_trying(flag, pad, self.ctx)
+            self._found[key] = _worth_trying(flag, pad, self.ctx, but)
         return self._found[key]
 
 
-def _key(stop: Stop) -> tuple[WaypointKind, float, float]:
-    return stop.place.category, stop.place.lat, stop.place.lon
+def _key_of(place: Service) -> _Key:
+    return place.category, place.lat, place.lon
 
 
-def _worth_trying(flag: Flag, pad: Scratchpad, ctx: ScorerContext) -> list[Stop]:
-    """The stops near a gap that would leave it fewer or milder flags, the best first.
+def _worth_trying(
+    flag: Flag, pad: Scratchpad, ctx: ScorerContext, but: AbstractSet[_Key]
+) -> tuple[list[tuple[Stop, ...]], str | None]:
+    """The stops near a gap that would leave it fewer or milder flags, the best first. Where none
+    does alone, the fewest that do together. Where nothing does, what splits the gap best anyway:
+    the sheet names it, because a runner may want half of five hours when no rule is met by it.
 
     Best is the shortest wait for water that is left, with the minutes the trip takes added: a tap
     in the very middle and a kilometre off is no better than one nearby ten minutes from it.
@@ -176,7 +206,7 @@ def _worth_trying(flag: Flag, pad: Scratchpad, ctx: ScorerContext) -> list[Stop]
 
     start_min, end_min = minutes(start_m), minutes(end_m)
     if end_min <= start_min or end_m <= start_m:
-        return []
+        return [], None
     wbgt = hottest(pad.results, pad.segments, etas, start_min, end_min)
     limits = limits_of(category, ctx, wbgt)
     gap = end_min - start_min
@@ -185,27 +215,82 @@ def _worth_trying(flag: Flag, pad: Scratchpad, ctx: ScorerContext) -> list[Stop]
     held = [(lock.start_m, lock.end_m) for lock in pad.locked]
     closed = [drawn_ground(area) for area in pad.request.avoid_polygons]
 
-    ranked: list[tuple[float, Stop]] = []
+    def helps(parts: Sequence[float]) -> bool:
+        hard, flags, severity = _weight(parts, limits)
+        fewer = hard < hard_now or (hard == hard_now and flags < flags_now)
+        milder = hard == hard_now and severity < severity_now - TOO_SMALL_TO_SAY
+        return fewer or (milder and max(parts) <= LEFT_WHOLE * gap)
+
+    #: Each with the minutes into the gap it is left at, and how long it takes to walk over.
+    near: list[tuple[float, float, Stop]] = []
     for place in off_the_line(route, etas, ctx, flag.ground_m[0], category, REACH_M):
-        if any(shapely.intersects_xy(ground, place.lon, place.lat) for ground in closed):
+        if _key_of(place) in but or any(
+            shapely.intersects_xy(ground, place.lon, place.lat) for ground in closed
+        ):
             continue
         for at_m, off_m in _leaves_at(place, route, held, start_m, end_m):
             walk = off_m * BY_STREET / metres_a_minute
-            parts = [minutes(at_m) - start_min + walk, end_min - minutes(at_m) + walk]
-            hard, flags, severity = _weight(parts, limits)
-            fewer = hard < hard_now or (hard == hard_now and flags < flags_now)
-            milder = hard == hard_now and severity < severity_now - TOO_SMALL_TO_SAY
-            if fewer or (milder and max(parts) <= LEFT_WHOLE * gap):
-                ranked.append((max(parts) + 2 * walk, Stop(flag, place, at_m, off_m)))
-    ranked.sort(key=lambda each: (each[0], each[1].at_m, each[1].place.lat, each[1].place.lon))
-    return [stop for _, stop in ranked]
+            near.append((minutes(at_m) - start_min, walk, Stop(flag, place, at_m, off_m)))
+    near.sort(key=lambda each: (each[0], each[1], each[2].place.lat, each[2].place.lon))
+    alone = [
+        (max(parts) + 2 * walk, max(parts), stop, helps(parts))
+        for at_min, walk, stop in near
+        for parts in [(at_min + walk, gap - at_min + walk)]
+    ]
+    alone.sort(key=lambda each: each[0])
+    ways: list[tuple[Stop, ...]] = [(stop,) for _, _, stop, better in alone if better]
+    if ways:
+        return ways, None
+    for wanted in range(2, MOST_AT_ONCE + 1):
+        parts, together = _together(near, gap, wanted)
+        if together and helps(parts):
+            return [together], None
+    if alone and alone[0][1] <= LEFT_WHOLE * gap:
+        _, left, stop, _ = alone[0]
+        return [], f"{stop.text}, which leaves {left:.0f} min"
+    return [], None
+
+
+def _together(
+    near: Sequence[tuple[float, float, Stop]], gap: float, wanted: int
+) -> tuple[list[float], tuple[Stop, ...]]:
+    """So many stops that leave the shortest longest wait, with the waits, or nothing.
+
+    `near` is in the order of the line. Two whose ways off it would run into each other are no two
+    stops: they are at least a way's own reach apart.
+    """
+    # For each place, the best way to have got there with so many stops made: its longest wait and
+    # the metres it is off the line, then the waits, then the stops.
+    Best = tuple[float, float, list[float], tuple[Stop, ...]]
+    best: list[Best | None] = [(at + walk, walk, [at + walk], (s,)) for at, walk, s in near]
+    for _ in range(wanted - 1):
+        after: list[Best | None] = []
+        for at, walk, stop in near:
+            ways: list[Best] = []
+            for (from_min, back, last), before in zip(near, best, strict=True):
+                if before is None or stop.at_m - last.at_m < APART_M:
+                    continue
+                wait = at - from_min + back + walk
+                longest, walked, waits, stops = before
+                ways.append((max(longest, wait), walked + walk, [*waits, wait], (*stops, stop)))
+            after.append(min(ways, key=lambda each: each[:2], default=None))
+        best = after
+    ends: list[Best] = []
+    for (at, walk, _), way in zip(near, best, strict=True):
+        if way is not None:
+            left = gap - at + walk
+            ends.append((max(way[0], left), way[1], [*way[2], left], way[3]))
+    if not ends:
+        return [], ()
+    _, _, waits, stops = min(ends, key=lambda each: each[:2])
+    return waits, stops
 
 
 def _weight(gaps: Iterable[float], limits: Limits) -> tuple[int, int, float]:
     """The hard flags these gaps would have, how many in all, and how severe together."""
-    said = [each for gap in gaps if (each := judged(gap, limits)) is not None]
-    hard = sum(kind is FlagKind.HARD for kind, _ in said)
-    return hard, len(said), sum(severity for _, severity in said)
+    flags = [each for gap in gaps if (each := judged(gap, limits)) is not None]
+    hard = sum(kind is FlagKind.HARD for kind, _ in flags)
+    return hard, len(flags), sum(severity for _, severity in flags)
 
 
 def _leaves_at(
@@ -313,15 +398,15 @@ def water_not_taken(results: Iterable[ScorerResult], attempts: Sequence[Attempt]
         if not tried:
             continue
         start_m, end_m = flag.ground_m[0]
-        said = "; ".join(dict.fromkeys(_came_of(each) for each in tried))
+        came_of = "; ".join(dict.fromkeys(_came_of(each) for each in tried))
         where = f"km {start_m / 1000:.1f} to {end_m / 1000:.1f}"
-        out.append(f"{NOT_TAKEN_SAID} for {where}: {said}.")
+        out.append(f"{NOT_TAKEN_SAID} for {where}: {came_of}.")
     return out
 
 
 def _came_of(attempt: Attempt) -> str:
     if attempt.outcome == "no_stop":
-        return NO_STOP_SAID
+        return no_stop_said(attempt)
     by = f"by {attempt.past}" if attempt.past else "one way"
     if not attempt.options:
         return f"{by}, the router had none"
@@ -329,23 +414,27 @@ def _came_of(attempt: Attempt) -> str:
     return f"{by} the run is {option.length_delta_m:+.0f} m and {option.difference}"
 
 
-#: Why nothing was tried on a gap that was looked at. How far the nearest is, the flag says.
-NO_STOP_SAID = (
-    f"no single stop within {REACH_M / 1000:g} km of the line, open when the run gets there, "
-    "brings it under the limit"
-)
+def no_stop_said(attempt: Attempt) -> str:
+    """Why nothing was tried on a gap that was looked at. How far the nearest is, the flag says."""
+    why = (
+        f"no stop within {REACH_M / 1000:g} km of the line, open when the run gets there, brings "
+        f"it under the limit, nor up to {MOST_AT_ONCE} together"
+    )
+    return f"{why}; the best split is {attempt.past}" if attempt.past else why
 
 
 __all__ = [
     "LEAVES_WITHIN_M",
+    "MOST_AT_ONCE",
     "NOT_TAKEN_SAID",
-    "NO_STOP_SAID",
     "REACH_M",
     "Stop",
     "Stops",
     "drawn_through",
     "is_gap",
+    "no_stop_said",
     "of_a_gap",
+    "said",
     "tried_for",
     "water_not_taken",
 ]
