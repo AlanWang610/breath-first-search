@@ -34,6 +34,7 @@ from longrun.core.scorers import registry
 from longrun.core.scorers.base import NOT_NEEDED, left_early, unavailable
 from longrun.core.scorers.evidence import ALL_ALONG
 from longrun.core.scorers.kept import READING
+from longrun.core.verify.runner import gpx_verify
 
 #: The scorers of the made-up lines: name, tier, and whether it looks first.
 SCORERS = (
@@ -241,3 +242,25 @@ def test_only_a_way_left_for_its_safety_has_it_in_the_record() -> None:
     assert "safety_only" not in plain.model_dump()
     assert Alternative.model_validate_json(left.model_dump_json()) == left
     assert Alternative.model_validate_json(plain.model_dump_json()) == plain
+
+
+def test_the_checks_read_no_scorer_that_is_asked_after_them() -> None:
+    """A way is left on what they say, so one that read a later scorer would say another thing."""
+
+    class Unread:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def __getattr__(self, what: str) -> Any:
+            raise AssertionError(f"a check read {what} of {self.name}")
+
+    route = _route(n=40)
+    segments = segment_route(route)
+    first = [ScorerResult(name=name) for name in registry.SAFETY_FIRST]
+    later: list[Any] = [
+        Unread(name) for name in registry.SCORERS if name not in registry.SAFETY_FIRST
+    ]
+    assert len(later) == len(registry.SCORERS) - len(first) > 10
+
+    said = gpx_verify(route, _request(), results=[*first, *later], segments=segments)
+    assert said == gpx_verify(route, _request(), results=first, segments=segments)
