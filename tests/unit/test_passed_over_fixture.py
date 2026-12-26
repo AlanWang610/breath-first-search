@@ -19,8 +19,8 @@ import pytest
 from longrun.core.geo.gpx import normalize
 from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Attempt
-from longrun.core.plan.attempts import attempt, carried
-from longrun.core.plan.diff import place_along, runs
+from longrun.core.plan.attempts import attempt, carried, way_on
+from longrun.core.plan.diff import runs
 from longrun.core.plan.edits import splice
 
 FIXTURE = Path(__file__).parents[2] / "ui" / "src" / "lib" / "fixtures" / "passed-over.json"
@@ -61,11 +61,16 @@ def _cases() -> dict[str, tuple[Route, Route, tuple[float, float]]]:
     second_lap = _line(
         [*lap, *_row(0, 12, 0), *_row(12, 28, 5), *_row(28, 40, 0), *lap[41:], (0, 0)]
     )
+    # Home along the street the way out was moved off, and off it again before the start.
+    home = [*_row(99, 26, 0), *_row(26, 0, -4), (0, 0)]
+    straight_out = _line([*_row(0, 100, 0), *home])
+    moved_out = _line([*_row(0, 20, 0), *_row(20, 32, 4), *_row(32, 100, 0), *home])
     total = laps.length_m
     return {
         "around a block": (out, around, (900.0, 980.0)),
         "from the other kerb": (out, kerb, (900.0, 980.0)),
         "on the way home": (there_and_back, home_by_another, (2900.0, 2980.0)),
+        "beside the way home": (moved_out, straight_out, (1300.0, 1380.0)),
         "on the second lap": (laps, second_lap, (total / 2 + 900.0, total / 2 + 980.0)),
     }
 
@@ -109,6 +114,12 @@ def _tried(name: str) -> tuple[Route, Route, Attempt]:
     return kept, other, Attempt.model_validate(case["attempts"][0])
 
 
+def _put_in(kept: Route, tried: Attempt) -> tuple[float, float, float]:
+    found = way_on(kept, tried.options[0], tried.start_m or 0.0, tried.end_m or 0.0)
+    assert found is not None
+    return found
+
+
 def _since(attempts: list[Attempt]) -> str | None:
     return attempts[0].options[0].since
 
@@ -119,9 +130,7 @@ def test_a_way_the_line_was_moved_to_is_no_longer_passed_over(name: str) -> None
     better", to be used and locked again (results/181)."""
     kept, _, tried = _tried(name)
     (option,) = tried.options
-    leaves = place_along(kept, *option.points[0], tried.start_m or 0.0)
-    joins = place_along(kept, *option.points[-1], tried.end_m or 0.0)
-    assert leaves is not None and joins is not None
+    leaves, joins, _ = _put_in(kept, tried)
     chosen = Route(id="o", points=normalize([(*p, None) for p in option.points]))
     moved = splice(kept, leaves, joins, chosen)
 
@@ -129,6 +138,29 @@ def test_a_way_the_line_was_moved_to_is_no_longer_passed_over(name: str) -> None
     assert _since(taken) == "taken"
     # Put back, it is a way to choose again, and what it scored was against a line now gone twice.
     assert _since(carried(taken, moved, kept)) == "earlier"
+
+
+@pytest.mark.parametrize("name", list(_cases()))
+def test_a_way_put_in_makes_the_run_that_was_passed_over(name: str) -> None:
+    kept, other, tried = _tried(name)
+    leaves, joins, more_m = _put_in(kept, tried)
+    chosen = Route(id="o", points=normalize([(*p, None) for p in tried.options[0].points]))
+    made = splice(kept, leaves, joins, chosen)
+    assert made.length_m == pytest.approx(kept.length_m + more_m, abs=1.0)
+    assert made.length_m == pytest.approx(other.length_m, abs=60.0)
+
+
+def test_a_way_that_joins_the_line_on_a_later_lap_is_not_offered() -> None:
+    """Boston: 303 m, "-134 m", and taking it cut 34.6 km out of the run (results/184). A plan
+    stored with such a way still has it."""
+    kept, _, tried = _tried("beside the way home")
+    (option,) = tried.options
+    # As it was recorded: up to where the way home leaves the street, and not to where it is joined.
+    short = option.model_copy(
+        update={"points": [p for p in option.points if p[1] < LON + 25.5 * EAST]}
+    )
+    assert way_on(kept, option, 1300.0, 1380.0) is not None
+    assert way_on(kept, short, 1300.0, 1380.0) is None
 
 
 @pytest.mark.parametrize("name", list(_cases()))

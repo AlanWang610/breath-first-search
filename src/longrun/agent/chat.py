@@ -30,7 +30,6 @@ from collections.abc import Callable, Sequence
 from datetime import date as date_type
 from datetime import datetime
 from datetime import time as time_type
-from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -478,8 +477,8 @@ class _Reader:
                 raise CannotDo(f"{tried}{letter} is the way the line runs there now.")
             if listed is not None:
                 raise CannotDo(
-                    f"{tried}{letter} is a way from an earlier line of this plan, and it no longer "
-                    "leaves and joins the line as it is now, so it cannot be put in."
+                    f"{tried}{letter} does not fit the line as it is now, and may be a way from an "
+                    "earlier line of this plan, so it cannot be put in."
                 )
             have = ", ".join(offer.option for offer in found)
             raise CannotDo(
@@ -566,7 +565,7 @@ class _Reader:
         option is kept as the stretch where it leaves the line, so its two ends are found on
         the line as it is now; one that no longer meets it cannot be spliced in.
         """
-        from longrun.core.plan.diff import place_along
+        from longrun.core.plan.attempts import way_on
 
         route = self.plan.route
         out: list[Offer] = []
@@ -578,20 +577,14 @@ class _Reader:
                 continue
             found = []
             for option in attempt.options:
-                if len(option.points) < 2 or option.since == "taken":
-                    continue
-                leaves = place_along(route, *option.points[0], begins)
-                joins = place_along(route, *option.points[-1], ends)
-                if leaves is not None and joins is not None and leaves < joins:
-                    more_m = option.length_delta_m
-                    if option.since == "earlier":
-                        way = pairwise(option.points)
-                        more_m = sum(haversine_m(*a, *b) for a, b in way) - (joins - leaves)
+                place = None if option.since == "taken" else way_on(route, option, begins, ends)
+                if place is not None:
+                    leaves, joins, more_m = place
                     found.append(
                         Offer(
                             option=option.option,
-                            start_m=max(0.5, leaves),
-                            end_m=min(route.length_m - 0.5, joins),
+                            start_m=leaves,
+                            end_m=joins,
                             points=option.points,
                             length_delta_m=more_m,
                             says=f"The planner passed it over: {option.difference}",
@@ -1033,7 +1026,6 @@ def _place(text: str, path: Path, settings: ToolSettings) -> LatLon:
     """A via as `lat,lon`, or a name looked up the way a sentence's places are."""
     from longrun.agent.edits import load_plan
     from longrun.core.data.geocode import geocode, to_latlon
-    from longrun.core.geo.gpx import haversine_m
     from longrun.core.models.context import Budget
     from longrun.core.models.geometry import LatLon
     from longrun.runtime import runners_cache

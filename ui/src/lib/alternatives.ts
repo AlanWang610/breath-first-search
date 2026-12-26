@@ -78,6 +78,9 @@ export function askedOptions(found: FoundAlternatives | null): Option[] {
 /** `core.plan.diff.SAME_LINE_M`: how far off a line is still on it, to the planner's record. */
 const ON_THE_LINE_M = 25;
 
+/** `core.plan.attempts.FITS_M`: how far a way's own metres may be from what was recorded of it. */
+const FITS_M = 4 * ON_THE_LINE_M;
+
 /** Metres east and north of `from`, close enough over the few kilometres an option covers. */
 function offset(from: { lat: number; lon: number }, to: { lat: number; lon: number }): [number, number] {
   const perDegree = 111_195;
@@ -115,12 +118,16 @@ function passes(points: RoutePoint[], at: { lat: number; lon: number }): number[
  * option starts further back and ends further on. Spliced over the flag alone it would run
  * some of the route twice. Where the line passes an end more than once, the pair meant is one
  * around the flagged stretch - which lap it was - that makes the length the planner recorded.
+ * With no such pair the way is not one for this line: 300 m that joined it on a later lap took
+ * 34 km out of the run. Of ground that has changed since, the record says nothing, and the pair
+ * is the nearest to the stretch. `way_on` in `core.plan.attempts` is this in the chat.
  */
 function spliceEnds(
   route: RoutePoint[],
   points: [number, number][],
   lengthDeltaM: number,
   flagged: { startM: number; endM: number },
+  earlier: boolean,
 ): { startM: number; endM: number; lengthDeltaM: number } | null {
   if (points.length < 2 || route.length < 2) return null;
   const ends = points.map(([lat, lon]) => ({ lat, lon }));
@@ -139,9 +146,11 @@ function spliceEnds(
       const after = route.find((point) => point.cum_dist_m > endM) ?? route[route.length - 1];
       const delta =
         apart(before, ends[0]) + own + apart(ends[ends.length - 1], after) - (after.cum_dist_m - before.cum_dist_m);
+      const off = Math.abs(delta - lengthDeltaM);
+      if (!earlier && off > Math.max(FITS_M, own / 50)) continue;
       const cost: [number, number] = [
         leaves < flagged.endM && joins > flagged.startM ? 0 : 1,
-        Math.abs(delta - lengthDeltaM),
+        earlier ? Math.abs(leaves - flagged.startM) + Math.abs(joins - flagged.endM) : off,
       ];
       if (cost[0] > least[0] || (cost[0] === least[0] && cost[1] >= least[1])) continue;
       least = cost;
@@ -165,7 +174,7 @@ export function passedOver(plan: Plan | null): Option[] {
     const flagged = { startM: attempt.start_m, endM: attempt.end_m };
     return attempt.options.flatMap((option): Option[] => {
       if (option.since === "taken") return [];
-      const ends = spliceEnds(plan.route.points, option.points, option.length_delta_m, flagged);
+      const ends = spliceEnds(plan.route.points, option.points, option.length_delta_m, flagged, option.since === "earlier");
       if (ends === null) return [];
       const tiers = Object.values(TIER).map((tier) => {
         const own = option.score_deltas.filter((delta) => delta.tier === tier);

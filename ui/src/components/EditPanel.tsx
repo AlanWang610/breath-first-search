@@ -241,7 +241,7 @@ export function EditPanel({
       </div>
       {locked.length > 0 && (
         <p className="muted small">
-          Locked: {locked.map((each) => `${km(each.start_m)}–${km(each.end_m)} km`).join(", ")}
+          Locked: {[...new Set(locked.map((each) => `${km(each.start_m)}–${km(each.end_m)} km`))].join(", ")}
         </p>
       )}
 

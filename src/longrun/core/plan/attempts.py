@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
+from itertools import pairwise
 from typing import Literal, NamedTuple
 
+from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.context import (
     DEADLINE_REASON,
     PLAN_MINUTES_MAX,
@@ -23,7 +25,15 @@ from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.measurement import Flag, ScorerResult, Tier
 from longrun.core.models.plan import Alternative, Attempt
 from longrun.core.plan.arbitrate import Candidate, ground_to_say_m
-from longrun.core.plan.diff import not_compared, place_along, route_diff, runs, score_deltas
+from longrun.core.plan.diff import (
+    SAME_LINE_M,
+    not_compared,
+    place_along,
+    places_along,
+    route_diff,
+    runs,
+    score_deltas,
+)
 from longrun.core.scorers.base import left_early
 
 #: `A` is always the line that was kept.
@@ -228,12 +238,61 @@ def _since(
         return "earlier"
     if tried.start_m is None or tried.end_m is None or len(option.points) < 2:
         return None
-    leaves = place_along(before, *option.points[0], tried.start_m)
-    joins = place_along(before, *option.points[-1], tried.end_m)
-    if leaves is None or joins is None or joins <= leaves:
+    found = way_on(before, option, tried.start_m, tried.end_m)
+    if found is None:
         return None
+    leaves, joins, _ = found
     ground = [(p.lat, p.lon) for p in before.points if leaves <= p.cum_dist_m <= joins]
     return None if len(ground) < 2 or runs(after, ground) else "earlier"
+
+
+#: How far the metres a way would add may be from what was recorded of it: a street's width at
+#: each end, there and back.
+FITS_M = 4 * SAME_LINE_M
+
+
+def _adds_as_recorded(more_m: float, way_m: float, recorded_m: float) -> bool:
+    return abs(more_m - recorded_m) <= max(FITS_M, way_m / 50)
+
+
+def way_on(
+    route: Route, option: Alternative, start_m: float, end_m: float
+) -> tuple[float, float, float] | None:
+    """Where a way leaves `route` and joins it again, and the metres it adds there, or `None`.
+
+    `start_m`-`end_m` is the stretch it was tried for. Where the line comes by an end more than
+    once, the pair meant is the one that adds what was recorded. With no such pair the way is not
+    one for this line: 300 m that joined it on a later lap took 34 km out of the run. Of ground
+    that has changed since, the record says nothing, and the pair is the nearest to the stretch.
+
+    `spliceEnds` in `ui/src/lib/alternatives.ts` is this on the page.
+    """
+    points = option.points
+    if len(points) < 2 or len(route.points) < 2:
+        return None
+    way_m = sum(haversine_m(*a, *b) for a, b in pairwise(points))
+    total = route.length_m
+    found: list[tuple[tuple[bool, float], tuple[float, float, float]]] = []
+    for leaves in places_along(route, *points[0]):
+        for joins in places_along(route, *points[-1]):
+            if joins <= leaves:
+                continue
+            # As `splice` builds it: the last point kept before, the way, the first kept after.
+            begins, ends = max(0.5, leaves), min(total - 0.5, joins)
+            before = [p for p in route.points if p.cum_dist_m < begins][-1]
+            after = next(p for p in route.points if p.cum_dist_m > ends)
+            steps_m = haversine_m(before.lat, before.lon, *points[0])
+            steps_m += haversine_m(*points[-1], after.lat, after.lon)
+            more_m = steps_m + way_m - (after.cum_dist_m - before.cum_dist_m)
+            if option.since == "earlier":
+                off_m = abs(leaves - start_m) + abs(joins - end_m)
+            elif _adds_as_recorded(more_m, way_m, option.length_delta_m):
+                off_m = abs(more_m - option.length_delta_m)
+            else:
+                continue
+            beside = not (leaves < end_m and joins > start_m)
+            found.append(((beside, off_m), (begins, ends, more_m)))
+    return min(found)[1] if found else None
 
 
 def _first_place(ground: Sequence[RoutePoint], after: Route, drift_m: float) -> float | None:
@@ -261,7 +320,45 @@ def _stretch(route: Route, kept: Route) -> list[tuple[float, float]]:
         return []
     start, end = spans[0].start_m, spans[-1].end_m
     points = [(p.lat, p.lon) for p in route.points if start <= p.cum_dist_m <= end]
-    return points if apart.spans or len(points) > 1 else []
+    if not apart.spans and len(points) < 2:
+        return []
+    if len(points) > 1 and not _makes(route, kept, points):
+        return _in_order(route, kept) or points
+    return points
+
+
+def _makes(route: Route, kept: Route, points: Sequence[tuple[float, float]]) -> bool:
+    """Whether these points of `route`, put into `kept`, add what `route` has over it."""
+    way_m = sum(haversine_m(*a, *b) for a, b in pairwise(points))
+    more_m = route.length_m - kept.length_m
+    return any(
+        joins > leaves and _adds_as_recorded(way_m - (joins - leaves), way_m, more_m)
+        for leaves in places_along(kept, *points[0])
+        for joins in places_along(kept, *points[-1])
+    )
+
+
+def _in_order(route: Route, kept: Route) -> list[tuple[float, float]]:
+    """What is left of `route` without the start and the finish it shares with `kept`.
+
+    Where a line runs a street twice, a part of it that `kept` left is still beside `kept`'s other
+    time there, and looks joined again before it is.
+    """
+    first = _shared(route.points, kept, 0.0, 1.0)
+    last = len(route.points) - 1 - _shared(route.points[::-1], kept, kept.length_m, -1.0)
+    return [(p.lat, p.lon) for p in route.points[first : last + 1]] if first < last else []
+
+
+def _shared(points: Sequence[RoutePoint], kept: Route, at_m: float, way: float) -> int:
+    """The last of `points` up to which `kept` runs them all in turn, from `at_m`."""
+    for i in range(1, len(points)):
+        step_m = abs(points[i].cum_dist_m - points[i - 1].cum_dist_m)
+        expected = at_m + way * step_m
+        place = place_along(kept, points[i].lat, points[i].lon, expected)
+        if place is None or abs(place - expected) > 2 * SAME_LINE_M:
+            return i - 1
+        at_m = place
+    return len(points) - 1
 
 
 __all__ = [
@@ -273,5 +370,6 @@ __all__ = [
     "longer",
     "stopped_improving",
     "tries",
+    "way_on",
     "why_stopped",
 ]

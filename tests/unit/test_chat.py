@@ -127,7 +127,7 @@ def _attempted(plan: Plan) -> Plan:
         option="B",
         label="alternative 1",
         points=[(leaves.lat, leaves.lon), (39.001, -94.585), (joins.lat, joins.lon)],
-        length_delta_m=90.0,
+        length_delta_m=56.0,
     )
     gone = option.model_copy(update={"option": "C", "points": [(39.2, -94.5), (39.3, -94.5)]})
     attempt = Attempt(
@@ -148,7 +148,7 @@ def test_b_is_the_line_the_sheet_printed_as_b_and_joins_where_it_does() -> None:
     (proposal,) = _read("use B for segment 14", plan).proposals
     assert proposal.start_m == pytest.approx(plan.route.points[12].cum_dist_m)
     assert proposal.end_m == pytest.approx(plan.route.points[17].cum_dist_m)
-    assert "+90 m" in proposal.summary
+    assert "+56 m" in proposal.summary
     assert "lines there are B" in _read("use C for segment 14", plan).text, "C joins nothing now"
     assert "passed it over: no scorer differs" in proposal.summary
 
@@ -160,7 +160,7 @@ def test_a_line_passed_over_goes_by_its_try_and_its_letter_as_the_sheet_and_the_
     elsewhere = plan.attempts[0].model_copy(update={"start_m": None, "end_m": None})
     plan = plan.model_copy(update={"attempts": [elsewhere, *plan.attempts]})
     (proposal,) = _read("use 2B for segment 14", plan, offers=_offer).proposals
-    assert "Use 2B" in proposal.summary and "+90 m" in proposal.summary
+    assert "Use 2B" in proposal.summary and "+56 m" in proposal.summary
     assert "There is no 1B" in _read("use 1B for segment 14", plan, offers=_offer).text
 
     # The sheet lists it here, and the line has since moved off both its ends (results/166).
@@ -176,14 +176,15 @@ def test_a_line_passed_over_goes_by_its_try_and_its_letter_as_the_sheet_and_the_
 
     # Put in, and asked for again: it was to replace itself for "-432 m" (results/181).
     def since(what: str) -> Plan:
-        options = [option.model_copy(update={"since": what}) for option in listed.options]
+        was = {"since": what, "length_delta_m": 500.0}
+        options = [option.model_copy(update=was) for option in listed.options]
         now = listed.model_copy(update={"options": options})
         return plan.model_copy(update={"attempts": [elsewhere, now]})
 
     said = _read("use 2B for segment 14", since("taken"), offers=_offer).text
     assert "2B is the way the line runs there now" in said
     (proposal,) = _read("use 2B for segment 14", since("earlier"), offers=_offer).proposals
-    assert "+90 m" not in proposal.summary, "that was against the line as it was"
+    assert "+56 m" in proposal.summary, "+500 m was against the line as it was"
     assert "against the line as it was then" in proposal.summary
 
 
@@ -217,7 +218,7 @@ def test_b_on_the_map_wins_over_b_on_the_sheet_while_the_line_is_the_same() -> N
     assert "It scores no better; crossings: +1 hard." in proposal.summary
     stale = shown.model_copy(update={"line": "another"})
     (proposal,) = _read("use B for segment 14", plan, shown=stale).proposals
-    assert "+90 m" in proposal.summary
+    assert "+56 m" in proposal.summary
 
 
 # --- the other exact forms ------------------------------------------------------------
