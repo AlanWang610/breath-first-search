@@ -8,6 +8,7 @@ spend beside what it spent.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -634,6 +635,59 @@ def test_both_sheets_have_the_hours_and_the_air_though_nothing_flags_it() -> Non
     row = next(line for line in markdown.splitlines() if "27.4 C" in line)
     assert row.split(" | ")[2:4] == ["31 C", "27.4 C"]
     assert "<th>Max WBGT</th>" in page and "<td>27.4 C</td>" in page
+
+
+def test_an_agencys_category_is_said_beside_a_models_number() -> None:
+    air = _air(us_aqi=30.0)
+    air.measurements[1].values.update(
+        source="Open-Meteo (CAMS model)", worst_forecast_category="Unhealthy"
+    )
+    said = render_markdown(_plan(results=[air]))
+    assert "US AQI up to 30, from Open-Meteo (CAMS model); the agency's forecast is \"Unh" in said
+
+
+@pytest.mark.parametrize(
+    ("wbgt", "said"),
+    [(-4.1, None), (28.0, "shorter for the heat: WBGT 28.0 C"), (None, "the heat is not known")],
+)
+def test_the_water_limits_say_when_heat_made_them_shorter(
+    wbgt: float | None, said: str | None
+) -> None:
+    values: dict[str, Any] = {"max_dry_gap_min": 20.0, "wbgt_used_c": wbgt}
+    water = ScorerResult(
+        name="resupply_schedule",
+        measurements=[SegmentMeasurement(segment_id="route", values=values)],
+    )
+    sheet = render_markdown(_plan(results=[water]))
+    assert (said in sheet) if said else ("limits on dry gaps" not in sheet)
+
+
+def test_a_carrier_with_no_signal_on_the_line_is_named_on_both_sheets() -> None:
+    """An Ozarks line where one carrier of four had none for all of it, and nothing said so."""
+    plan = _plan()
+    km = plan.route.length_m / 1000.0
+    phone = ScorerResult(
+        name="cell_coverage",
+        measurements=[
+            SegmentMeasurement(
+                segment_id="route",
+                values={
+                    "longest_gap_by_carrier": f"AT&T 0.0 km; T-Mobile {km - 0.5:.1f} km; "
+                    f"US Cellular 0.3 km; Verizon {km:.1f} km"
+                },
+            )
+        ],
+        coverage=[CoverageEntry(source="fcc_lte", kind="self_report", checked=True)],
+    )
+    plan = plan.model_copy(update={"results": [phone]})
+    said = (
+        f"Phone signal, as the carriers filed it in May 2021: none from Verizon anywhere on this "
+        f"line; T-Mobile has none for {km - 0.5:.1f} km in one stretch; "
+        "AT&T, US Cellular: no gap of 1 km."
+    )
+    assert said in render_markdown(plan)
+    assert "none from Verizon anywhere on this line" in render_html(plan)
+    assert "Phone signal: not established - did not run." in render_markdown(_plan())
 
 
 def test_air_nobody_measured_is_said_to_be_not_established() -> None:

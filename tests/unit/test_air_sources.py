@@ -128,6 +128,38 @@ def test_the_newest_hour_is_read_off_the_file_and_stepped_back_from(
         assert served == [], "a second plan reads the cache"
 
 
+@pytest.mark.parametrize(("time", "began"), [("3:00", 10), ("0:00", 7), ("10:00", 17)])
+def test_a_morning_hour_has_one_digit_in_the_file(time: str, began: int) -> None:
+    """The real file of 26 December wrote `3:00`: every monitor was dropped until ten o'clock."""
+    row = REPORTING_AREAS.splitlines()[1].replace("|13:00|", f"|{time}|")
+    rows = airnow.parse_reporting_areas(row, CELL)
+    assert airnow.latest_hour(rows, -8.0) == datetime(2026, 12, 24, began, 0)
+    assert airnow.latest_hour([{**rows[0], "time": ""}], -8.0) is None
+
+
+def test_a_run_past_midnight_has_both_days_forecasts(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second day's is a category with no number, and the first day's was all that was said."""
+    monkeypatch.setattr(
+        airnow, "_get_text", lambda url, _: REPORTING_AREAS if "reportingarea" in url else None
+    )
+    route = _route()
+    etas = [datetime(2026, 12, 24, 23, 58) + timedelta(seconds=15 * i) for i in range(21)]
+    with SqliteCache() as cache:
+        _modelled(cache)
+        result = air_quality(
+            route, segment_route(route, way_ids=[1] * 21), _ctx(tmp_path, cache), etas
+        )
+    first, last = result.measurements[0].values, result.measurements[-2].values
+    assert (first["aqi_category"], first["us_aqi"]) == ("Good", 50.0)
+    assert (last["aqi_category"], last["us_aqi"], last["aqi_source"]) == ("Moderate", 29.0, MODEL)
+    summary = result.measurements[-1].values
+    assert summary["worst_forecast_category"] == "Moderate"
+    [line] = [c for c in result.coverage if c.kind == "aqi_forecast"]
+    assert "Good on 2026-12-24" in str(line.reason) and "Moderate on 2026-12-25" in str(line.reason)
+
+
 def test_a_day_not_begun_is_read_from_todays_file(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

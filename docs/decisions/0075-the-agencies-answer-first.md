@@ -81,3 +81,12 @@ boundaries; if a route is ever matched to the wrong metro, that is the fix.
 A 4xx "stops nothing" was right about places and wrong about days: Open-Meteo refuses a day past its
 range with a 400 at every site. That is now remembered for the plan, and a day known to be out of
 reach is not asked for ([ADR 0114](0114-a-day-no-service-has-is-not-asked-for.md)).
+
+## Addendum, 26 December 2026
+
+**The file writes the hour of a morning with one digit** (`3:00`). Only two-digit hours were read, so
+from midnight to ten o'clock local time no monitor was asked for, and the plan said that no agency
+reported an observed AQI, while one in west Phoenix read 142 ug/m3.
+
+**A run past midnight has two dates**, and each segment takes the forecast of its own. The sheet's line
+gives an agency's category beside the number, since the number may be a model's.

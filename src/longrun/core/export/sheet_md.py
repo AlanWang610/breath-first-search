@@ -36,6 +36,9 @@ WORST_N = 5
 #: reports 201 of them, and a table of all 201 is a table nobody reads.
 MEET_ROWS = 12
 
+#: A stretch without one carrier's signal shorter than this is not named.
+PHONE_GAP_KM = 1.0
+
 #: Tool calls named on the sheet's "slowest" line.
 SLOWEST_N = 3
 
@@ -994,12 +997,14 @@ def _resupply_section(plan: Plan) -> list[str]:
         out.append(line)
         if (bought := _carry_if_bought(plan, float(carry))) is not None:
             out.append(bought)
+    from longrun.core.scorers.heat import WBGT_SOFT_C
+
     wbgt = values.get("wbgt_used_c")
-    if isinstance(wbgt, int | float):
-        out.append(
-            f"- Thresholds scaled for WBGT {float(wbgt):.1f} C "
-            f"(scope 8.3: the dry-gap limits shrink as it rises)"
-        )
+    if not isinstance(wbgt, int | float):
+        if "wbgt_used_c" in values:
+            out.append("- The limits on dry gaps are those of a cool day: the heat is not known")
+    elif float(wbgt) > WBGT_SOFT_C:
+        out.append(f"- The limits on dry gaps are shorter for the heat: WBGT {float(wbgt):.1f} C")
     unreadable = values.get("services_with_unreadable_hours")
     if isinstance(unreadable, int | float) and unreadable:
         out.append(
@@ -1107,9 +1112,12 @@ def _air_quality_lines(plan: Plan) -> list[str]:
     said = []
     aqi, expected = worst("us_aqi"), worst("pm2_5_ug_m3")
     monitor, sensor = worst("observed_pm2_5_ug_m3"), worst("sensor_pm2_5_ug_m3")
-    source = (_summary_of(plan, "air_quality") or {}).get("source")
+    summary = _summary_of(plan, "air_quality") or {}
+    source, agency = summary.get("source"), summary.get("worst_forecast_category")
     if aqi is not None:
         said.append(f"US AQI up to {aqi:.0f}" + (f", from {source}" if source else ""))
+    if agency:  # An agency may give this and no number, and the number is then a model's.
+        said.append(f'the agency\'s forecast is "{agency}"')
     if expected is not None:
         said.append(f"PM2.5 up to {expected:.1f} ug/m3 expected")
     if monitor is not None:
@@ -1277,6 +1285,31 @@ def _urgent_care_line(plan: Plan) -> list[str]:
     ]
 
 
+def _phone_line(plan: Plan) -> list[str]:
+    """What each carrier leaves without signal (scope 7.7). A flag is raised only where none of
+    them has any, and a runner carries one phone."""
+    result = plan.result("cell_coverage")
+    summary = _summary_of(plan, "cell_coverage")
+    longest = (summary or {}).get("longest_gap_by_carrier")
+    if result is None or not longest:
+        return [f"Phone signal: not established - {_not_run(plan, 'cell_coverage')}."]
+    gaps = {}
+    for each in str(longest).split("; "):
+        carrier, _, gap = each.removesuffix(" km").rpartition(" ")
+        gaps[carrier] = float(gap)
+    length_km = plan.route.length_m / 1000.0
+    none = [name for name, km in gaps.items() if km >= length_km - 0.1]
+    some = {name: km for name, km in gaps.items() if name not in none and km >= PHONE_GAP_KM}
+    said = []
+    if none:
+        said.append(f"none from {' or '.join(none)} anywhere on this line")
+    said += [f"{name} has none for {km:.1f} km in one stretch" for name, km in some.items()]
+    if rest := [name for name in gaps if name not in none and name not in some]:
+        said.append(f"{', '.join(rest)}: no gap of {PHONE_GAP_KM:.0f} km")
+    of = " in May 2021" if any(c.source == "fcc_lte" for c in result.coverage) else ""
+    return [f"Phone signal, as the carriers filed it{of}: {'; '.join(said)}."]
+
+
 def _logistics_section(plan: Plan) -> list[str]:
     """Scope 9: bailouts and crew points, with times.
 
@@ -1319,7 +1352,7 @@ def _logistics_section(plan: Plan) -> list[str]:
                 out.append(f"- {where}{when} - {flag.detail or flag.reason_code}")
             if len(stranded) > WORST_N:
                 out.append(f"- ...and {len(stranded) - WORST_N} more, in `plan.json`")
-    out += ["", *_urgent_care_line(plan), ""]
+    out += ["", *_urgent_care_line(plan), "", *_phone_line(plan), ""]
     out += _departures_lines(plan)
 
     crew = plan.result("crew_points")

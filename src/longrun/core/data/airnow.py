@@ -216,14 +216,18 @@ def latest_hour(rows: list[dict[str, Any]], utc_offset_hours: float) -> datetime
     A row's time is the local *end* of its hour. The route's own offset reads it: an area in
     the next zone over would be an hour out, which costs one more step back below.
     """
-    ends = [
-        datetime.fromisoformat(f"{row['date']}T{row['time']}:00")
-        for row in rows
-        if row["type"] == "O" and len(row["time"]) == 5
-    ]
+    ends = [end for row in rows if row["type"] == "O" and (end := _ends_at(row)) is not None]
     if not ends:
         return None
     return max(ends) - timedelta(hours=utc_offset_hours + 1.0)
+
+
+def _ends_at(row: dict[str, Any]) -> datetime | None:
+    """A row's own date and time. The file writes `3:00`, and only from ten o'clock two digits."""
+    hour, _, minute = row["time"].partition(":")
+    if not (hour.isdigit() and minute.isdigit()):
+        return None
+    return datetime.fromisoformat(row["date"]) + timedelta(hours=int(hour), minutes=int(minute))
 
 
 def _get_text(url: str, ctx: ScorerContext) -> str | None:

@@ -37,7 +37,7 @@ from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 from longrun.core.scorers.base import unavailable
 
 if TYPE_CHECKING:  # pragma: no cover
-    from datetime import datetime
+    from datetime import date, datetime
 
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.geometry import Route, Segment
@@ -64,14 +64,19 @@ def air_quality(
 
     day = etas[0].date()
     air = route_air_quality(route, ctx, day, etas=etas)
-    airnow = route_airnow(route, ctx, day, air.utc_offset_hours)
+    # A forecast is for a date, and a run past midnight is on two of them.
+    by_day = {
+        each: route_airnow(route, ctx, each, air.utc_offset_hours)
+        for each in sorted({day, etas[-1].date()})
+    }
+    airnow = by_day[day]
     purpleair = route_purpleair(route, ctx, day)
 
     result = ScorerResult(name=name)
     expected: list[float] = []
     observed: list[float] = []
     sources: set[str] = set()
-    areas: dict[str, AreaAqi] = {}
+    areas: dict[tuple[date, str], AreaAqi] = {}
 
     for segment in segments:
         when = etas[segment.start_idx] if segment.start_idx < len(etas) else etas[0]
@@ -80,13 +85,13 @@ def air_quality(
         reading = air.at_distance(centre, when)
         modelled = None if reading is None else reading.us_aqi
 
-        area = airnow.area_near(middle.lat, middle.lon)
+        area = by_day.get(when.date(), airnow).area_near(middle.lat, middle.lon)
         monitor = airnow.monitor_near(middle.lat, middle.lon)
         sensor = purpleair.near(middle.lat, middle.lon)
 
         aqi, source, confidence = modelled, MODEL, MODEL_CONFIDENCE
         if area is not None:
-            areas[area.area] = area
+            areas[when.date(), area.area] = area
             if area.aqi is not None:
                 aqi, source, confidence = area.aqi, AIRNOW, AIRNOW_CONFIDENCE
         if aqi is not None:
@@ -131,7 +136,7 @@ def air_quality(
                 "observed_at_utc": airnow.observed_at.isoformat()
                 if observed and airnow.observed_at
                 else None,
-                "reporting_area": "; ".join(sorted(areas)) or None,
+                "reporting_area": "; ".join(sorted({area for _, area in areas})) or None,
                 "sites": len(air.sites),
                 "sites_answered": sum(1 for s in air.sites if s.hours),
                 "source": " and ".join(sorted(sources)) or None,
@@ -152,17 +157,22 @@ def _forecast_text(area: AreaAqi) -> str:
 
 
 def _airnow_coverage(
-    airnow: AirNow, areas: dict[str, AreaAqi], observed: list[float]
+    airnow: AirNow, areas: dict[tuple[date, str], AreaAqi], observed: list[float]
 ) -> list[CoverageEntry]:
     """Two lines: the forecast and the monitors fail separately, and mean separate things."""
     agencies = sorted({a.agency for a in areas.values() if a.agency})
     credit = f"; data from {', '.join(agencies)}" if agencies else ""
     far = f"no reporting area within {AREA_RADIUS_M / 1000:.0f} km has a forecast for this date"
+    days = {day for day, _ in areas}
+    said = [
+        _forecast_text(areas[each]) + (f" on {each[0].isoformat()}" if len(days) > 1 else "")
+        for each in sorted(areas)
+    ]
     forecast = CoverageEntry(
         source="airnow",
         kind="aqi_forecast",
         checked=bool(areas),
-        reason=f"forecast for {'; '.join(_forecast_text(areas[a]) for a in sorted(areas))}{credit}"
+        reason=f"forecast for {'; '.join(said)}{credit}"
         if areas
         else airnow.forecast_reason or far,
     )
