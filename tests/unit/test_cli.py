@@ -260,13 +260,13 @@ def test_the_offline_env_var_reaches_the_command(
     from longrun.cli import repair as command
 
     seen: list[bool] = []
-    real = command.SqliteCache
+    real = command.runners_cache
 
     def spy(*args: object, offline: bool = False, **kwargs: object) -> object:
         seen.append(offline)
         return real(*args, offline=offline, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(command, "SqliteCache", spy)
+    monkeypatch.setattr(command, "runners_cache", spy)
     monkeypatch.setenv("LONGRUN_OFFLINE", "1")
     runner.invoke(app, ["repair", str(route_file), "--date", "2026-03-15", "--start", "07:30"])
     assert seen == [True]
