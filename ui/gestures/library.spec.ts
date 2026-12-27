@@ -141,7 +141,7 @@ test("how strongly a surface is wanted, and what else counts for more, are saved
   const saved = async (key: string) =>
     ((await profile(app)) as unknown as Record<string, { value: unknown; weight: number }>)[key]!;
   const surface = row("Surface");
-  const strength = surface.getByLabel("how strongly (0 to 1)");
+  const strength = surface.getByLabel("how strongly (-1 to 1)");
 
   await expect(strength).toHaveCount(0); // "mixed" has no view
   await surface.getByLabel("prefer").selectOption("dirt");
