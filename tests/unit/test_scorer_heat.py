@@ -7,6 +7,7 @@ and that the start-time sweep and the scorer cannot give two answers for one hou
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -20,7 +21,8 @@ from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
-from longrun.core.models.profile import PreferenceProfile
+from longrun.core.models.measurement import FlagKind
+from longrun.core.models.profile import PreferenceEntry, PreferenceProfile
 from longrun.core.scorers import start_time_optimizer as sweep
 from longrun.core.scorers import sun
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
@@ -81,8 +83,8 @@ def _ctx(tmp_path: Any, *, wind: float | None = 2.0, cloud: float = 0.0) -> Scor
     )
 
 
-def _horizons(monkeypatch: pytest.MonkeyPatch, angle_rad: float) -> None:
-    """Every point sees a skyline this high all round."""
+def _horizons(monkeypatch: pytest.MonkeyPatch, angle_rad: float | np.ndarray) -> None:
+    """Every point sees a skyline this high all round, or each its own."""
 
     class _Coverage:
         answered = True
@@ -100,8 +102,8 @@ def _horizons(monkeypatch: pytest.MonkeyPatch, angle_rad: float) -> None:
         rung = 0
 
     class _Horizons:
-        horizons = np.full((POINTS, 8), angle_rad)
-        svf = np.full(POINTS, float(np.cos(angle_rad) ** 2))
+        horizons = np.full((POINTS, 8), np.reshape(angle_rad, (-1, 1)))
+        svf = np.full(POINTS, np.cos(angle_rad) ** 2)
         support = np.ones(POINTS)
         uncast = np.zeros(POINTS, dtype=bool)
         coverage = _Coverage()
@@ -137,6 +139,55 @@ def test_the_same_air_is_hotter_in_the_sun_than_behind_a_wall(
     assert {f.reason_code for f in open_road.flags} == {"wbgt_above_hard_floor"}
     assert MEASURED_SUN in _summary(open_road)["formula"]
     assert "W/m2 of sun" in open_road.flags[0].detail
+
+
+@pytest.mark.parametrize(
+    ("weights", "reason", "in_shade"),
+    [
+        ({"hot": 1.0}, "shaded_against_preference", True),
+        ({"hot": -1.0}, "exposed_against_preference", False),
+        # 32 C is not cool, so a wish for sun in the cold has nothing to say of it.
+        ({"cool": 1.0}, None, False),
+    ],
+)
+def test_who_likes_the_sun_in_the_heat_is_told_of_the_shade_and_of_the_heat(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    weights: dict[str, float],
+    reason: str | None,
+    in_shade: bool,
+) -> None:
+    """Phoenix's golden street has no shade on it, so nothing there is against the preference."""
+    half = POINTS // 2
+    _horizons(monkeypatch, np.where(np.arange(POINTS) < half, 1.5, 0.0))
+    route = _route()
+    segments = segment_route(route, way_ids=[1] * half + [2] * (POINTS - half))
+    ctx = _ctx(tmp_path)
+
+    def judged(profile: PreferenceProfile) -> tuple[Any, Any]:
+        with_it = replace(ctx, profile=profile)
+        shade = sun.sun_exposure(route, segments, with_it, _etas(route))
+        return shade, heat_stress(route, segments, with_it, _etas(route), prior=[shade])
+
+    plain, heat = judged(PreferenceProfile())
+    shade, heat_of_it = judged(PreferenceProfile(sun=PreferenceEntry(value=weights)))
+
+    behind = {s.id for s in segments if s.end_idx < half}
+    open_road = {s.id for s in segments if s.start_idx >= half}
+    assert behind and open_road
+    flagged = {f.segment_id for f in shade.flags}
+    if reason is None:
+        assert not flagged
+    else:
+        assert {(f.reason_code, f.kind) for f in shade.flags} == {(reason, FlagKind.SOFT)}
+        assert flagged >= (behind if in_shade else open_road)
+        assert not flagged & (open_road if in_shade else behind)
+        said = "0% sunlit at 32 C, against a stated sun preference"
+        assert not in_shade or shade.flags[0].detail == said
+
+    # What was measured is the same for everybody, and so is what the heat does.
+    assert plain.flags == [] and shade.measurements == plain.measurements
+    assert heat.flags and heat_of_it.flags == heat.flags
 
 
 def test_cloud_and_wind_each_bring_it_down(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
