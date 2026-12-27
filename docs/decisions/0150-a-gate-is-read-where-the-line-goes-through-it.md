@@ -54,7 +54,8 @@ and it is most often the runner's. If one does, the gate is judged like any othe
 about it, and the public way past a gate is nearer than that.
 
 **A gate with `opening_hours` is `access_hours`' to judge**, at the arrival, by the parser there is. Shut then
-is soft, as a park's gate is, and gives the start that would have it open. Hours nobody can read are said to be
+is soft, as a park's gate is, and says when it opens. The start is chosen by it, and what start would find it
+open is said, since [ADR 0152](0152-a-start-is-judged-by-what-is-shut-when-the-runner-gets-there.md): until then it was a number in `plan.json` that nothing read. Hours nobody can read are said to be
 unread. One that is `locked=yes` as well is locked outside its hours; `locked=yes` with `24/7` contradicts
 itself, and is said unless `access` shuts it too.
 

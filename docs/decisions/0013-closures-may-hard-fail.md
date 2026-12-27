@@ -322,3 +322,11 @@ about a whole jurisdiction, which had this rule with no margin, have the same on
 any part of the run is told of as before, wherever the runner is by then, and so is one with no dates, or
 a run with no clock to read them by. A refresh for another day asks the feeds again, so what is over on
 Monday and not on Sunday comes back with the date.
+
+## Addendum, 2026-12-27: the start shift was read by nobody
+
+The decision on `access_hours` rests on §8.1 step 7 solving a gate by the clock. The shift was surfaced, and nothing read
+it: the optimizer never asked about a gate, and the planner could choose a start that met a shut one, or a closure that
+failed the plan, with clear starts in the window. [ADR 0152](0152-a-start-is-judged-by-what-is-shut-when-the-runner-gets-there.md)
+does what this one took for done, by judging each start and not by the shift, which knows of one start and one gate. A
+gate stays soft and in the comfort tier. It is still a reason to look for a way round when no start opens it.
