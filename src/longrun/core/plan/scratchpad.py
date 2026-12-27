@@ -171,7 +171,10 @@ def plan_beside(path: Path) -> tuple[Path | None, str] | None:
     said = f"{path} is the working record of a plan and not the plan"
     beside = path.with_name("plan.json")
     if "id" not in (plan := _json(beside)):
-        return None, f"{said}, and no plan.json is beside it. Give the plan.json that was written"
+        why = "no plan.json is beside it"
+        if beside.exists():
+            why = "the plan.json beside it cannot be read"
+        return None, f"{said}, and {why}. Give the plan.json that was written"
     if plan["id"] != of["plan_id"]:
         return None, f"{said}, and {beside} is another plan. Give that one if it is the one meant"
     return beside, f"{said}. Give the plan beside it: {beside}"

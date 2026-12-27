@@ -496,6 +496,19 @@ def test_a_scratchpad_with_no_plan_of_its_own_beside_it_is_refused(
         if stored.exists():
             assert json.loads(stored.read_text(encoding="utf-8")) == other
             stored.unlink()
+    stored.write_text("{", encoding="utf-8")
+    broken = _ask_tool("lock_segment", plan_path=str(pad), start_m=100, end_m=900)
+    assert "the plan.json beside it cannot be read" in broken["reason"]
+
+
+def test_a_pin_with_its_numbers_the_wrong_way_round_is_answered_with_a_reason(
+    folder: dict[str, Any],
+) -> None:
+    stored = Path(folder["plan_path"])
+    before = stored.read_bytes()
+    answer = _ask_tool("pin_waypoint", plan_path=str(stored), lat=-122.4, lon=37.77)
+    assert answer["checked"] is False and "latitude comes first" in answer["reason"]
+    assert stored.read_bytes() == before
 
 
 @pytest.mark.parametrize("name", ["lock_segment", "pin_waypoint"])

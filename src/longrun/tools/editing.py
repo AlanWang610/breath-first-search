@@ -440,6 +440,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.models.geometry import LatLon
         from longrun.core.plan.edits import how_to_pass, insert_via
 
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            return unavailable("pin_waypoint", f"{lat}, {lon} is no place: latitude comes first")
         try:
             plan, path = _stored_plan(plan_path)
         except ValueError as exc:
