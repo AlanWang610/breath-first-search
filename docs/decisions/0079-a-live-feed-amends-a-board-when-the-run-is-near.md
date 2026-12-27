@@ -67,10 +67,10 @@ Database lists for a loaded agency was looked at, each asked once or twice, and 
 |---|---|---|---|
 | Santa Cruz METRO | yes | yes | 90 of 90 trips, 558 of 558 stops; the alerts' 6 stops and 10 routes too |
 | Emery Go-Round | yes | yes | 15 of 15 trips |
-| MVgo | yes | yes | both empty on a Saturday evening |
+| MVgo | **not yet** | yes | both empty on a Saturday evening; loops, see below |
 | Mountain View Community Shuttle | yes | yes | no trip running; both stops of its alerts |
 | SMART, Wilsonville | yes | yes | 2 of 2 trips |
-| Yamhill County | yes | yes | 2 of 2 trips |
+| Yamhill County | **not yet** | yes | 2 of 2 trips; loops, see below |
 | ClackCo Connects, Clackamas | **no** | yes | the live trips are of the vendor's own timetable: 0 of its 67 trips, 169 stops and 4 routes are in the loaded one |
 | Sandy Area Metro | **no** | yes | the same: 0 of 130 trips, 259 stops and 6 routes |
 | Washington Park Shuttle | needs a key | yes | empty |
@@ -78,6 +78,12 @@ Database lists for a loaded agency was looked at, each asked once or twice, and 
 - **A trip feed whose ids are another timetable's is not named.** It answers, and can amend nothing. Its
   alerts are named where they are for the whole agency, as all five seen were. One for a stop or a route
   would be left out, because the id is not known here.
+- **A loop calls twice at a stop, and an update names the stop twice.** The timetable boards it the first
+  time, so the first is what counts: with the last, Emery Go-Round's 19:00 from MacArthur, on time, was
+  "+40 min". That is right where a feed lists the stops a bus has passed, as Emery's does. One that drops
+  them leaves only the return, which nothing here can tell from a late departure: the timetable keeps no
+  `stop_sequence`. So the trips of MVgo (63 of 70 are loops) and Yamhill (42 of 98) are not named until
+  somebody has seen theirs with a bus on the way.
 - **Left out because they need a key**: VTA, San Francisco Bay Ferry, VINE, RideKC and Tillamook (the
   vendor's), Muni, Caltrain and Tri Delta (511.org's), TriMet with the Portland Streetcar, and Marin
   Transit. **Valley Metro**, Phoenix's only agency, is listed as needing none, and its address carries an

@@ -483,6 +483,32 @@ def test_a_bus_that_has_gone_does_not_make_the_ones_after_it_live(tmp_path: Path
     assert not board.summary().startswith("live") and board.lines[0].late_min == []
 
 
+@pytest.mark.parametrize("first", ["on time", "no data", "skipped"])
+def test_a_loops_return_to_a_stop_is_not_its_departure(tmp_path: Path, first: str) -> None:
+    """Emery Go-Round's 19:00 from MacArthur came back at 19:40, and read as 40 min late."""
+    leaves, returns = NOW + timedelta(minutes=8), NOW + timedelta(minutes=48)
+    said = {
+        "on time": _stop("P1", time=leaves),
+        "no data": _field(4, "P1") + _field(5, 2),
+        "skipped": _field(4, "P1") + _field(5, 1),
+    }[first]
+    loop = _update("A", said, _stop("P2", delay=60), _stop("P1", time=returns))
+    board = _board(tmp_path, _Agency(trips=_feed(loop)))
+    shown = [f"{t:%H:%M}" for t in board.lines[0].next]
+    assert "19:08" in shown and all(not late for late in board.lines[0].late_min)
+    assert ("18:28" in shown) is (first != "skipped")
+
+
+def test_alerts_nobody_read_are_said_beside_trips_that_say_nothing(tmp_path: Path) -> None:
+    def down(url: str) -> bytes:
+        if url == ALERTS:
+            raise OSError("gone")
+        return _feed()
+
+    said = _board(tmp_path, down).live_reason
+    assert "names none of these departures; service alerts: " in said
+
+
 def test_the_regions_ask_every_keyless_feed_whose_ids_are_the_timetables() -> None:
     """Scope 7.7, "GTFS-RT where published". Which publish, and which are left out and why, is
     ADR 0079's addendum."""
@@ -504,16 +530,17 @@ def test_the_regions_ask_every_keyless_feed_whose_ids_are_the_timetables() -> No
         "mbta",
         "santa-cruz-metro",
         "emery-go-round",
-        "mvgo",
         "mountain-view-community",
         "smart-wilsonville",
-        "yamhill-county-transit",
     }
-    # Live trips with another timetable's ids, and one with no live trips to ask for without a key.
+    # Live trips with another timetable's ids, one with none to ask for without a key, and two
+    # that run loops.
     assert alerted - predicted == {
         "clackamas-county",
         "sandy-area-metro",
         "washington-park-shuttle",
+        "mvgo",
+        "yamhill-county-transit",
     }
     assert predicted <= alerted
     for name in alerted:

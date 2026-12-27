@@ -801,7 +801,9 @@ def board_of_one(
         # What the feed amended is not on the board: a bus that has gone, or tomorrow's. These
         # times are the schedule's, and called live they read as on time.
         lines = [line.model_copy(update={"late_min": []}) for line in lines]
-        answered = answered.model_copy(update={"live_at": None, "live_reason": SILENT})
+        answered = answered.model_copy(
+            update={"live_at": None, "live_reason": _silent(answered.live_reason)}
+        )
     if not lines:
         return answered.model_copy(
             update={
@@ -994,7 +996,10 @@ def _amend(
         }
         found, reason = live.alerts(feed.realtime_alerts, stops, routes)
         if reason is not None:
-            said.setdefault("live_reason", f"service alerts: {reason}")
+            unread = f"service alerts: {reason}"
+            if said.get("live_reason") == SILENT:
+                said["live_reason"] = _silent(unread)
+            said.setdefault("live_reason", unread)
         here = {key[len(prefix) :] for key in cluster}
         here |= {index.slice.stops[key].station[len(prefix) :] for key in cluster}
         lines = {index.slice.patterns[one.pattern][0] for one in departures}
@@ -1008,6 +1013,11 @@ def _amend(
             offset_hours=offset_hours,
         )
     return departures, said
+
+
+def _silent(alerts_unread: str | None) -> str:
+    """That the trips' feed names none of a board's, and what went unread of its alerts."""
+    return f"{SILENT}; {alerts_unread}" if alerts_unread else SILENT
 
 
 def _undated_runs(

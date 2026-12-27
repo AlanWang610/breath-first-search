@@ -221,9 +221,9 @@ gtfs:
       Contains information from MVgo's GTFS and GTFS Realtime (https://mvgo.org/developers/),
       which is made available under the ODC Attribution License
       (https://opendatacommons.org/licenses/by/1-0/)
-    # Live and keyless, under the same license by name. It answered on the evening of Saturday
-    # 2026-12-26 with no trip and no alert, so that its trips are this timetable's is not yet seen.
-    realtime_trips: https://mtma.tripshot.com/v1/gtfs/realtime/feed/mvgo?types=TripUpdate
+    # Live and keyless, under the same license by name. Its trips (`types=TripUpdate`) are not
+    # named: 63 of 70 come back to a stop they left, and nobody has seen whether the feed lists
+    # stops already passed. If it does not, a return reads as a late departure (ADR 0079).
     realtime_alerts: https://mtma.tripshot.com/v1/gtfs/realtime/feed/mvgo?types=Alert
   mountain-view-community:  # Mountain View Community Shuttle
     path: ../../data/gtfs/bayarea/mountain-view-community.zip

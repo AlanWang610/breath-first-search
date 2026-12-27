@@ -143,9 +143,9 @@ gtfs:
     url: https://ycta.connexionz.net/rtt/public/resource/gtfs.zip
     licence: Oregon GTFS terms and guidelines
     licence_url: https://oregon-gtfs.com/
-    # Live and keyless, beside the timetable (Mobility Database, tld-5555). Both trips it spoke of on
-    # 2026-12-27 are in this timetable.
-    realtime_trips: https://ycta.connexionz.net/rtt/public/utility/gtfsrealtime.aspx/tripupdate
+    # Live and keyless, beside the timetable (Mobility Database, tld-5555). Its trips (`/tripupdate`)
+    # are this timetable's and are not named: 42 of 98 come back to a stop they left, and nobody
+    # has seen whether the feed lists stops already passed (ADR 0079).
     realtime_alerts: https://ycta.connexionz.net/rtt/public/utility/gtfsrealtime.aspx/alert
   tillamook-county:  # Tillamook County Transportation District, mdb-246
     path: ../../data/gtfs/pdxvan/tillamook-county.zip

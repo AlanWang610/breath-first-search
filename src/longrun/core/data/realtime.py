@@ -203,10 +203,14 @@ def decode_trips(data: bytes, stops: Iterable[str]) -> dict[str, Any]:
                 "cancelled": _int(trip, 4) in (3, 7),
                 "stops": {},
             }
+            seen: set[str] = set()
             for stop in _parts(update, 2):
                 stop_id = _text(stop, 4)
-                if stop_id not in wanted:
+                # A loop comes back to where it began, and a timetable boards it the first time.
+                # The return took its place, and a bus on time was 40 min late.
+                if stop_id not in wanted or stop_id in seen:
                     continue
+                seen.add(stop_id)
                 relation = _int(stop, 5) or 0
                 if relation == 1:
                     record["stops"][stop_id] = {"skipped": True}
