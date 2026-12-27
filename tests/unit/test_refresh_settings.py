@@ -26,6 +26,7 @@ from typer.testing import CliRunner
 
 from longrun.api.app import create_app
 from longrun.cli.main import app as cli
+from longrun.core.data.cache import SqliteCache
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import FlagKind
 from longrun.core.models.plan import Manifest, Plan
@@ -119,6 +120,15 @@ def test_nothing_changed_and_all_that_was_carried_still_is(path: Path, refresh: 
     said = refresh()
     assert _carried(path) == TIME_INDEPENDENT
     assert "your floor" not in said and "preference changed" not in said
+
+
+def test_what_has_news_is_asked_for_again(
+    path: Path, refresh: Refresh, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[bool] = []
+    monkeypatch.setattr(SqliteCache, "ask_again", lambda self: asked.append(True))
+    refresh()
+    assert asked == [True]
 
 
 def test_a_raised_stress_floor_is_applied_and_said(path: Path, refresh: Refresh) -> None:

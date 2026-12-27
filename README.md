@@ -83,8 +83,8 @@ itself and passes what its own configuration says:
 **What outside services answered is kept for 30 days** in `~/.longrun/cache/`, for the command line,
 the page and the MCP tools alike (ADR 0145). The same plan again asks nobody, and `--offline` makes
 it with no network. An answer about today or later is asked for again after three hours, and a
-weather warning after half an hour. The files say where you run and which places you looked up. They
-stay on this machine, readable by you alone. To be rid of them, delete that directory. `--cache FILE`
+weather warning after half an hour; `longrun refresh` asks for all of them again at once. The files
+say where you run and which places you looked up. They stay on this machine, readable by you alone. To be rid of them, delete that directory. `--cache FILE`
 or `LONGRUN_CACHE_DIR` names another place, and `none` for either keeps nothing between runs. The
 closure lists of Michigan, New Mexico and Oklahoma publish no terms of use and are never kept, so a
 plan that used one cannot be made again offline.

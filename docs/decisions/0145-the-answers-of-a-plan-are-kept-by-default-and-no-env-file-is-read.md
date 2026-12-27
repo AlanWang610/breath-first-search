@@ -54,6 +54,11 @@ client's own `env` block. A copy of the file changes nothing until it is edited.
 
 Heights are read from files and no service is asked for them.
 
+**A refresh asks for all of it again at once**, whatever its age, but for what is final or has no day: it is run to
+be told of a closure since the plan, and with a cache by default it had answered from the plan's own. An answer from
+before is still used, and named, where a service does not reply. An answer given by a clock that was ahead is not
+fresh.
+
 Two rules changed with it. *A forecast made before a day is not final once the day is over*: it was read as if
 it were. *A feed or a sensor whose key is not set answers only from what is still fresh*: a key given with
 `--env-file` one day and not the next would have brought back that day's closures, with nothing to say how old

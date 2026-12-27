@@ -323,6 +323,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             start_window=stored.request.start_window,
             drawn=stored.had_router,
             latency_budget_s=RESCORE_LATENCY_BUDGET_S,
+            again=True,
         ) as ctx:
             out = rescore_plan(
                 stored, ctx, start_at=start_at, only=set(SCORERS) if saved_profile else None

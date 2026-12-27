@@ -306,6 +306,7 @@ def refresh(
         start_window=stored.request.start_window,
         drawn=stored.had_router,
         latency_budget_s=RESCORE_LATENCY_BUDGET_S,
+        again=True,
     ) as ctx:
         refreshed = rescore_plan(
             stored,

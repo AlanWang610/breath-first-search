@@ -72,6 +72,7 @@ def open_context(
     budget: Budget | None = None,
     standing: Standing | None = None,
     drawn: bool = False,
+    again: bool = False,
 ) -> Iterator[ScorerContext]:
     """Open the one context a plan is scored against, and close its cache afterwards.
 
@@ -88,6 +89,8 @@ def open_context(
 
     `drawn` says a router was asked for this plan (`Plan.had_router`). It is then on the
     context again, so a refresh keeps the crew's driving times the plan was made with.
+
+    `again` asks every service that has news again, for a refresh.
     """
     standing = load_standing() if standing is None else standing
     # Precedence: an explicit path, then LONGRUN_CACHE_DIR, then the runner's own directory. A
@@ -131,6 +134,8 @@ def open_context(
             cache.own = offline and dated
         if hasattr(cache, "tell"):
             cache.tell(budget.note)
+        if again and hasattr(cache, "ask_again"):
+            cache.ask_again()
         ctx = ScorerContext(
             layers=layers,
             rasters=FileRasterStore(

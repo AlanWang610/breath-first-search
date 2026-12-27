@@ -222,6 +222,8 @@ class SqliteCache:
         self._say: Callable[[str], None] | None = None
         #: Answers that are not in the file, as they would be there: the text and when it was given.
         self._held: dict[tuple[str, str, str], tuple[str, str]] = {}
+        #: From when an answer has to be to do, once that has been asked for (`ask_again`).
+        self._since: str | None = None
         self._opened: list[sqlite3.Connection] = []
         self._conn = self._open()
 
@@ -261,6 +263,8 @@ class SqliteCache:
             return
         # Not where the file is: a sheet is passed on, and the path has the runner's name in it.
         why = (exc.strerror if isinstance(exc, OSError) else None) or exc
+        if any(said in str(exc) for said in ("not a database", "malformed")):
+            why = f"{why}: delete it and a new one is made"
         self.trouble = (
             f"the cache could not be used ({why}), so this was made without it, and what was "
             "asked will be asked again next time"
@@ -273,6 +277,16 @@ class SqliteCache:
         self._say = say
         if self.trouble is not None:
             say(self.trouble)
+
+    def ask_again(self) -> None:
+        """Take no answer from before now for what changes, however fresh: for a refresh, which is
+        run to be told of a closure since. One is still there for a service that does not answer."""
+        self._since = self._now()
+
+    def _now(self) -> str:
+        # The database's clock, as for a row in it: `core/` reads none of its own (scope 3.3).
+        (now,) = self._conn.execute("SELECT datetime('now')").fetchone()
+        return str(now)
 
     def forget_old(self) -> None:
         """Drop what was given over `KEPT_DAYS` ago. For the runner's own cache and no recording.
@@ -330,11 +344,13 @@ class SqliteCache:
         # Days are ISO dates, so they compare as text; `STATIC_DAY` sorts after every one.
         minutes = FRESH_MINUTES.get(tool, FRESH_HOURS * 60)
         lasts = day == STATIC_DAY and tool not in FRESH_MINUTES
+        since = f"'{self._since}'" if self._since else f"datetime('now', '-{minutes} minutes')"
+        # None from later than now: a clock that was ahead would keep it fresh until then.
         fresh = (
             ""
             if any_age or lasts
             else " AND ((day < date('now', '-1 day') AND stored_at >= day)"
-            f" OR stored_at >= datetime('now', '-{minutes} minutes'))"
+            f" OR stored_at BETWEEN {since} AND datetime('now', '+1 minutes'))"
         )
         row = self._row((tool, key, day), fresh)
         if row is None or (self.tape is not None and not self.tape.read((tool, key, day), *row)):
@@ -375,9 +391,7 @@ class SqliteCache:
         self._put((tool, key, day), text)
 
     def _hold(self, key: tuple[str, str, str], text: str) -> None:
-        # The database's clock, as for a row in it: `core/` reads none of its own (scope 3.3).
-        (now,) = self._conn.execute("SELECT datetime('now')").fetchone()
-        self._held[key] = (text, str(now))
+        self._held[key] = (text, self._now())
 
     def _put(self, key: tuple[str, str, str], text: str) -> None:
         if self.tape is not None and (given := self.stored_at(*key)) is not None:
