@@ -306,7 +306,7 @@ class RouteFrame:
             # In reach from the first of these edges to the last, with no corner outside: once.
             return [min(near)[1]]
         # The circle `_beside` draws has corners, and a line just within reach can miss it.
-        passes = self._beside(point, within_m * 1.02)
+        passes = self.beside_local(point, within_m * 1.02)
         each = ([one for one in near if a - 0.1 <= one[1] <= b + 0.1] for a, b in passes)
         return [min(found)[1] for found in each if found]
 
@@ -365,7 +365,7 @@ class RouteFrame:
         an intersection, and both ways are run. Inside an area is within it. Distances are the
         route's own `cum_dist_m`, point by point.
         """
-        return self._beside(self.local_shape(geometry), within_m)
+        return self.beside_local(self.local_shape(geometry), within_m)
 
     def _edges_within(self, shape: Any, within_m: float) -> Any:
         """The route's edges that come so near a shape, in the order they are run.
@@ -380,7 +380,8 @@ class RouteFrame:
         start = self._cum_m[edges]
         return start + parts * (self._cum_m[edges + 1] - start)
 
-    def _beside(self, shape: Any, within_m: float) -> tuple[Span, ...]:
+    def beside_local(self, shape: Any, within_m: float) -> tuple[Span, ...]:
+        """The same, of a shape already in the route's own metres."""
         from longrun.core.geo.around import around
 
         if shape is None or shape.is_empty:
@@ -454,7 +455,7 @@ class RouteFrame:
 
     def passes_at(self, x: float, y: float, within_m: float = PLACE_M) -> tuple[Span, ...]:
         """`ground_at`, for a place in the route's own metres."""
-        return self._beside(Point(x, y), within_m)
+        return self.beside_local(Point(x, y), within_m)
 
     def stretch(self, from_m: float, to_m: float) -> LineString:
         """The line between two distances along it, in the route's own metres."""

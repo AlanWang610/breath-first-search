@@ -337,8 +337,10 @@ no answer" for 06:00. It had one, from Open-Meteo, and nothing is decided by it.
   sheet says what the start left was in, and what was not read at the one taken. Heat is not among them: an hour with
   no forecast is not a cool one, and that is what this rule is for.
 * **Where a start is given up, the next best is tried**, within the clock and the calls. A plan gives up three at the
-  most, since a feed that has gone is gone at every hour and each costs a round, and scores none of them twice. None
-  of them was safer than the start it has.
+  most, since a feed that has gone is gone at every hour and each costs a round, and scores none of them again
+  unless it has come to be safer than the start it has.
+* **What is said is of the start the plan has.** A second choice before the last round can move it again. The note on
+  the one it left goes, and what is not known is counted from the start there was before either.
 * **The one who was silent is named**: "airnow (aqi forecast) had no answer for it", and not the scorer.
 * Calls that have run out do not set a safer start aside. The clock does: half a scoring is still worth nothing, and the
   sheet says that a better start was not scored.

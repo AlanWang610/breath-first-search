@@ -26,7 +26,7 @@ from longrun.core.models.measurement import (
 )
 from longrun.core.models.request import PlanRequest, TimeConstraints, TimeWindow
 from longrun.core.plan.pipeline import ScoredRoute
-from longrun.core.scorers.evidence import ALL_ALONG, MEASURED_ONLY, hiding, silent_sources
+from longrun.core.scorers.evidence import ALL_ALONG, MEASURED_ONLY, _why_not, hiding, silent_sources
 from longrun.core.scorers.kept import READING
 
 __all__ = ["engine"]
@@ -233,6 +233,7 @@ def test_the_next_best_start_is_tried_where_the_best_could_not_be_checked(
     assert window.asked == ["05:00", "08:00", "07:00"]
     assert plan.start_choice.reason.startswith("the best but for 08:00, which could not be checked")
     assert plan.start_choice.considered == 4
+    assert "every start" not in plan.start_choice.reason
     [said] = _said(outcome)
     assert "A start at 08:00 was not taken, because it could not be checked: " in said
     assert f"{name} feed ({name.replace('_', ' ')}) had no answer for it" in said
@@ -247,6 +248,25 @@ def test_what_flags_nothing_gives_up_no_start_and_is_said(
     assert plan is not None and plan.etas[0].hour == 8
     [said] = _said(outcome)
     assert f"A start at 08:00 was taken, and less is known of it: {name} feed" in said
+
+
+def test_what_is_less_known_is_said_of_the_start_the_plan_has(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """07:00 was taken, then 08:00 before the last round, and the note was still of 07:00."""
+
+    class Moves(_Window):
+        def score(self, *args: Any, **kw: Any) -> ScoredRoute:
+            if f"{kw['start_at']:%H:%M}" == "07:00":
+                self.dark = {**self.dark, "08:00": 0.0}
+            return super().score(*args, **kw)
+
+    gone = {"07:00": ("air_quality",), "08:00": ("air_quality",)}
+    window = Moves(monkeypatch, DARK | {"08:00": 95.0}, gone)
+    plan = (outcome := window.planned(tmp_path)).plan
+    assert plan is not None and plan.etas[0].hour == 8
+    [said] = _said(outcome)
+    assert "A start at 08:00 was taken, and less is known of it: air_quality feed" in said
 
 
 def test_a_source_that_is_gone_for_every_start_is_not_asked_at_every_one(
@@ -366,3 +386,15 @@ def test_who_was_silent_is_named_and_not_the_scorer() -> None:
     assert silent_sources(was, one_gone, []) == []
     nobody = ScoredRoute(line, segments, [], etas, coverage=CoverageManifest())
     assert silent_sources(was, nobody, ["closures"]) == ["closures"]
+
+
+def test_a_reason_with_a_list_in_brackets_is_left_whole() -> None:
+    """At the edge of the forecast half of the reason went and a bracket was left open."""
+    whole = "no forecast (the first does not reach it; the second is not asked before the 9th)"
+
+    def heat(kept: str | None) -> ScorerResult:
+        reason = "no key; the first does not reach it"
+        silent = CoverageEntry(source="heat", kind="heat", checked=False, reason=reason)
+        return ScorerResult(name="heat_stress", coverage=[silent], not_renewed=kept)
+
+    assert _why_not(heat(None), heat(f"no key; {whole}")) == whole

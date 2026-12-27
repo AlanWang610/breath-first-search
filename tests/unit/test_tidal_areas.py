@@ -164,6 +164,87 @@ def test_a_line_on_the_sand_matched_to_the_road_beside_it_is_on_the_sand(tmp_pat
     assert "1.10 km on a beach" in (flag.detail or "")
 
 
+def _wandering(off_m: float) -> Route:
+    """`_tide_route` as a watch has it: a point each 10 m, up to so far to either side."""
+    turn = [0.0, 0.6, 1.0, 0.6, 0.0, -0.6, -1.0, -0.6]
+    raw = [
+        (TIDE_LAT + i * TIDE_STEP_DEG / 10, TIDE_LON + off_m * turn[i % 8] * M, None)
+        for i in range(111)
+    ]
+    return Route(id="watch", points=normalize(raw))
+
+
+def _flat_east_of(root: Path, edge_m: float, kind: str = "tidal") -> None:
+    _, south, east, north = ALL_OF_IT.bounds
+    _ground(root, (kind, box(TIDE_LON + edge_m * M, south, east, north)))
+
+
+@pytest.mark.parametrize("kind", ["beach", "tidal"])
+@pytest.mark.parametrize("surface", ["compacted", "gravel", "dirt", None])
+def test_a_watch_beside_the_mud_is_not_a_run_in_it(
+    tmp_path: Path, surface: str | None, kind: str
+) -> None:
+    """Hamilton Field's levee is 3 m from a flat, and its path is no more paved than the flat is."""
+    _way(tmp_path, {"surface": surface} if surface else {})
+    _flat_east_of(tmp_path, 3.0, kind)
+    result = _score(tmp_path, on_way=True, route=_wandering(12.0))
+    assert result.flags == [] and _tide_rows(result) == []
+
+
+def test_a_line_well_off_the_path_beside_the_mud_is_in_it(tmp_path: Path) -> None:
+    _way(tmp_path, {"surface": "gravel"}, east_m=-20.0)
+    _flat_east_of(tmp_path, -3.0)
+    [flag] = _score(tmp_path, on_way=True).flags
+    assert "1.10 km of tidal flat" in (flag.detail or "")
+
+
+def test_a_watch_on_a_path_across_the_mud_is_in_it(tmp_path: Path) -> None:
+    """The path's two ends are dry, and that says nothing of its middle."""
+    _way(tmp_path, {"surface": "gravel"})
+    west, _, east, _ = ALL_OF_IT.bounds
+    low, high = TIDE_LAT + 3 * TIDE_STEP_DEG, TIDE_LAT + 7 * TIDE_STEP_DEG
+    _ground(tmp_path, ("tidal", box(west, low, east, high)))
+    [flag] = _score(tmp_path, on_way=True, route=_wandering(5.0)).flags
+    [[start, end]] = flag.ground_m
+    assert end - start == pytest.approx(400 * _wandering(5.0).length_m / 1100, abs=5.0)
+
+
+@pytest.mark.parametrize(("long_m", "flags"), [(8.0, 0), (25.0, 0), (40.0, 1)])
+def test_a_few_metres_of_an_outline_are_not_said(tmp_path: Path, long_m: float, flags: int) -> None:
+    _way(tmp_path, {})
+    west, _, east, _ = ALL_OF_IT.bounds
+    low = TIDE_LAT + 5 * TIDE_STEP_DEG
+    _ground(tmp_path, ("beach", box(west, low, east, low + long_m / 100 * TIDE_STEP_DEG)))
+    result = _score(tmp_path)
+    assert len(result.flags) == flags and len(_tide_rows(result)) == flags
+
+
+def test_a_few_metres_of_a_way_the_tide_covers_are_said(tmp_path: Path) -> None:
+    """A ford is as shut as a causeway."""
+    route = _wandering(0.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ends = [(p.lon, p.lat) for p in route.points]
+        gpd.GeoDataFrame(
+            {"way_id": [1, 2], "highway": "path", "tidal": [None, "yes"]},
+            geometry=[LineString(ends), LineString(ends[50:53])],
+            crs="EPSG:4326",
+        ).to_file(tmp_path / "ways.gpkg", driver="GPKG")
+    _ground(
+        tmp_path,
+        ("beach", box(0.0, 0.0, 1.0, 1.0)),
+        ("tidal", LineString(ends[51:53]).buffer(5 * M)),
+    )
+    ways: list[int | None] = [2 if 50 <= i < 52 else 1 for i in range(len(route.points))]
+    segments = segment_route(route, way_ids=ways, max_len_m=10_000.0)
+    _record_tide(tmp_path / "tide.sqlite")
+    with SqliteCache(tmp_path / "tide.sqlite", offline=True) as cache:
+        result = access_hours(
+            route, segments, _tide_ctx(tmp_path, cache), [HIGH_WATER] * len(route.points)
+        )
+    assert [flag.reason_code for flag in result.flags] == ["tide_conflict_at_eta"]
+
+
 def test_a_beach_run_in_and_out_of_is_one_visit(tmp_path: Path) -> None:
     """Only what is inside is counted, and only that is where the flag is."""
     _way(tmp_path, {})

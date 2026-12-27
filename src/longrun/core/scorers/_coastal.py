@@ -6,6 +6,8 @@ nothing to point it at is a client that runs on every route or on none.
 **Two things say it: the ground and the way.** A beach is an area on the map, and so is a tidal
 flat, and they are a layer of their own (`core/data/tidal_areas.py`, ADR 0156). What is asked of it
 is where the *line* is inside one, so a line somebody drew over open sand is asked like any other.
+A line on a way is where the way is, and not where a watch put it: 5 m of error beside a marsh is
+not a run in the marsh.
 A way can say it as well, by its own tags. Until ADR 0156 that was all that was read, and of 2.7
 million ways in six regions 4 said so and none was a beach.
 
@@ -51,7 +53,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from longrun.core.data.tidal_areas import TIDAL_VALUES
-from longrun.core.geo.unmoved import Span, joined, without
+from longrun.core.geo.unmoved import Span, joined, shared, without
 from longrun.core.scorers.surface import surface_class
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -81,6 +83,11 @@ BEACH_CONFIDENCE = 0.5
 #: Stretches of one kind with less than this between them are one visit to a shore, and one flag: a
 #: line drawn along a beach goes in and out of its outline. Only what is inside is counted.
 ONE_VISIT_M = 500.0
+
+#: A visit with less than this on open ground is not said. An outline is drawn no closer, and what
+#: is left of a watch's error beside one adds up to less. It is not asked of a way whose own tags
+#: say the tide covers it: forty metres of causeway is as shut as four hundred.
+SHORTEST_VISIT_M = 30.0
 
 #: Ways with no surface on the map that are taken for the ground they cross. A road is not among
 #: them, nor a footway over a flat: over water twice a day it is a harbour's walk or a pier, as
@@ -191,9 +198,10 @@ def coastal_stretches(
     alternative — bridging a gap of unknown ground — would extend a tidal claim across
     ground nothing said was tidal, which is the failure scope §12 names.
 
-    **No minimum length.** `surface_profile` requires a sustained run because forty metres
-    of gravel is not a surface problem; forty metres of tidal causeway is exactly as
-    impassable at high water as four hundred, so there is nothing for a threshold to buy.
+    **No minimum length for a way that says so.** `surface_profile` requires a sustained run
+    because forty metres of gravel is not a surface problem; forty metres of tidal causeway is
+    exactly as impassable at high water as four hundred, so there is nothing for a threshold to
+    buy. Where only an area's outline says it there is one (`SHORTEST_VISIT_M`).
     """
     from longrun.core.scorers._common import segment_tags
 
@@ -239,6 +247,7 @@ def _with_areas(
     Ground that is several of them is the one that lies lowest.
     """
     kinds: tuple[CoastalKind, ...] = ("flat", "tidal", "beach")
+    tagged = [span for stretch in said for span in stretch.spans]
     ground: dict[CoastalKind, list[Span]] = {}
     lower: list[Span] = []
     for kind in kinds:
@@ -254,7 +263,11 @@ def _with_areas(
                 visits[-1].append(span)
             else:
                 visits.append([span])
-        out += [_visit(kind, visit, segments) for visit in visits]
+        out += [
+            _visit(kind, visit, segments)
+            for visit in visits
+            if sum(b - a for a, b in visit) >= SHORTEST_VISIT_M or shared(visit, tagged)
+        ]
     return sorted(out, key=lambda stretch: stretch.cum_start_m)
 
 

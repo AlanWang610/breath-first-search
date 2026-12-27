@@ -227,6 +227,11 @@ class Budget:
         if line not in self.degradation:
             self.degradation.append(line)
 
+    def unnote(self, line: str | None) -> None:
+        """Take back what is no longer so."""
+        if line in self.degradation:
+            self.degradation.remove(line)
+
     @property
     def api_calls_left(self) -> int:
         """Calls that may still be made, less those kept back for the turns."""

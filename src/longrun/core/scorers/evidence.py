@@ -117,8 +117,19 @@ def _gone(was: ScorerResult, now: ScorerResult) -> list[CoverageEntry]:
 def _why_not(was: ScorerResult, now: ScorerResult) -> str:
     """Why a result was kept from the standing line, in its sources' words, less what they said
     of that line too: a key nobody has is no news."""
-    old = {part for e in was.coverage if not e.checked for part in (e.reason or "").split("; ")}
-    return "; ".join(part for part in (now.not_renewed or "").split("; ") if part not in old)
+    old = {part for e in was.coverage if not e.checked for part in _reasons(e.reason)}
+    return "; ".join(part for part in _reasons(now.not_renewed) if part not in old)
+
+
+def _reasons(said: str | None) -> list[str]:
+    """The reasons of a list of them, one with a list of its own in brackets left whole."""
+    out: list[str] = []
+    for part in (said or "").split("; "):
+        if out and out[-1].count("(") > out[-1].count(")"):
+            out[-1] += f"; {part}"
+        else:
+            out.append(part)
+    return out
 
 
 def _quieter(

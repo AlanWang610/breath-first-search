@@ -83,9 +83,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from functools import partial
-from typing import TYPE_CHECKING
-
-from shapely.geometry import mapping
+from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.jurisdictions import (
@@ -178,9 +176,11 @@ TIDE_WINDOW_MIN: dict[str, float] = {
     "beach": HIGH_WATER_WINDOW_MIN,
 }
 
-#: How near the middle of a paved way a brought line is on it. One matched to a road from further
-#: off than this, and inside a beach, is on the sand beside the road.
-ON_THE_PAVING_M = 10.0
+#: How near the middle of its way a brought line is on it. A watch is about 5 m out each way, and
+#: three times that is nearly all of its error: with 10 m, half of the lines recorded on a levee
+#: 3 m from the mud were in the mud somewhere. One matched to a road from further off than this,
+#: and inside a beach, is on the sand beside the road.
+ON_THE_WAY_M = 15.0
 
 #: The layer of beaches by the sea and tidal flats (ADR 0156).
 TIDAL_LAYER = "tidal_areas"
@@ -744,32 +744,53 @@ def _on_tidal_ground(
             # One ground: two outlines that meet are not an edge between them.
             whole = shapely.union_all([shapely.make_valid(frame.local(each)) for each in shapes])
             if inside := frame.inside(whole):
-                out[kind] = without(inside, _built_over(route, segments, ctx, kind))
+                out[kind] = without(inside, _on_its_way(route, segments, ctx, kind, whole))
     return out
 
 
-def _built_over(
-    route: Route, segments: list[Segment], ctx: ScorerContext, kind: CoastalKind
+def _on_its_way(
+    route: Route, segments: list[Segment], ctx: ScorerContext, kind: CoastalKind, ground: Any
 ) -> list[Span]:
-    """Where the line is on a way that is not the ground it crosses."""
+    """Where the line is on a way that is not the ground, whatever side of the edge it is drawn.
+
+    A way over it on something built is not it. Nor is a way beside it, of any surface: a levee's
+    gravel path is 3 m from the mud, and a watch is out by more than that.
+    """
     ways = ctx.layers.ways_in_corridor(corridor(route))
     ids = [] if ways.empty else ways[WAY_ID_COLUMN].astype(int)
     drawn = dict(zip(ids, ways.geometry, strict=True))
     by_way = way_tags_in_corridor(route, ctx)
     frame = route_frame(route, ctx)
+    beside: dict[int, list[Span]] = {}
     out: list[Span] = []
     for segment in segments:
         tags = segment_tags(segment, by_way)
         if not tags:
             continue
         span = (segment.cum_start_m, segment.cum_end_m)
-        if is_carried_over(tags):
+        way_id = segment.way_id or 0
+        if is_carried_over(tags) or (is_built_over(tags, kind) and way_id not in drawn):
             out.append(span)
-        elif is_built_over(tags, kind):
-            paving = drawn.get(segment.way_id or 0)
-            beside = (span,) if paving is None else frame.beside(mapping(paving), ON_THE_PAVING_M)
-            out += shared([span], beside)
+        elif way_id in drawn:
+            if way_id not in beside:
+                way = frame.local(drawn[way_id])
+                beside[way_id] = (
+                    list(frame.beside_local(way, ON_THE_WAY_M))
+                    if is_built_over(tags, kind)
+                    else _beside_the_dry(way, ground, frame)
+                )
+            out += shared([span], beside[way_id])
     return out
+
+
+def _beside_the_dry(way: Any, ground: Any, frame: RouteFrame) -> list[Span]:
+    """Where the line is on the part of a way that is off the ground, and not on the part over it.
+
+    A way drawn along the edge is off it, as a line is (`RouteFrame.inside`).
+    """
+    over = way.intersection(ground).difference(ground.boundary)
+    dry = frame.beside_local(way.difference(over), ON_THE_WAY_M)
+    return without(dry, frame.beside_local(over, ON_THE_WAY_M))
 
 
 def _ground_said(stretch: CoastalStretch, tide: str) -> str:

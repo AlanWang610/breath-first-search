@@ -532,20 +532,27 @@ def plan_route(
             hidden = hiding(scored, moved)
             if hidden and better is None:
                 who = ", ".join(silent_sources(scored, moved, hidden))
-                ctx.budget.note(
+                search.unread_starts[choice.start] = (
                     f"a start at {choice.start:%H:%M} was not taken, because it could not be "
                     f"checked: {who} had no answer for it"
                 )
-                search.unread_starts.add(choice.start)
+                ctx.budget.note(search.unread_starts[choice.start])
                 passed.append(choice.start)
                 continue
-            if unread := unanswered(scored, moved):
+            # Said of the start the plan has, against the one it had before any was taken: one taken
+            # on the way here may have lacked the same.
+            search.start_left = search.start_left or scored
+            ctx.budget.unnote(search.start_note)
+            ctx.budget.unnote(search.unread_starts.pop(choice.start, None))
+            search.start_note = None
+            if unread := unanswered(search.start_left, moved):
                 over = f" over one at {scored.etas[0]:%H:%M}, which {better}" if hidden else ""
-                who = ", ".join(silent_sources(scored, moved, unread))
-                ctx.budget.note(
+                who = ", ".join(silent_sources(search.start_left, moved, unread))
+                search.start_note = (
                     f"a start at {choice.start:%H:%M} was taken{over}, and less is known of it: "
                     f"{who} had no answer for it"
                 )
+                ctx.budget.note(search.start_note)
             search.start_choice = _after(choice, passed)
             start_at, scored = choice.start, moved
             _adopt(pad, scored)
@@ -821,7 +828,10 @@ class _Search:
     start_choice: StartChoice | None = None
     #: The starts that were scored and not taken for want of an answer. Their hour is no better
     #: known once the line has moved, and to score them again takes the time of a round.
-    unread_starts: set[datetime] = field(default_factory=set)
+    unread_starts: dict[datetime, str] = field(default_factory=dict)
+    #: The line at the start it had before another was taken, and what was said of the last taken.
+    start_left: ScoredRoute | None = None
+    start_note: str | None = None
     #: The water and toilets off the line, and which of them were asked for.
     stops: Stops | None = None
     #: Who is told of each try.
@@ -2397,9 +2407,10 @@ def _after(choice: StartChoice, passed: Sequence[datetime]) -> StartChoice:
     if not passed:
         return choice
     but = ", ".join(f"{at:%H:%M}" for at in passed)
+    reason = choice.reason.replace("very start", "very other start")
     return choice.model_copy(
         update={
-            "reason": f"the best but for {but}, which could not be checked: {choice.reason}",
+            "reason": f"the best but for {but}, which could not be checked: {reason}",
             "considered": choice.considered + len(passed),
         }
     )

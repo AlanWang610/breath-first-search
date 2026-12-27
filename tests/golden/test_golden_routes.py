@@ -23,7 +23,7 @@ from typing import Any
 
 import pytest
 from tests.golden import harness
-from tests.golden.expectation import describe_difference, digest, serialize
+from tests.golden.expectation import describe_difference, digest, serialize, settled
 
 from longrun.core.data.file_store import FileLayerStore
 from longrun.core.data.frames import TAGS_COLUMN, frame_tags
@@ -157,7 +157,7 @@ def test_the_route_matches_its_expectation(
         pytest.skip(f"rewrote {expected_path.relative_to(harness.ROUTES_DIR.parent.parent)}")
 
     expected = json.loads(expected_path.read_text(encoding="utf-8"))
-    assert actual == expected, (
+    assert settled(actual) == settled(expected), (
         f"{name} no longer scores the way it used to.\n\n"
         f"{describe_difference(expected, actual)}\n"
         "If this change is intended, rerun with --update-golden and review the diff."
@@ -226,7 +226,7 @@ def test_a_plan_from_live_shaped_layers_is_the_plan_from_the_fixture(
     expected = json.loads((directory / "expected.json").read_text(encoding="utf-8"))
     actual = digest(run.plan, run.scratchpad)
     assert set(nested) == set(kept)
-    assert actual == expected, describe_difference(expected, actual)
+    assert settled(actual) == settled(expected), describe_difference(expected, actual)
 
 
 @pytest.mark.parametrize("name", ROUTE_NAMES)

@@ -281,6 +281,16 @@ def digest(plan: Plan, scratchpad: Any = None) -> dict[str, Any]:
     }
 
 
+def settled(expectation: dict[str, Any]) -> dict[str, Any]:
+    """With what each source said in an order of its own.
+
+    On a machine so loaded that the first pass takes 40 s, the sweep of start times is left for the
+    end of the plan (`_Search.put_off`), and what it asked is written down last.
+    """
+    said = sorted(expectation["coverage"], key=lambda entry: json.dumps(entry, sort_keys=True))
+    return expectation | {"coverage": said}
+
+
 def serialize(expectation: dict[str, Any]) -> str:
     """The on-disk form: stable key order, one value per line, trailing newline.
 
