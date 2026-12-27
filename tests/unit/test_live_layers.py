@@ -541,3 +541,15 @@ def test_the_same_question_has_its_rows_in_the_same_order() -> None:
         said = [_in_one_order(list(some), names) for some in permutations(rows)]
         assert all(each == said[0] for each in said) and said[0][0][0] == first
         assert sorted(said[0], key=repr) == sorted(rows, key=repr)
+
+
+@pytest.mark.parametrize(
+    "dsn", ["postgresql://u:secret@[bad/x", "host=localhost password=a secret"]
+)
+def test_an_address_that_does_not_parse_is_no_database_and_is_not_quoted(
+    dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`longrun plan` ended in a traceback with the password in it."""
+    monkeypatch.setenv("LONGRUN_POSTGIS_DSN", dsn)
+    with region_database(tmp_path) as connection:
+        assert connection is None

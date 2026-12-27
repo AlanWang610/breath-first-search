@@ -263,7 +263,9 @@ def region_database(root: Path) -> Iterator[Any | None]:
             options="-c default_transaction_read_only=on -c plan_cache_mode=force_custom_plan "
             f"-c jit=off -c statement_timeout={STATEMENT_LIMIT_S * 1000:.0f}",
         )
-    except psycopg.OperationalError:
+    except (psycopg.Error, UnicodeError):
+        # An address that does not parse as well: its error quotes it, password and all.
+        # `longrun region-status` says which of the two it is.
         yield None
         return
     try:
