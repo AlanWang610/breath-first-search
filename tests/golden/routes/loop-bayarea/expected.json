@@ -26,6 +26,15 @@
       "vintage": "2026-09-04"
     },
     {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "osm_gate_tags",
+      "reason": "no nodes layer: whether a gate on this line is shut is not established",
+      "source": "nodes",
+      "tier": null,
+      "vintage": null
+    },
+    {
       "checked": true,
       "jurisdiction": null,
       "kind": "osm_tags",

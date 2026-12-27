@@ -347,8 +347,8 @@ def test_legality_records_the_layer_it_checked(tmp_path: Path) -> None:
 
     result = legality(route, _segments(route, way_ids), ctx)
 
-    assert [e.source for e in result.coverage] == ["ways"]
-    assert result.coverage[0].checked
+    # There is no layer of nodes here, and it says that nobody read the gates (ADR 0150).
+    assert [(e.source, e.checked) for e in result.coverage] == [("ways", True), ("nodes", False)]
 
 
 # --- hostility (scope 7.2, 8.3) ---------------------------------------------
@@ -1693,9 +1693,11 @@ def test_every_scorer_reports_what_it_consulted(
 
     for result in _run_all(root, route, segments):
         assert result.coverage
-        # The corridor has no Overture places, and `services_along` says so (ADR 0078).
+        # The corridor has no Overture places, and `services_along` says so (ADR 0078). Its gates
+        # have no tags, and `legality` says that (ADR 0150).
         unchecked = [entry.kind for entry in result.coverage if not entry.checked]
-        assert unchecked == (["urgent_care"] if result.name == "services_along" else [])
+        expected = {"services_along": ["urgent_care"], "legality": ["osm_gate_tags"]}
+        assert unchecked == expected.get(result.name, [])
 
 
 def test_worst_orders_hard_safety_flags_first(

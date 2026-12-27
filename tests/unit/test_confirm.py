@@ -21,6 +21,7 @@ from typer.testing import CliRunner
 
 from longrun.cli.main import app
 from longrun.core.data.cache import CacheMiss
+from longrun.core.data.file_store import LayerNotFound
 from longrun.core.geo.gpx import gpx_read, gpx_write, normalize
 from longrun.core.geo.matching import assign_way_ids
 from longrun.core.geo.segments import segment_route
@@ -85,6 +86,9 @@ class Layers:
 
     def ways_in_corridor(self, box: Any) -> gpd.GeoDataFrame:
         return self._ways
+
+    def points_in_corridor(self, box: Any, kinds: Any, layer: str = "nodes") -> gpd.GeoDataFrame:
+        raise LayerNotFound(f"no {layer} layer")
 
     def vintage(self, layer: str) -> None:
         return None

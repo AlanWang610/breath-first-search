@@ -15,14 +15,17 @@ Two rules make this more than a tag lookup:
   a closed one; it produces a measurement with lowered confidence and no flag. Absence of
   evidence reaching the plan sheet as a hard fail is the failure mode that would make
   every rural route unroutable.
+* **A gate is a node, and is read as one** (ADR 0150). A line through a locked one is on legal
+  ways from end to end. Only a gate that is run through counts, and one that may be open to people
+  on foot, or whose way in the line may only pass, is said and not flagged (`_gates`).
 * **A line somebody supplied is not known to be on the way it was snapped to.** The router's
   map match is asked first (`confirm`). Where it fits the line as well, nothing is flagged and
   the stretch is measured as `unverified`, which the plan's warnings and check 5 both say.
   Where no router can be asked the flag stands, and says that nobody confirmed it.
 
-At most one flag per segment, by the precedence in `CHECKS`. A motorway ramp that is also
-`foot=no` is one problem, not two, and counting it twice would distort the per-tier
-weighted sum in `core.plan.arbitrate`.
+At most one flag per segment, the way's before a gate's and by the precedence in `CHECKS`. A
+motorway ramp that is also `foot=no` is one problem, not two, and counting it twice would distort
+the per-tier weighted sum in `core.plan.arbitrate`.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
+from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import (
     Flag,
@@ -40,15 +44,19 @@ from longrun.core.models.measurement import (
     SegmentMeasurement,
     Tier,
 )
+from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.scorers._common import (
     ROUTE_SUMMARY_ID,
     UNKNOWN_WAY_CONFIDENCE,
     WAYS_LAYER,
+    segment_at,
     segment_tags,
     way_tags_in_corridor,
 )
+from longrun.core.scorers._gates import GatesUntagged, gates_on_line
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.confirm import UNVERIFIED_CONFIDENCE, confirmed
+from longrun.core.scorers.crossings import NODES_LAYER
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
@@ -131,6 +139,12 @@ CHECKS: tuple[Callable[[dict[str, Any]], str | None], ...] = (
     _check_foot,
     _check_access,
 )
+
+#: `SegmentMeasurement.segment_id` of the row each gate on the line has, before its number.
+GATE_ROW = "gate#"
+
+#: Line either side of a shut gate that its flag is about: the gate, and not the way to it.
+_AT_THE_GATE_M = 2.0
 
 #: Prose for the plan sheet. Tests assert on the keys, never on these strings.
 DETAIL: dict[str, str] = {
@@ -242,7 +256,78 @@ def legality(
     record_coverage(
         result, source=WAYS_LAYER, kind="osm_access_tags", vintage=ctx.layers.vintage(WAYS_LAYER)
     )
+    _gates(route, segments, ctx, result)
     return result
+
+
+def _gates(route: Route, segments: list[Segment], ctx: ScorerContext, result: ScorerResult) -> None:
+    """A row for each gate the map does not say is open, and a flag for each that is shut."""
+    try:
+        gates = [gate for gate in gates_on_line(route, segments, ctx) if gate.code is not None]
+    except (LayerNotFound, FileNotFoundError) as exc:
+        why = str(exc) if isinstance(exc, GatesUntagged) else "no nodes layer"
+        result.coverage.append(
+            CoverageEntry(
+                source=NODES_LAYER,
+                kind="osm_gate_tags",
+                checked=False,
+                reason=f"{why}: whether a gate on this line is shut is not established",
+            )
+        )
+        return
+    flagged = {flag.segment_id for flag in result.flags}
+    for number, gate in enumerate(gates):
+        segment = segment_at(segments, gate.at_m)
+        assert gate.code is not None
+        result.measurements.append(
+            SegmentMeasurement(
+                segment_id=f"{GATE_ROW}{number}",
+                values={
+                    "gate": gate.verdict,
+                    "at_m": round(gate.at_m, 1),
+                    "segment": segment.id if segment else None,
+                    "reason_code": gate.code,
+                    "tags": gate.said,
+                    "name": gate.name,
+                    "doubt": gate.doubt,
+                },
+                confidence=UNVERIFIED_CONFIDENCE if gate.verdict == "doubt" else 1.0,
+            )
+        )
+        if gate.verdict != "shut" or segment is None:
+            continue
+        called = f"{gate.name}, " if gate.name else ""
+        result.waypoints.append(
+            PlanWaypoint(
+                position=gate.place,
+                kind="gate",
+                label=gate.name or "shut gate",
+                cum_dist_m=gate.at_m,
+                scorer=name,
+                offset_m=0.0,
+                detail=gate.code,
+            )
+        )
+        if segment.id in flagged:
+            continue
+        flagged.add(segment.id)
+        result.flags.append(
+            Flag(
+                scorer=name,
+                segment_id=segment.id,
+                kind=FlagKind.HARD,
+                tier=Tier.SAFETY,
+                severity=LEGALITY_SEVERITY,
+                reason_code=gate.code,
+                detail=f"a shut gate ({called}{gate.said} on the map)",
+                ground_m=(
+                    (
+                        max(0.0, gate.at_m - _AT_THE_GATE_M),
+                        min(route.length_m, gate.at_m + _AT_THE_GATE_M),
+                    ),
+                ),
+            )
+        )
 
 
 #: The name the scorer registry loads. Aliased so a caller can dispatch on
