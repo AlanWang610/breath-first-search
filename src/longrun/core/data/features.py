@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.models.context import once_a_pass
+
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Sequence
     from datetime import datetime
@@ -87,11 +89,17 @@ def route_features(
     from longrun.core.data.forecast import route_offset
     from longrun.core.geo.segments import corridor, corridor_polygon
 
-    assert ctx.features is not None, "route_features needs a registry; callers check first"
-    polygon: Any = corridor_polygon(corridor(route))
-    found = ctx.features.fetch(kind, jurisdictions, polygon, ctx.clock.now().date())
-    hours, how = route_offset(route, ctx)
-    return RouteFeatures(found=found, utc_offset_hours=hours, offset_source=how)
+    features = ctx.features
+    assert features is not None, "route_features needs a registry; callers check first"
+
+    def ask() -> RouteFeatures:
+        polygon: Any = corridor_polygon(corridor(route))
+        found = features.fetch(kind, jurisdictions, polygon, ctx.clock.now().date())
+        hours, how = route_offset(route, ctx)
+        return RouteFeatures(found=found, utc_offset_hours=hours, offset_source=how)
+
+    # Once a pass: the sweep of start times judges the same records at every start (ADR 0152).
+    return once_a_pass(ctx, route, ("features", kind, *(j.id for j in jurisdictions)), ask)
 
 
 __all__ = ["RouteFeatures", "route_features"]

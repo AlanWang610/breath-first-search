@@ -250,8 +250,11 @@ def in_force(
 
     `could_be` is every hour some start in the runner's window would be out. One in force then is
     told of too, whatever its day, or the hour would be chosen without it.
+
+    Of a warning only. The hours a closure or a gate holds are for saying when it opens, and one
+    that could not be asked about again is as hard as it was (ADR 0092).
     """
-    if flag.holds is None or not etas:
+    if flag.scorer != name or flag.holds is None or not etas:
         return flag
     start, end = flag.holds
     meets = _overlap(flag.holds, etas[0], etas[-1])

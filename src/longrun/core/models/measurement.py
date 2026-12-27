@@ -73,7 +73,8 @@ class Flag(BaseModel):
     #: was read from several layers together goes when all of them have answered again.
     sources: tuple[str, ...] = ()
     #: When what was published holds, on the runner's own clock, for a flag about hours somebody
-    #: named: a weather warning. Either end is `None` when it gives none.
+    #: named: a weather warning, a closure, a gate, high water. Either end is `None` when it gives
+    #: none.
     holds: tuple[datetime | None, datetime | None] | None = None
     #: Which published thing this is - `Feature.identity`, a warning's own words - and never
     #: only what kind of thing: two floods in two zones share a code. `None` for what was read

@@ -11,8 +11,12 @@ contradiction and is the most considered decision in
 not a severity ranking; it is a claim of *incommensurability*, and `Tier.SAFETY` means no
 amount of everything below can buy it back. A gate is bought back by starting twenty minutes
 later. Scope 6.4 already files *"earliest start (e.g. gate opens)"* as a **request
-constraint**, and 8.1 step 7's `start_time_optimizer` is the machinery for exactly this. So
-this scorer surfaces a proposed start shift and lets the clock solve it.
+constraint**, and 8.1 step 7 is where the clock solves it: `start_time_optimizer` asks this
+scorer at every start of its sweep, and `core/plan/start_time.py` takes one that finds the gate
+open before a cooler or a lighter one (ADR 0152). The flag says when the gate opens.
+
+The start shift in the route's summary is not what that is done by. It is counted from one start
+and is the longest of the waits, so it says nothing of a gate that shuts meanwhile.
 
 It deliberately does **not** write that shift into `PlanRequest.time_constraints`. Check 9
 tests the constraints the *user* stated, and a scorer that added its own would make check 9
@@ -44,9 +48,9 @@ bought back by starting twenty minutes later; the tide is not bought back by sta
 all. On an out-and-back the same stretch is crossed twice, separated by however long the
 run takes, and a semidiurnal tide is ~12 h 25 min periodic — so for a route whose two
 crossings straddle high water there is **no start time** that clears both, and
-`start_time_optimizer`'s sweep cannot manufacture a second low water. The failure mode
-differs too: you turn round at a locked gate, and a causeway that floods behind you cuts
-off the way back. That is what `Tier.SAFETY` claims — incommensurability, not magnitude —
+the sweep of start times, which asks about the tide too, cannot make a second low water. The
+failure mode differs too: you turn round at a locked gate, and a causeway that floods behind you
+cuts off the way back. That is what `Tier.SAFETY` claims — incommensurability, not magnitude —
 so a conflict on a way a mapper tagged `tidal=yes` is **soft at SAFETY**, the first flag in
 this codebase that is one without the other. A `natural=beach` way is an inference rather
 than a statement and stays at COMFORT. ADR 0042 is the argument in full; ADR 0013's rule
@@ -75,6 +79,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
+from functools import partial
 from typing import TYPE_CHECKING
 
 from longrun.core.data.file_store import LayerNotFound
@@ -84,8 +89,9 @@ from longrun.core.data.jurisdictions import (
     route_jurisdictions,
     unqualified_reason,
 )
-from longrun.core.data.tides import station_tides
+from longrun.core.data.tides import HIGH_WATER_WINDOW_MIN, station_tides
 from longrun.core.geo.solar import utc_offset_for
+from longrun.core.models.context import once_a_pass
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
@@ -102,12 +108,12 @@ from longrun.core.scorers._common import (
     way_tags_in_corridor,
 )
 from longrun.core.scorers._gates import gates_on_line
-from longrun.core.scorers._hours import is_open, next_open, sun_at
+from longrun.core.scorers._hours import is_open, last_open, next_open, sun_at
 from longrun.core.scorers.base import record_coverage
 from longrun.core.scorers.crossings import NODES_LAYER
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
     from longrun.core.data.features import RouteFeatures
     from longrun.core.data.tides import StationTides, TideExtreme
@@ -157,8 +163,8 @@ def shift_to_open(
     `arrival` is naive **local**: a gate's rule is a rule on the local clock (ADR 0046 §5),
     and so is the opening this finds. Only an opening later the *same day* counts - a gate
     that shut at 22:00 is not bought back by starting nine hours later, it is bought back
-    by starting earlier, and proposing the long way round would send `start_time_optimizer`
-    in the wrong direction. `None` when no rule opens it again today.
+    by starting earlier, and the long way round would be the wrong direction. `None` when no
+    rule opens it again today.
     """
     midnight = datetime.combine(arrival.date() + timedelta(days=1), time())
     opens = [
@@ -170,6 +176,40 @@ def shift_to_open(
     if first is None or first <= arrival or first.date() != arrival.date():
         return None  # open already, or not again until tomorrow
     return round((first - arrival).total_seconds() / 60.0, 1)
+
+
+#: From when to when something is shut, on the clock of the place. `None` is not known, or over a
+#: day off.
+Shut = tuple[datetime | None, datetime | None]
+
+
+def _shut_from_to(
+    hours: Iterable[str | None],
+    arrival: datetime,
+    sun: SunOn | None,
+    opened: Callable[[datetime], bool | None],
+) -> Shut:
+    """When a gate that is shut at `arrival` shut, and when it opens.
+
+    `opened` is asked of each moment some rule names: a rule for summer opens nothing in May, and
+    a notice of one day's closure shuts what the standing hours open.
+    """
+    specs = [spec for spec in hours if spec]
+    shut = [at for spec in specs if (at := last_open(spec, arrival, sun)) is not None]
+    opens = [at for spec in specs if (at := next_open(spec, arrival, sun)) is not None]
+    return (
+        max((at for at in shut if opened(at - timedelta(seconds=1)) is True), default=None),
+        min((at for at in opens if opened(at) is True), default=None),
+    )
+
+
+def _shut_said(arrival: datetime, opens: datetime | None) -> str:
+    """That it is shut, and from when it is not."""
+    said = f"shut when you get there, at {arrival:%H:%M}"
+    if opens is None:
+        return f"{said}, and not open again within a day by its hours"
+    days = (opens.date() - arrival.date()).days
+    return f"{said}; it opens at {opens:%H:%M}{' the next day' if days else ''}"
 
 
 def access_hours(
@@ -291,6 +331,17 @@ def _gates(
                 if shift is not None:
                     shifts.append(shift)
 
+            holds: Shut | None = None
+            told = ""
+            if state is False and arrival is not None:
+                holds = _shut_from_to(
+                    (rule.hours for rule in rules),
+                    arrival,
+                    sun,
+                    partial(_is_open_at, rules, clock, sun),
+                )
+                told = f": {_shut_said(arrival, holds[1])}"
+
             confidence = max(rule.confidence for rule in (applicable or rules))
             where = (
                 f"{offset_m:.0f} m from the route"
@@ -307,8 +358,9 @@ def _gates(
                     tier=Tier.COMFORT,
                     severity=round(severity * confidence, 3),
                     reason_code=code,
-                    detail=f"{label} ({where}, tier {first.tier})",
+                    detail=f"{label} ({where}, tier {first.tier}){told}",
                     ground_m=ground,
+                    holds=holds,
                     sources=tuple(dict.fromkeys(s for rule in rules for s in rule.sources)),
                     about=_gate(first),
                 )
@@ -366,10 +418,17 @@ def _mapped_gates(
             continue
         code, severity = "gate_hours_unread", UNKNOWN_TIME_SEVERITY
         why = "nobody could tell from that whether it is open when you get there"
+        holds: Shut | None = None
         if state is False and arrival is not None:
             code, severity = "gate_shut_at_eta", CLOSED_SEVERITY
-            why = f"shut when you get there, at {arrival:%H:%M}"
-            opens = next_open(gate.hours, arrival, sun)
+            holds = _shut_from_to(
+                [gate.hours],
+                arrival,
+                sun,
+                partial(is_open, gate.hours, sun=sun),
+            )
+            opens = holds[1]
+            why = _shut_said(arrival, opens)
             if opens is not None and opens.date() == arrival.date():
                 shifts.append(round((opens - arrival).total_seconds() / 60.0, 1))
         segment = segment_at(segments, gate.at_m)
@@ -387,6 +446,7 @@ def _mapped_gates(
                 reason_code=code,
                 detail=f"{called}{gate.said} on the map: {why}",
                 ground_m=((gate.at_m, gate.at_m),),
+                holds=holds,
             )
         )
         result.waypoints.append(
@@ -457,6 +517,12 @@ def _gate_state(
     return False, applicable
 
 
+def _is_open_at(
+    rules: list[Feature], clock: RouteFeatures, sun: SunOn | None, at: datetime
+) -> bool | None:
+    return _gate_state(rules, at, clock, sun)[0]
+
+
 @dataclass
 class _TideScan:
     """What the tide half found, for `_summarise` to report as route totals.
@@ -515,12 +581,20 @@ def _tides(
     for stretch in stretches:
         where = f"{stretch.cum_start_m / 1000:.1f}-{stretch.cum_end_m / 1000:.1f} km"
         anchor = route.points[min(stretch.mid_route_index, len(route.points) - 1)]
-        tides = station_tides(ctx, anchor.lat, anchor.lon, day)
+        # Once a pass, and for a gauge that did not answer too: the sweep of start times asks this
+        # of every start (ADR 0152).
+        tides = once_a_pass(
+            ctx,
+            route,
+            ("tides", anchor.lat, anchor.lon, day),
+            partial(station_tides, ctx, anchor.lat, anchor.lon, day),
+        )
         result.coverage.append(tides.coverage("tidal_ground", where=f"{stretch.kind} {where}"))
 
         first = by_id.get(stretch.segment_ids[0])
         segment_id = first.id if first is not None else ROUTE_SUMMARY_ID
         conflict = _stretch_conflict(stretch, route, etas, tides)
+        holds: Shut | None = None
 
         if not tides.answered:
             scan.unchecked += 1
@@ -536,10 +610,14 @@ def _tides(
             wait = tides.minutes_to_next_low(arrival)
             if wait is not None and (scan.wait_min is None or wait > scan.wait_min):
                 scan.wait_min = wait
+            near = timedelta(minutes=HIGH_WATER_WINDOW_MIN)
+            holds = (extreme.time - near, extreme.time + near)
             height = "" if extreme.height_m is None else f" at {extreme.height_m:.2f} m MLLW"
-            detail = f"high water {extreme.time:%H:%M}{height}" + (
-                f", {wait:.0f} min to the next low" if wait is not None else ""
-            )
+            # Clear from the end of the window on, which is hours before the low.
+            detail = (
+                f"near high water when you get there, at {arrival:%H:%M}: high water "
+                f"{extreme.time:%H:%M}{height}, taken to be clear from {holds[1]:%H:%M}"
+            ) + (f", {wait:.0f} min to the next low" if wait is not None else "")
 
         counts.setdefault(segment_id, {})
         counts[segment_id][code] = counts[segment_id].get(code, 0) + 1
@@ -556,6 +634,7 @@ def _tides(
                 # worse 300 m causeway purely by covering more of them.
                 detail=f"{stretch.length_m / 1000:.2f} km of {stretch.kind} ground, {detail}",
                 ground_m=((stretch.cum_start_m, stretch.cum_end_m),),
+                holds=holds,
                 sources=(tides.gauge,) if tides.answered and tides.gauge else (),
             )
         )
@@ -675,8 +754,8 @@ def _summarise(
         "agencies_answered": sum(1 for c in result.coverage if c.checked and c.jurisdiction),
     }
     if shift is not None:
-        # What `start_time_optimizer` reads, and what the plan sheet reports instead of a
-        # reroute demand. Never written into the request's time constraints - see the module
+        # For whoever reads the numbers. No start is chosen by it: see the module docstring.
+        # Never written into the request's time constraints - see the module
         # docstring: check 9 tests what the *user* asked for.
         values["earliest_feasible_start_shift_min"] = shift
     if tide is not None and tide.stretches:
@@ -690,10 +769,8 @@ def _summarise(
         values["tide_conflicts"] = tide.conflicts
         values["tide_stretches_unchecked"] = tide.unchecked
         if tide.wait_min is not None:
-            # The tide's answer to `earliest_feasible_start_shift_min`, and deliberately not
-            # the same number. A gate is solved by starting earlier; a high water is solved
-            # by waiting at the edge of it, which is a different instruction to a runner and
-            # a different input to `start_time_optimizer` (ADR 0042).
+            # How long to wait at the edge of it, for a runner who is there. Not a shift of the
+            # start (ADR 0042): the ground is clear hours before the low.
             values["tide_wait_to_low_water_min"] = tide.wait_min
     result.measurements.append(
         SegmentMeasurement(segment_id=ROUTE_SUMMARY_ID, values=values, confidence=1.0)
