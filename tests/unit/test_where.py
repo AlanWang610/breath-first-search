@@ -7,6 +7,7 @@ contained it.
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -134,6 +135,14 @@ def test_a_region_is_set_up_in_this_folder_and_not_in_the_checkout(
         run = CliRunner().invoke(app, command)
         assert run.exit_code == 2, run.output
     assert not (installed / "deploy/graphhopper").exists()
+
+
+def test_the_settings_readme_gives_a_chat_client_are_ones_that_are_read() -> None:
+    text = (REPO / "README.md").read_text(encoding="utf-8")
+    block = text.split("## Use it from a chat client", 1)[1].split("```json", 1)[1].split("```")[0]
+    server = json.loads(block)["mcpServers"]["longrun"]
+    assert server["args"][-2:] == ["longrun", "serve"]
+    assert set(server["env"]) <= {variable for _, variable, _ in KINDS}
 
 
 # --- every door, from an empty folder ----------------------------------------------
