@@ -164,7 +164,7 @@ refresh the scope sets.
 
 | Clause | State | Evidence |
 |---|---|---|
-| 6.1 Generate and repair | met | BOS and FIX |
+| 6.1 Generate and repair | met | BOS and FIX. A repaired plan is repaired again from every surface: `repair plan.json`, MCP `repair`, and Repair on the page or `POST /api/plans/{id}/repair`, which change the stored plan in place (ADR 0144, `test_repair_in_place.py`) |
 | 6.1 Address, transit stop, coordinates, loop | met | "24 Beacon Street, Boston, MA"; `stop:Harvard`; SF. The names of one request are placed together, in one region, in any order; it was San Francisco's Harvard St unless a Boston point came first (ADR 0123, `test_placing.py`). A point on a bridge or in a tunnel is where it was asked: a run to the middle of the Golden Gate Bridge ended 909 m past it (ADR 0139, `test_where_asked.py`). One that is 15 to 50 m from the nearest way that is neither still goes to that way |
 | 6.1 Date, start time or window | met | REQ took 15:30 from 15:00-17:00 and said why |
 | 6.1 Target distance or range | met | SF: 20-24 km asked, 21.9 km drawn |
@@ -237,7 +237,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router the run has: a repair, the region's own and `serve --router` as well (ADR 0134). A meeting place on a bridge is driven to where it is, and none is ever in a tunnel (ADR 0139) |
 | 7.7 `cell_coverage` | met | MCP; the FCC's 2021 map, and it says so |
 | 7.7 `start_time_optimizer(gpx, date, window)` | met | MCP (new here: it took no window); in a plan with `--start-window`. It takes no time limit, so its coolest start is of every one it swept, and says so: the limits are a plan's (9, start-time table). With no forecast the sun and the dark choose the hour, and the reason says so: 05:30 and not 10:00 for 48 km in Portland in July (ADR 0115) |
-| 7.8 `import_route`, `lock_segment`, `pin_waypoint` | met | MCP; `edit lock`, `edit via`. A line drawn here goes through a new point at `edit reroute`, one the runner brought at the next `repair`, and the answer names which (ADR 0140) |
+| 7.8 `import_route`, `lock_segment`, `pin_waypoint` | met | MCP; `edit lock`, `edit via`. A line drawn here goes through a new point at `edit reroute`, one the runner brought at the next repair, from a shell, a chat client or the page, and the answer names which (ADR 0140, 0144) |
 | 7.8 `route_diff` | met | MCP and CLI: "1.98-4.91 km (+310 m): crossings -1 soft; ...". A difference that begins in the middle of a long straight edge is put where it is, and the parts, with "on the rest of the line", make the whole |
 | 7.8 `distance_markers` | met | MCP: miles with times |
 | 7.8 `refresh_plan` | met | MCP on the Portland plan with no date and no start: kept 28 December 09:00, 15 scorers asked again, 34 s. CLI and API in OPS. The same hour keeps its reason and what was found of the locks; a changed floor, preference or note is applied and named. On another day, "arrive by" and "not before" go with it (ADR 0092) |
@@ -321,7 +321,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 10.2 "I don't mind sun when it's cool" | met | in the chat; not through `profile say` without a model, see 6.3 above |
 | 10.2 From an MCP client | met | `read_reply`, `edit_plan`, `explain_plan`, `profile_say`. An argument a tool does not know is refused by name, with the one that was likely meant: `arive_by` made a plan with no limit, and `start_time` had `pacing_model` answer for 07:00 (new here, ADR 0138). Other wordings need a model: person |
 | 10.3 Map, flags by tier, dashed alternatives, markers, overlays | met | GEST: `layers`, `choose`, `select`; `long` for a 55 km run at 1280 and 390 px |
-| 10.3 Choose, drag, lock, draw an area; only what is affected re-runs | met | GEST: `edits`, `drag`, `choose`. A drag or an area on a repaired line is stored, and followed by the next `longrun repair`, which the page names: there is no repair on the page (ADR 0140). A way passed over that goes against what was asked since (an area or a street to avoid, a point to go by) is not offered, and a line put in by hand through a drawn area says how far and where |
+| 10.3 Choose, drag, lock, draw an area; only what is affected re-runs | met | GEST: `edits`, `drag`, `choose`. A drag or an area on a line drawn here is followed by a re-route, and on one the runner brought by a repair, which moves the line there and keeps the rest (ADR 0144; the browser test stands in for the router, `test_repair_in_place.py` runs the repair itself). A repair scores the line again as a plan does, with every scorer, also where the line did not move. A way passed over that goes against what was asked since (an area or a street to avoid, a point to go by) is not offered, and a line put in by hand through a drawn area says how far and where |
 | 10.3 Timeline, all series, scrubbing | met | GEST: `timeline`, `layers` |
 | 10.3 Start slider | met | GEST: `drag`; API moved a start in 39 s. An hour that breaks one of the run's time limits says so before it is used, in the table as well, and is not offered as the coolest or the shadiest |
 | 10.3 Preference panel | met | value, how strongly a surface is wanted, and on request how much each other entry counts; one that is not the usual is always shown. GEST: `library` |
@@ -434,7 +434,7 @@ On LIVE and OPS, with a test each:
   not a feed" and no longer "JSONDecodeError".
 * `edit choose` took an alternative that does not reach the line, without a word, and so did the map and MCP
   after it. All of them have the warning now (ADR 0117).
-* `edit via` and `edit avoid` on a repaired plan said to re-route, which such a plan cannot. They say what works, and so does check 11 (ADR 0134). For a point that is `longrun repair` since ADR 0140.
+* `edit via` and `edit avoid` on a repaired plan said to re-route, which such a plan cannot. They say what works, and so does check 11 (ADR 0134). For a point that is `longrun repair` since ADR 0140, and Repair on the page since ADR 0144.
 * A line given to `edit choose` by its corners failed check 3 along straight streets.
 
 Before that:

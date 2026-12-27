@@ -254,19 +254,19 @@ def test_the_offline_env_var_reaches_the_command(
     Golden and contract runs rely on the environment variable alone, so a flag-only
     implementation would leave them quietly able to reach the network.
 
-    The command opens the one cache its plan uses (M34) and resolves the flag against the
-    environment first, which is what this asserts.
+    The command resolves the flag against the environment, and the one cache its plan uses (M34)
+    is opened with that, which is what this asserts.
     """
-    from longrun.cli import repair as command
+    from longrun import runtime
 
     seen: list[bool] = []
-    real = command.runners_cache
+    real = runtime.runners_cache
 
     def spy(*args: object, offline: bool = False, **kwargs: object) -> object:
         seen.append(offline)
         return real(*args, offline=offline, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(command, "runners_cache", spy)
+    monkeypatch.setattr(runtime, "runners_cache", spy)
     monkeypatch.setenv("LONGRUN_OFFLINE", "1")
     runner.invoke(app, ["repair", str(route_file), "--date", "2026-03-15", "--start", "07:30"])
     assert seen == [True]

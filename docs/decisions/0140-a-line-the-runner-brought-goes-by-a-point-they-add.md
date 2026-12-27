@@ -47,8 +47,8 @@ failed a named check, the distance, the rounds or the clock.
 
 **An edit stores the point, and the next repair goes there.** `edit via`, the page's drag and its "Add a via", the
 chat's "add a via at", MCP `pin_waypoint` and `edit_plan` do this, and each answer has the command with the plan's
-path. The chat and `edit_plan` used to refuse. `repair` takes `--via`, and `via` on MCP. The API has no repair, so
-it has no field for one.
+path. The chat and `edit_plan` used to refuse. `repair` takes `--via`, and `via` on MCP. The API had no repair until
+[ADR 0144](0144-a-line-the-runner-brought-is-repaired-where-it-is-stored.md), and there it goes by the points the plan has.
 
 ## Consequences
 
@@ -58,5 +58,6 @@ it has no field for one.
 
 ## What would make us revisit it
 
-A page or API that can repair a plan: a point dragged there should then be gone by at once. Or a runner who puts a
+A page or API that can repair a plan: a point dragged there should then be gone by at once. That is so since ADR
+0144. Or a runner who puts a
 point in the wrong place and has their line follow it: there is no command to take a point out of a plan.

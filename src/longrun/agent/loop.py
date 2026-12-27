@@ -104,7 +104,7 @@ from longrun.core.plan.by_water import (
 )
 from longrun.core.plan.by_water import said as gone_by
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
-from longrun.core.plan.edits import distance_along, rejoin, with_points_at
+from longrun.core.plan.edits import distance_along, has_ends, rejoin, with_points_at
 from longrun.core.plan.jumps import moved, now_at, said_of, still_loose
 from longrun.core.plan.lengths import (
     NOT_A_DETOURS_BUSINESS,
@@ -383,6 +383,7 @@ def plan_route(
     custom_model: CostingModel | None = None,
     drawn_with: DrawnWith | None = None,
     keep_line: bool = False,
+    hold_start: bool = False,
     over: Plan | None = None,
     loose: Sequence[LooseStretch] = (),
 ) -> LoopOutcome:
@@ -395,6 +396,8 @@ def plan_route(
     `keep_line` is repair mode's other half: the router is asked for detours and never for a
     match, because a match *replaces* the line with the graph's idea of it, and what the
     runner handed in is theirs outside whatever a round reroutes.
+
+    `hold_start` keeps `start_at` where the request has a window to choose another hour from.
 
     `over` is a stored plan this one replaces. What it found on the ground they share, and
     nobody could check again, is kept (ADR 0092). Each later pass stands on the one before it
@@ -463,7 +466,7 @@ def plan_route(
     def settle_start() -> bool:
         """Step 7: take the window's best hour, and score the line at it."""
         nonlocal start_at, scored
-        choice = _choose_start(pad, request, scored)
+        choice = None if hold_start else _choose_start(pad, request, scored)
         if choice is None:
             return False
         search.start_choice = choice
@@ -510,7 +513,7 @@ def plan_route(
     # Once now, so the rounds fix what is wrong at the hour the run will happen, and once
     # more before the last round, where scope 8.1 step 7 puts it: the line has moved since.
     settle_start()
-    if request.start_window is None:
+    if request.start_window is None or hold_start:
         # In a window the sweep is what the start is chosen by, and so a part of every pass.
         took = {call.tool: call.elapsed_s for call in manifest.tool_calls}
         search.put_off(ctx.budget, sum(took.get(name, 0.0) for name in LATE))
@@ -551,7 +554,7 @@ def plan_route(
         if stretch is None or router is None:
             break
         # A window may move the start once more before the end, and that is a pass of its own.
-        later = 1 if request.start_window is not None and not settled else 0
+        later = 1 if request.start_window is not None and not (settled or hold_start) else 0
         fits = search.passes_left(ctx.budget) - later
         if fits < 1:
             search.out_of_time = NO_TIME_SAID
@@ -611,7 +614,10 @@ def plan_route(
     # Said once the last stretch has been tried. The checks go on where the rounds left off, so
     # what the rounds counted was one or two short of the sheet's own list.
     if (why := search.spent or search.out_of_time) is not None:
-        why += longer(ctx.budget, by_page=pad.request.mode != "repair")
+        on_page: str | None = '"Minutes to search" under More'
+        if pad.request.mode == "repair":
+            on_page = None if has_ends(pad.request) else '"Minutes for the repair"'
+        why += longer(ctx.budget, on_page=on_page)
         ctx.budget.note(stopped_improving(pad.attempts, why))
     request = pad.request
     if scored.waiting:

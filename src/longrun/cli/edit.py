@@ -205,10 +205,11 @@ def avoid_command(
     # `RoutingPolicy` is frozen and resolved once, persisted so an edit in another process
     # cannot compute a different one. The honest answer to "avoid this now" is a re-route,
     # not a patch to a policy the first half of the line was already drawn without.
-    typer.echo(f"the stored line was drawn without it; {how_to_stay_out(plan.request)}")
+    typer.echo(f"the stored line was drawn without it; {how_to_stay_out(plan.request, plan_path)}")
     if has_ends(plan.request):
         typer.echo(f"   longrun edit reroute {plan_path}")
     else:
+        typer.echo("or choose another way past the stretch that is in it, which stays out of it:")
         typer.echo(f"   longrun edit alternatives {plan_path} --from-m M --to-m M --out DIR")
     _write(edited, plan_path)
 
@@ -390,6 +391,12 @@ def reroute_command(
     if plan.request.start is None or plan.request.end is None:
         typer.echo(f"error: {OWN_LINE}. Replace a stretch of it instead:", err=True)
         typer.echo(f"   {_CHOOSE.format(plan=plan_path)}", err=True)
+        typer.echo(
+            "or have it repaired: it is taken by the points and off the areas you added, where "
+            "there is a way, and the rest is kept:",
+            err=True,
+        )
+        typer.echo(f"   longrun repair {plan_path} --out DIR", err=True)
         raise typer.Exit(code=2)
 
     waypoints = [plan.request.start, *plan.request.via, plan.request.end]

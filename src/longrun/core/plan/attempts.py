@@ -183,18 +183,18 @@ def stopped_improving(attempts: Sequence[Attempt], why: str) -> str:
     return f"stopped improving after {tries(attempts)}: {why}"
 
 
-def longer(budget: Budget, *, by_page: bool) -> str:
+def longer(budget: Budget, *, on_page: str | None) -> str:
     """How a runner who would wait gives the search longer, for the end of the note above.
 
     More time brings more outside calls with it, so it is the same answer where those ran out.
-    `by_page` for a plan the page's form could have asked for: a line of the runner's own cannot be
-    given there.
+    `on_page` is where the page asks for it, as it names it. It does not for a line drawn between
+    two ends and then repaired: that is done from a shell or a chat client alone.
     """
     given_min = (budget.latency_budget_s or 0.0) / 60.0
     if not 0 < given_min < PLAN_MINUTES_MAX:
         return ""
     ask = min(PLAN_MINUTES_MAX, max(2.0 * PLAN_MINUTES_MIN, math.ceil(2.0 * given_min)))
-    page = ', or "Minutes to search" under More on the page' if by_page else ""
+    page = f", or {on_page} on the page" if on_page else ""
     return f" (`--minutes {ask:g}` gives it longer{page})"
 
 

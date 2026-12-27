@@ -36,16 +36,11 @@ from longrun.core.routing.avoid import area_from_polygon
 from longrun.planning import (
     DEFAULT_START,
     BadRequest,
-    Places,
     Where,
-    already_there,
     budget_for,
-    build_request,
     parse_overrides,
-    read_line,
-    run_plan,
+    run_repair,
 )
-from longrun.runtime import runners_cache
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import LoopOutcome
@@ -169,7 +164,6 @@ def repair(
 
     try:
         budget = budget_for(minutes)
-        route, stored, loose = read_line(gpx_path, budget)
         profile = (load_profile if no_standing else profile_in_use)(profile_path)
         where = Where(
             root=fixtures or Path("data"),
@@ -183,51 +177,42 @@ def repair(
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
-    with runners_cache(cache_path, offline=offline, root=fixtures or Path("data")) as cache:
-        try:
-            asked = build_request(
-                {
-                    "date": date,
-                    "start": start,
-                    "start_window": start_window,
-                    "earliest_start": earliest_start,
-                    "arrive_by": arrive_by,
-                    "total_budget": total_budget,
-                    "target_km": target_km,
-                    "tolerance_pct": tolerance_pct,
-                    "via": via,
-                    "avoid_names": avoid_name,
-                    "avoid_polygons": avoid_areas(avoid_polygon),
-                    "overrides": parse_overrides(overrides),
-                    "locked": lock,
-                    "utc_offset_hours": utc_offset,
-                },
-                place=Places(where, cache, budget, report),
-                route=route,
-                stored=stored,
-                forget=forget,
-                curves=profile.pacing.value,
-            )
-            ran = run_plan(
-                asked,
-                where,
-                cache=cache,
-                budget=budget,
-                profile=profile,
-                route=route,
-                over=None if out is None else already_there(out / "plan.json", route),
-                loose=loose,
-                rounds=rounds,
-                neutral=neutral,
-                standing=standing_for(profile_path, leave_out=no_standing),
-                report=report,
-            )
-        except BadRequest as exc:
-            typer.echo(f"error: {exc}", err=True)
-            raise typer.Exit(code=2) from exc
-        except CacheMiss as exc:
-            typer.echo(f"error: {exc}", err=True)
-            raise typer.Exit(code=5) from exc
+    try:
+        ran = run_repair(
+            gpx_path,
+            {
+                "date": date,
+                "start": start,
+                "start_window": start_window,
+                "earliest_start": earliest_start,
+                "arrive_by": arrive_by,
+                "total_budget": total_budget,
+                "target_km": target_km,
+                "tolerance_pct": tolerance_pct,
+                "via": via,
+                "avoid_names": avoid_name,
+                "avoid_polygons": avoid_areas(avoid_polygon),
+                "overrides": parse_overrides(overrides),
+                "locked": lock,
+                "utc_offset_hours": utc_offset,
+            },
+            where,
+            cache_path=cache_path,
+            budget=budget,
+            profile=profile,
+            out=None if out is None else out / "plan.json",
+            forget=forget,
+            rounds=rounds,
+            neutral=neutral,
+            standing=standing_for(profile_path, leave_out=no_standing),
+            report=report,
+        )
+    except BadRequest as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    except CacheMiss as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=5) from exc
     write_outputs(ran.outcome, out, rounds=rounds)
 
 

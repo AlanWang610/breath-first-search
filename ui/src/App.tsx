@@ -29,7 +29,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MapView, type DrawMode, type Selection } from "./components/MapView";
 import { Timeline } from "./components/Timeline";
-import { EditPanel, routable, selectionAfter, selectionOf, type NamedSelection } from "./components/EditPanel";
+import { EditPanel, obey, routable, selectionAfter, selectionOf, type NamedSelection } from "./components/EditPanel";
 import { LayerBar } from "./components/LayerBar";
 import { PlanForm } from "./components/PlanForm";
 import { StartSlider } from "./components/StartSlider";
@@ -92,8 +92,10 @@ export default function App() {
   const [vertices, setVertices] = useState<Vertex[]>([]);
   const [selection, setSelection] = useState<NamedSelection | null>(null);
   const [cursorM, setCursorM] = useState<number | null>(null);
-  // Whether a via or an avoid area is followed by the re-route that makes the line obey it.
+  // Whether a via or an avoid area is followed by what makes the line obey it: a re-route, or a
+  // repair of a line the runner brought, which may search for this many minutes.
   const [rerouteAfter, setRerouteAfter] = useState(true);
+  const [repairMinutes, setRepairMinutes] = useState("");
 
   // What the map draws besides the route. The overlays start off: they colour the ground the
   // tiers are read against, so they are there when asked for.
@@ -243,7 +245,7 @@ export default function App() {
   /**
    * One path for every gesture.
    *
-   * `then` is the re-route after a via or an avoid area. It goes out as its own job once the
+   * `then` is the re-route or the repair after a via or an avoid area. It goes out as its own job once the
    * first is stored, because that is what the two are on the server: the request is edited
    * whether or not a router answers, and a router that is down must not lose the via.
    *
@@ -261,8 +263,8 @@ export default function App() {
     try {
       const view = await send(planId);
       setJob(view);
-      const follow = line && rerouteAfter && routable(plan);
-      poll(view.job_id, follow ? () => void edit((id) => api.edit.reroute(id)) : undefined);
+      const follow = line && rerouteAfter;
+      poll(view.job_id, follow ? () => void edit(obey(plan, repairMinutes)) : undefined);
     } catch (e) {
       setBusy(false);
       setError((e as Error).message);
@@ -350,6 +352,7 @@ export default function App() {
                 activeOption={activeOption}
                 notes={[...(found?.found?.notes ?? []), ...(found?.reason ? [found.reason] : [])]}
                 rerouteAfter={rerouteAfter}
+                minutes={repairMinutes}
                 onSelect={select}
                 onDraw={(next) => {
                   setVertices([]);
@@ -358,6 +361,7 @@ export default function App() {
                 onVia={addVia}
                 onOption={pickOption}
                 onRerouteAfter={setRerouteAfter}
+                onMinutes={setRepairMinutes}
                 onError={setError}
                 edit={(send, line) => void edit(send, line)}
               />
@@ -369,7 +373,14 @@ export default function App() {
                 plan={plan}
                 selection={selection}
                 busy={busy}
-                onAct={(proposal) => void edit((id) => api.chat.act(id, proposal))}
+                onAct={(proposal) =>
+                  // A via asked for in words draws a routed line again itself. The runner's own
+                  // is only given the point, and is repaired after it as after a drag.
+                  void edit(
+                    (id) => api.chat.act(id, proposal),
+                    proposal.operation === "via" && !routable(plan),
+                  )
+                }
                 onProfile={setProfile}
                 onSegment={(segment) =>
                   select({

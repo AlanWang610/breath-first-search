@@ -9,6 +9,7 @@
 import { useEffect, useState } from "react";
 import { type JobView, type Plan, api } from "../api";
 import { deltaText, kmText, type Option } from "../lib/alternatives";
+import { minutesOf } from "../lib/request";
 import {
   flagsBySegment,
   flagText,
@@ -36,13 +37,22 @@ const FROZEN_POLICY_NOTE =
   "drawn under a routing policy frozen when the plan began. Re-route draws the whole line " +
   "again through them, with the vector it was drawn with, and re-scores it.";
 
-/** Why the button is off for a repaired plan, rather than a button that fails when pressed. */
-const NOTHING_TO_ROUTE =
-  "This plan has no start and end to route between: a repaired route is your own line. " +
-  "The next `longrun repair` of it goes by a via you add and round an area, and keeps the rest.";
+/** The same for a line the runner brought, which has no start and end to draw it again between. */
+const YOUR_LINE_NOTE =
+  "This route is your own line. A via point and an avoid area are saved with it and do not move " +
+  "it. Repair then takes it by the point and off the area where there is a way, looks for better " +
+  "ways past what is flagged, and keeps the rest as you brought it. What you locked stays.";
 
 export function routable(plan: Plan | null): boolean {
   return Boolean(plan?.request?.start && plan.request.end);
+}
+
+/**
+ * What makes the line obey what was asked for on the map: one drawn here is drawn again, and one
+ * the runner brought is repaired, because drawing it again would replace it (ADR 0144).
+ */
+export function obey(plan: Plan | null, minutes = ""): (id: string) => Promise<JobView> {
+  return routable(plan) ? (id) => api.edit.reroute(id) : (id) => api.edit.repair(id, minutesOf(minutes));
 }
 
 export type NamedSelection = Selection & { id: string };
@@ -82,11 +92,13 @@ export function EditPanel({
   activeOption,
   notes,
   rerouteAfter,
+  minutes,
   onSelect,
   onDraw,
   onVia,
   onOption,
   onRerouteAfter,
+  onMinutes,
   onError,
   edit,
 }: {
@@ -99,14 +111,18 @@ export function EditPanel({
   activeOption: string | null;
   /** What the search for other ways said, when it said something. */
   notes: string[];
+  /** Whether a re-route, or a repair, follows a via or an area by itself. */
   rerouteAfter: boolean;
+  /** How long a repair may search, as typed. */
+  minutes: string;
   onSelect: (range: Selection) => void;
   onDraw: (mode: DrawMode) => void;
   onVia: (at: string) => void;
   onOption: (key: string | null) => void;
   onRerouteAfter: (on: boolean) => void;
+  onMinutes: (typed: string) => void;
   onError: (message: string) => void;
-  /** `line` is true for the edits a re-route has to follow before they show on the line. */
+  /** `line` is true for the edits a re-route or a repair has to follow before they show on the line. */
   edit: (send: (id: string) => Promise<JobView>, line?: boolean) => void;
 }) {
   const [from, setFrom] = useState("");
@@ -138,6 +154,7 @@ export function EditPanel({
   }
   const locked = plan.request?.locked ?? [];
   const canRoute = routable(plan);
+  const redraw = canRoute ? "Re-route" : "Repair";
   const range = selection && { start_m: selection.startM, end_m: selection.endM };
 
   function useTyped() {
@@ -360,23 +377,28 @@ export function EditPanel({
         </div>
       )}
       <div className="row">
-        <button
-          disabled={busy || !canRoute}
-          title={canRoute ? undefined : NOTHING_TO_ROUTE}
-          onClick={() => edit((id) => api.edit.reroute(id))}
-        >
-          Re-route
+        <button disabled={busy} onClick={() => edit(obey(plan, minutes))}>
+          {redraw}
         </button>
+        {!canRoute && (
+          <label>
+            Minutes for the repair{" "}
+            <input
+              inputMode="decimal"
+              value={minutes}
+              placeholder="3"
+              title="1 to 10. A run of 80 km or more often needs 6."
+              onChange={(e) => onMinutes(e.target.value)}
+            />
+          </label>
+        )}
       </div>
-      {canRoute && (
-        <label className="choice">
-          <input type="checkbox" checked={rerouteAfter} onChange={(e) => onRerouteAfter(e.target.checked)} />
-          Re-route straight after a via or an area
-        </label>
-      )}
+      <label className="choice">
+        <input type="checkbox" checked={rerouteAfter} onChange={(e) => onRerouteAfter(e.target.checked)} />
+        {redraw} straight after a via or an area
+      </label>
       {/* Said at the button, not only in the event log the server writes. */}
-      <p className="muted small">{FROZEN_POLICY_NOTE}</p>
-      {!canRoute && <p className="muted small">{NOTHING_TO_ROUTE}</p>}
+      <p className="muted small">{canRoute ? FROZEN_POLICY_NOTE : YOUR_LINE_NOTE}</p>
     </section>
   );
 }
