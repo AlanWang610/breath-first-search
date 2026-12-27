@@ -25,7 +25,8 @@ tide's wait to low water is not a shift of the start (ADR 0042).
 2. minutes past a time limit;
 3. closures that fail the plan;
 4. `tidal=yes` ground near high water;
-5. WBGT over the hard floor, and then the minutes past the hard limit without open water, in quarters of an hour;
+5. WBGT over the hard floor, the runner's own where they raised it, and then the minutes past the hard limit without
+   open water, in quarters of an hour;
 6. what else is shut: gates, parks, beaches near high water, and closures that may not fail a plan, by severity;
 7. soft heat, the dark, the last train, the shops, the sun, as before.
 

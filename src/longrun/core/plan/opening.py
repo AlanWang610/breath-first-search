@@ -19,7 +19,7 @@ from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import Flag, ScorerResult
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.constraints import overruns_min, said_of
-from longrun.core.plan.start_time import in_hard_heat, is_warned
+from longrun.core.plan.start_time import heat_floor, in_hard_heat, is_warned
 from longrun.core.scorers._on_arrival import met_in, place_of
 from longrun.core.scorers.hazards import WARNING_CODES
 from longrun.core.scorers.start_time_optimizer import (
@@ -70,6 +70,7 @@ def when_open(
         for flag in result.flags
         if flag.holds and flag.reason_code in WARNING_CODES
     ]
+    floor_c = heat_floor(results)
     out: dict[str, str] = {}
     for flag in met_in(flags).shut:
         found = swept.get(_row_of(flag))
@@ -80,7 +81,7 @@ def when_open(
         at_m = flag.ground_m[0][0] if flag.ground_m else 0.0
         said = f"{begins}, km {at_m / 1000:.1f}: {(flag.detail or 'no detail').rstrip('.')}."
         if found is not None:
-            said += f" {_advice(flag, starts, etas, request, place, warned, swept)}"
+            said += f" {_advice(flag, starts, etas, request, place, warned, swept, floor_c)}"
         out.setdefault(place_of(flag), said)
     lines = list(out.values())
     if len(lines) > _SAID:
@@ -110,6 +111,7 @@ def _advice(
     place: LatLon | None,
     warned: Sequence[Holds],
     swept: Mapping[str, Mapping[str, Any]],
+    floor_c: float,
 ) -> str:
     open_then = "finds it open" if flag.reason_code.startswith("gate") else "is clear of it"
     if not starts:
@@ -119,7 +121,7 @@ def _advice(
     if not allowed:
         each = [f"one at {_clock(at, etas[0])} {refused[at]}" for at, _ in starts]
         return f"No start you can take {open_then}: {', and '.join(each)}."
-    hot = {at: _in_hard_heat(at, swept) for at, _ in allowed}
+    hot = {at: _in_hard_heat(at, swept, floor_c) for at, _ in allowed}
     at, meets = min(allowed, key=lambda s: (bool(hot[s[0]]), bool(s[1]), abs(s[0] - etas[0])))
     but = ", but is in dangerous heat" if hot[at] else ""
     unread = " Its heat was not looked at." if hot[at] is None else ""
@@ -128,7 +130,9 @@ def _advice(
     return f"A start at {_clock(at, etas[0])} {open_then}{but}.{unread}"
 
 
-def _in_hard_heat(at: datetime, swept: Mapping[str, Mapping[str, Any]]) -> bool | None:
+def _in_hard_heat(
+    at: datetime, swept: Mapping[str, Mapping[str, Any]], floor_c: float
+) -> bool | None:
     """Whether the start of the table nearest to this one is, which are half an hour apart. `None`
     where the table does not reach it, though it has the heat of the starts it has."""
 
@@ -141,7 +145,7 @@ def _in_hard_heat(at: datetime, swept: Mapping[str, Mapping[str, Any]]) -> bool 
     near = min(rows, key=apart, default=None)
     if near is None or all(row.get("peak_wbgt_c") is None for row in rows):
         return False
-    return in_hard_heat(near) if apart(near) <= STEP_MINUTES else None
+    return in_hard_heat(near, floor_c) if apart(near) <= STEP_MINUTES else None
 
 
 def _refused(
