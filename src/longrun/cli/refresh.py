@@ -19,7 +19,7 @@ from pathlib import Path
 import typer
 
 from longrun.agent.edits import todays_profile
-from longrun.cli.repair import say_warnings
+from longrun.cli.repair import out_for_a_plan, say_warnings
 from longrun.core.data.cache import CACHE_HELP, offline_from_env
 from longrun.core.data.where import data_dir
 from longrun.core.export.sheet_md import render_markdown
@@ -46,7 +46,9 @@ def refresh(
         None, "--start", help="New start time, HH:MM. Default: the plan's own."
     ),
     out: Path | None = typer.Option(
-        None, "--out", help="Write here instead of over the stored plan."
+        None,
+        "--out",
+        help="Write here instead of over the stored plan: a file, or a folder for its plan.json.",
     ),
     only: str | None = typer.Option(
         None, "--only", help="Comma-separated scorers to re-run, instead of the usual set."
@@ -83,6 +85,7 @@ def refresh(
     ),
 ) -> None:
     """Re-score what the date, or a floor, preference or note changed since, can move."""
+    out = out_for_a_plan(out)
     if only and every:
         typer.echo("error: choose one of --only or --all", err=True)
         raise typer.Exit(code=2)
@@ -177,8 +180,9 @@ def refresh(
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     sheet = destination.parent / "sheet.md"
-    # A sheet beside the plan is the plan's, and it is what gets read on the morning.
-    if out or sheet.exists():
+    # A sheet beside a plan.json is that plan's, and it is what gets read on the morning. Beside a
+    # plan under another name it may be another plan's (`versions._write_beside`).
+    if destination.name == "plan.json" and (out or sheet.exists()):
         sheet.write_text(render_markdown(refreshed.plan), encoding="utf-8", newline="\n")
 
     changed = refreshed.delta.lines()

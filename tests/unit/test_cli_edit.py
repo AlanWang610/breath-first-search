@@ -348,6 +348,25 @@ def test_choosing_an_alternative_splices_locks_and_rescores_in_one_command(
     assert "line:" in result.output, "where the line moved is reported"  # type: ignore[attr-defined]
 
 
+def test_a_choice_written_beside_a_plan_leaves_that_plan_its_sheet(
+    plan_file: Path, tmp_path: Path
+) -> None:
+    """The sheet beside a plan.json is that plan's. In a folder of its own the new one has both."""
+    stored = plan_file.with_name("plan.json")
+    stored.write_bytes(plan_file.read_bytes())
+    sheet = stored.with_name("sheet.md")
+    sheet.write_text("the plan's own", encoding="utf-8")
+    (apart := tmp_path / "apart").mkdir()
+    ends = ["--from-m", "800", "--to-m", "1300", "--fixtures", str(tmp_path)]
+    ends += ["--alternative", str(_alternative(tmp_path / "alt.gpx"))]
+
+    _run("choose", str(stored), *ends, "--out", str(stored.with_name("plan_b.json")))
+    assert sheet.read_text(encoding="utf-8") == "the plan's own"
+    _run("choose", str(stored), *ends, "--out", str(apart))
+    assert _plan(apart / "plan.json").route.source == "edited"
+    assert (apart / "sheet.md").is_file()
+
+
 @pytest.mark.parametrize("command", ["choose", "refresh"])
 def test_a_command_that_scores_a_line_again_says_it_is_on_closed_ground(
     plan_file: Path, tmp_path: Path, command: str

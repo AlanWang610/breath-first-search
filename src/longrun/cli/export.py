@@ -18,6 +18,7 @@ from typing import Literal
 
 import typer
 
+from longrun.cli.repair import can_write
 from longrun.core.export.course import DEVICE_COURSE_POINT_MAX, ExportError
 from longrun.core.export.formats import ExportFormat, export_parts, export_plan, part_path
 from longrun.core.export.markers import DEFAULT_INTERVAL, Interval, parse_interval
@@ -67,6 +68,7 @@ def export(
         typer.echo(f"error: choose one of {', '.join(chosen)}", err=True)
         raise typer.Exit(code=2)
 
+    can_write(out)
     try:
         interval = parse_interval(markers)
     except ValueError as exc:

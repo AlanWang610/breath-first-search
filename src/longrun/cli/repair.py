@@ -30,6 +30,7 @@ from longrun.core.models.plan import Plan, SnapshotPins
 from longrun.core.plan.attempts import tries
 from longrun.core.plan.versions import store_plan
 from longrun.core.plan.warnings import closed_first, do_not_run, kept_line
+from longrun.core.plan.whole import unwritable
 from longrun.core.preferences.remarks import profile_in_use
 from longrun.core.preferences.standing import standing_for
 from longrun.core.preferences.store import load_profile
@@ -154,6 +155,7 @@ def repair(
     # Either door turns no-miss mode on: the `--offline` flag, or the environment variable
     # that golden and contract runs export. Honouring only the flag would silently ignore a
     # caller who went to the trouble of exporting it.
+    can_write(out, folder=True)
     offline = offline or offline_from_env()
     rounds = 0 if score_only else rounds
 
@@ -213,6 +215,21 @@ def repair(
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=5) from exc
     write_outputs(ran.outcome, out, rounds=rounds)
+
+
+def can_write(out: Path | None, *, folder: bool = False) -> None:
+    """Exit now where nothing can be written at `out`, before the work that is to go there."""
+    if out is not None and (why := unwritable(out, folder=folder)):
+        typer.echo(f"error: --out {why}", err=True)
+        raise typer.Exit(code=2)
+
+
+def out_for_a_plan(out: Path | None) -> Path | None:
+    """The file `--out` names for a plan: its plan.json, for a folder, as `plan` leaves one."""
+    if out is not None and out.is_dir():
+        out = out / "plan.json"
+    can_write(out)
+    return out
 
 
 def say_warnings(plan: Plan, said: Collection[str] = ()) -> None:
@@ -329,4 +346,12 @@ def register(app: typer.Typer) -> None:
     app.command("repair")(repair)
 
 
-__all__ = ["avoid_areas", "load_snapshot", "register", "repair", "write_outputs"]
+__all__ = [
+    "avoid_areas",
+    "can_write",
+    "load_snapshot",
+    "out_for_a_plan",
+    "register",
+    "repair",
+    "write_outputs",
+]

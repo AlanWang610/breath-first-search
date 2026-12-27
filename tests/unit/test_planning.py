@@ -424,6 +424,183 @@ def test_a_lock_set_on_a_stored_plan_holds_when_it_is_repaired_again(
     assert len(plan.request.via) == 1
 
 
+def _ask_tool(name: str, **given: Any) -> dict[str, Any]:
+    """A tool asked as a chat client asks it, through the server."""
+    import asyncio
+
+    from longrun.tools.server import build_server
+
+    answer = asyncio.run(build_server().call_tool(name, given))
+    assert not answer.is_error, answer
+    found = answer.structured_content
+    return found.get("result", found)
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> dict[str, Any]:
+    """What the `repair` tool leaves: a plan.json with its scratchpad.json beside it."""
+    made = _ask_tool(
+        "repair",
+        gpx_path=str(_gpx(tmp_path)),
+        date=DAY,
+        out_dir=str(tmp_path / "a"),
+        score_only=True,
+    )
+    assert made["checked"], made
+    return made
+
+
+@pytest.mark.parametrize("argument", ["plan_path", "scratchpad_path"])
+@pytest.mark.parametrize("given", ["plan_path", "scratchpad_path"])
+def test_a_lock_and_a_pin_reach_the_plan_whichever_file_they_are_given(
+    folder: dict[str, Any], tmp_path: Path, argument: str, given: str
+) -> None:
+    """`plan` returns both paths. Given the scratchpad the two answered success, and nothing ever
+    read what they wrote there (ADR 0149)."""
+    stored, pad = Path(folder["plan_path"]), Path(folder["scratchpad_path"])
+    (stored.with_name("sheet.md")).write_text("before", encoding="utf-8")
+    record = pad.read_bytes()
+    file = {argument: folder[given]}
+
+    locked = _ask_tool("lock_segment", **file, start_m=1500, end_m=3500, reason="my street")
+    pinned = _ask_tool("pin_waypoint", **file, lat=37.7749, lon=-122.4094)
+    assert locked["checked"] and pinned["checked"]
+    assert locked["written"] == pinned["written"] == str(stored)
+
+    request = Plan.model_validate_json(stored.read_text(encoding="utf-8")).request
+    assert [lock.reason for lock in request.locked] == ["my street"] and len(request.via) == 1
+    assert pad.read_bytes() == record, "the scratchpad is the loop's record and not an edit's"
+    assert stored.with_name("sheet.md").read_text(encoding="utf-8") != "before"
+    assert len(_ask_tool("plan_versions", plan_path=str(stored))["versions"]) == 3
+
+    past = _ask_tool("lock_segment", **file, start_m=90_000, end_m=91_000)
+    assert past["checked"] is False and "m long" in past["reason"]
+    if given == "scratchpad_path":
+        assert str(pad) not in pinned["reason"], "a repair of the scratchpad is refused"
+
+
+def test_a_scratchpad_with_no_plan_of_its_own_beside_it_is_refused(
+    folder: dict[str, Any], tmp_path: Path
+) -> None:
+    """A repair that only scores leaves the scratchpad of the plan that was there before."""
+    pad, stored = Path(folder["scratchpad_path"]), Path(folder["plan_path"])
+    text = stored.read_text(encoding="utf-8")
+    other = json.loads(text) | {"id": "another"}
+    stored.write_text(json.dumps(other), encoding="utf-8")
+    for because in ("is another plan", "no plan.json is beside it"):
+        lock = _ask_tool("lock_segment", plan_path=str(pad), start_m=100, end_m=900)
+        pin = _ask_tool("pin_waypoint", plan_path=str(pad), lat=37.7749, lon=-122.4094)
+        for answer in (lock, pin):
+            assert answer["checked"] is False and because in answer["reason"], answer
+            assert "plan.json" in answer["reason"]
+        if stored.exists():
+            assert json.loads(stored.read_text(encoding="utf-8")) == other
+            stored.unlink()
+
+
+@pytest.mark.parametrize("name", ["lock_segment", "pin_waypoint"])
+def test_a_lock_or_a_pin_on_what_is_no_plan_is_answered_with_a_reason(
+    tmp_path: Path, name: str
+) -> None:
+    """Scope 7.8 writes `lock_segment(gpx, range)`, and a GPX was "Expecting value: line 1"."""
+    where = {"start_m": 1, "end_m": 2} if name == "lock_segment" else {"lat": 37.77, "lon": -122.4}
+    (tmp_path / "list.json").write_text("5", encoding="utf-8")
+    for path, because in (
+        (_gpx(tmp_path), "give `repair` the `locks` and `via`"),
+        (tmp_path / "list.json", "is not a stored plan"),
+        (tmp_path / "none.json", "could not read"),
+    ):
+        answer = _ask_tool(name, plan_path=str(path), **where)
+        assert answer["checked"] is False and because in answer["reason"], answer
+
+
+def test_a_lock_that_ends_before_it_starts_is_answered_with_a_reason(
+    folder: dict[str, Any],
+) -> None:
+    stored = folder["plan_path"]
+    for start_m, end_m in ((900, 400), (400, 400), (-5, 400)):
+        answer = _ask_tool("lock_segment", plan_path=stored, start_m=start_m, end_m=end_m)
+        assert answer["checked"] is False and "from its start on to its end" in answer["reason"]
+        ends = ["--from-m", str(start_m), "--to-m", str(end_m)]
+        shell = runner.invoke(app, ["edit", "lock", stored, *ends])
+        assert shell.exit_code == 2 and "from its start on to its end" in shell.output
+
+
+def test_every_other_tool_says_what_a_scratchpad_is_and_names_the_plan(
+    folder: dict[str, Any],
+) -> None:
+    files = {"PAD": folder["scratchpad_path"], "PLAN": folder["plan_path"]}
+    for name, given in (
+        ("explain_plan", {"plan_path": "PAD"}),
+        ("edit_plan", {"plan_path": "PAD", "operation": "reroute"}),
+        ("refresh_plan", {"plan_path": "PAD"}),
+        ("plan_versions", {"plan_path": "PAD"}),
+        ("metrics", {"plan_path": "PAD"}),
+        ("export", {"plan_path": "PAD", "format": "md", "destination": "sheet.md"}),
+        ("repair", {"gpx_path": "PAD", "out_dir": "b"}),
+        ("route_diff", {"a": "PLAN", "b": "PAD"}),
+        ("render", {"path": "PAD"}),
+        ("profile_keep", {"plan_path": "PAD"}),
+    ):
+        answer = _ask_tool(name, **{key: files.get(value, value) for key, value in given.items()})
+        assert answer["checked"] is False
+        assert "is the working record of a plan" in answer["reason"], (name, answer)
+        assert answer["reason"].endswith(folder["plan_path"])
+
+
+# --- where an answer is to be written, asked before the work ----------------------
+
+
+def test_a_tool_refuses_a_folder_for_a_file_and_a_file_for_a_folder_before_the_work(
+    folder: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def worked(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("it worked first")
+
+    for each in ("longrun.planning.run_repair", "longrun.core.export.formats.export_plan"):
+        monkeypatch.setattr(each, worked)
+    gpx, there, file = str(tmp_path / "mine.gpx"), str(tmp_path), str(tmp_path / "file")
+    Path(file).write_text("mine", encoding="utf-8")
+    for name, given in (
+        ("export", {"plan_path": folder["plan_path"], "format": "md", "destination": there}),
+        ("gpx_write", {"gpx_path": gpx, "destination": there}),
+        ("render", {"path": gpx, "destination": there}),
+        ("route", {"points": [[37.77, -122.41], [37.78, -122.41]], "destination": there}),
+        ("map_match", {"gpx_path": gpx, "destination": there}),
+    ):
+        answer = _ask_tool(name, **given)
+        assert answer["checked"] is False and "is a folder" in answer["reason"], (name, answer)
+    for out in (file, f"{file}/in/it"):
+        answer = _ask_tool("repair", gpx_path=gpx, date=DAY, out_dir=out)
+        assert answer["checked"] is False and f"{file} is a file" in answer["reason"]
+    assert Path(file).read_text(encoding="utf-8") == "mine"
+
+
+def test_a_command_refuses_a_folder_for_a_file_and_a_file_for_a_folder_before_the_work(
+    folder: dict[str, Any], tmp_path: Path
+) -> None:
+    """Each ended in a traceback, most of them after the work."""
+    stored, gpx = folder["plan_path"], str(tmp_path / "mine.gpx")
+    there, file = str(tmp_path), str(tmp_path / "file")
+    Path(file).write_text("mine", encoding="utf-8")
+    ends = ["--from-m", "500", "--to-m", "900"]
+    for args, because in (
+        (["export", stored, "--md", "--out", there], "is a folder"),
+        (["export", stored, "--gpx", "--out", there], "is a folder"),
+        (["render", stored, "--out", file], "is a file"),
+        (["repair", gpx, "--date", DAY, "--out", file], "is a file"),
+        (["plan", "--from", FERRY, "--to", PARK, "--date", DAY, "--out", file], "is a file"),
+        (["edit", "alternatives", stored, *ends, "--out", file], "is a file"),
+        (["edit", "choose", stored, *ends, "--alternative", gpx, "--out", f"{file}/p"], "a file"),
+        (["edit", "reroute", stored, "--out", f"{file}/plan.json"], "is a file"),
+        (["refresh", stored, "--out", f"{file}/plan.json"], "is a file"),
+    ):
+        said = runner.invoke(app, args)
+        assert said.exit_code == 2 and "error: --out" in said.output, (args, said.output)
+        assert because in " ".join(said.output.split()), said.output
+    assert Path(file).read_text(encoding="utf-8") == "mine"
+
+
 def test_a_repair_nobody_can_reroute_says_so_on_the_sheet(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

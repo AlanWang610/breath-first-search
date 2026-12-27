@@ -7,8 +7,10 @@ flatten. A check that could not run is not a check that succeeded.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.plan.whole import unwritable
 from longrun.tools.base import ToolSettings, read_route, start_of, unavailable
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -50,6 +52,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.models.geometry import LatLon
         from longrun.core.models.waypoint import WaypointKind
 
+        if why := unwritable(Path(destination)):
+            return unavailable("gpx_write", why)
         kinds = get_args(WaypointKind)
         placed = []
         for each in waypoints or []:
@@ -67,8 +71,6 @@ def register(server: Any, settings: ToolSettings) -> None:
 
     @server.tool(name="gpx_verify", description="Scope 7.9: the ten checks.")
     def gpx_verify_tool(gpx_path: str, date: str, start: str | None = None) -> dict[str, Any]:
-        from pathlib import Path
-
         from longrun.core.geo.gpx import GpxError
         from longrun.core.models.verification import CheckResult
         from longrun.core.plan.buildings import through_buildings
@@ -203,13 +205,14 @@ def register(server: Any, settings: ToolSettings) -> None:
     ) -> dict[str, Any]:
         """What `longrun render` draws. Written to `destination`, or returned in base64."""
         import base64
-        from pathlib import Path
 
         from longrun.core.export.render import DEFAULT_LAYERS, TILES_PER_IMAGE, render_route
         from longrun.core.models.context import Budget
         from longrun.core.models.plan import Plan
         from longrun.runtime import runners_cache
 
+        if destination is not None and (why := unwritable(Path(destination))):
+            return unavailable("render", why)
         plan = None
         if path.lower().endswith(".json"):
             plan = Plan.model_validate_json(Path(path).read_text(encoding="utf-8"))

@@ -11,6 +11,7 @@ from pathlib import Path
 import typer
 
 from longrun.cli.diff import _read
+from longrun.cli.repair import can_write
 from longrun.core.data.cache import offline_from_env
 from longrun.core.models.context import Budget
 from longrun.core.models.plan import Plan
@@ -32,6 +33,7 @@ def render(
     from longrun.core.data.tiles import TileConfigError
     from longrun.core.export.render import TILES_PER_IMAGE, render_route, sheet_segments
 
+    can_write(out, folder=True)
     read = _read(source)
     plan = read if isinstance(read, Plan) else None
     route = read.route if isinstance(read, Plan) else read
