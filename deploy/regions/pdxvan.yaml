@@ -58,6 +58,8 @@ gtfs:
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/washingtonparkshuttle-or-us/washingtonparkshuttle-or-us.zip
     licence: Oregon GTFS terms and guidelines
     licence_url: https://oregon-gtfs.com/
+    # Alerts are all it publishes live (Mobility Database, mdb-1745), from the timetable's own host.
+    realtime_alerts: https://gtfs-realtime.trilliumtransit.com/gtfs-realtime/feed/washingtonparkshuttle-or-us/service_alerts.proto
   swan-island-evening:  # Swan Island Evening Shuttle, mdb-mdb-255
     path: ../../data/gtfs/pdxvan/swan-island-evening.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/swanisland-or-us/swanisland-or-us.zip
@@ -100,16 +102,27 @@ gtfs:
     url: https://mysmartbus.com/gtfs
     licence: Oregon GTFS terms and guidelines
     licence_url: https://oregon-gtfs.com/
+    # Live and keyless, beside the timetable (Mobility Database, mdb-2697 and mdb-3414). Both trips it
+    # spoke of on 2026-12-27 are in this timetable.
+    realtime_trips: https://mysmartbus.com/gtfs-rt/tripupdates
+    realtime_alerts: https://mysmartbus.com/gtfs-rt/alerts
   clackamas-county:  # ClackCo Connects, mdb-312
     path: ../../data/gtfs/pdxvan/clackamas-county.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/clackamascounty-or-us/clackamascounty-or-us.zip
     licence: Oregon GTFS terms and guidelines
     licence_url: https://oregon-gtfs.com/
+    # Alerts only. The live trips (mdb-2743) are of Passio's own copy of the timetable (mdb-2740),
+    # and none of its 67 trips, 169 stops or 4 routes has an id that is in this one (2026-12-27). An
+    # alert for the whole agency, which is how these are written, needs none.
+    realtime_alerts: https://passio3.com/clackamas/passioTransit/gtfs/realtime/serviceAlerts
   sandy-area-metro:  # Sandy Area Metro and Mt. Hood Express, mdb-261
     path: ../../data/gtfs/pdxvan/sandy-area-metro.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/sandy-or-us/sandy-or-us.zip
     licence: Oregon GTFS terms and guidelines
     licence_url: https://oregon-gtfs.com/
+    # Alerts only, as for ClackCo Connects above: none of Passio's 130 trips, 259 stops or 6 routes
+    # (mdb-2739) is in this timetable, and the live trips (mdb-2746) are of those.
+    realtime_alerts: https://passio3.com/sandyor/passioTransit/gtfs/realtime/serviceAlerts
   canby-area-transit:  # Canby Area Transit, mdb-252
     path: ../../data/gtfs/pdxvan/canby-area-transit.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/canbytransit-or-us/canbytransit-or-us.zip
@@ -130,6 +143,10 @@ gtfs:
     url: https://ycta.connexionz.net/rtt/public/resource/gtfs.zip
     licence: Oregon GTFS terms and guidelines
     licence_url: https://oregon-gtfs.com/
+    # Live and keyless, beside the timetable (Mobility Database, tld-5555). Both trips it spoke of on
+    # 2026-12-27 are in this timetable.
+    realtime_trips: https://ycta.connexionz.net/rtt/public/utility/gtfsrealtime.aspx/tripupdate
+    realtime_alerts: https://ycta.connexionz.net/rtt/public/utility/gtfsrealtime.aspx/alert
   tillamook-county:  # Tillamook County Transportation District, mdb-246
     path: ../../data/gtfs/pdxvan/tillamook-county.zip
     url: https://oregon-gtfs.trilliumtransit.com/gtfs_data/tillamookcounty-or-us/tillamookcounty-or-us.zip

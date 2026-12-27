@@ -42,7 +42,7 @@ def export(
         "1",
         "--parts",
         help="Split a FIT or TCX into this many courses, or `auto`: the fewest that keep every "
-        "turn, water stop, toilet and bailout.",
+        "turn, marker, danger and place with water, and a bailout every 3 km.",
     ),
     course_points: int = typer.Option(
         DEVICE_COURSE_POINT_MAX,

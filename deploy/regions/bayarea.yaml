@@ -160,8 +160,12 @@ gtfs:
       Agreement
     licence_url: https://developer.scmetro.org/
     attribution: >-
-      Schedule data from Santa Cruz METRO (https://developer.scmetro.org/), licensed under CC
-      BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+      Schedule and live data from Santa Cruz METRO (https://developer.scmetro.org/), licensed
+      under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+    # Live, keyless and under the same two licences (that page, 2026-12-27). All 90 trips it spoke of
+    # that evening are in this timetable, and so is every stop and route.
+    realtime_trips: https://rt.scmetro.org/gtfsrt/trips
+    realtime_alerts: https://rt.scmetro.org/gtfsrt/alerts
   capitol-corridor:  # Capitol Corridor trains
     path: ../../data/gtfs/bayarea/capitol-corridor.zip
     url: https://www.capitolcorridor.org/googletransit/GTFS.zip
@@ -189,12 +193,16 @@ gtfs:
   emery-go-round:  # Emery Go-Round
     path: ../../data/gtfs/bayarea/emery-go-round.zip
     url: https://emerygoround.com/data/emerygoround-ca-us.zip
-    # The page was read in the Internet Archive's copy of 2025-10-12: the live one refuses a
-    # program.
+    # The page was read in the Internet Archive's copy of 2025-10-12, and the live one on
+    # 2026-12-27.
     licence: >-
       the agency publishes no terms; looked for on 2026-12-26 at
       https://emerygoround.com/developers/, which gives the file, and in the Mobility Database
       (mdb-2224)
+    # Live and keyless, offered on the same page, which states no terms for it either (read
+    # 2026-12-27). All 15 trips it spoke of are in this timetable.
+    realtime_trips: https://emerygoround.tripshot.com/v1/gtfs/realtime/feed/egr?types=TripUpdate
+    realtime_alerts: https://emerygoround.tripshot.com/v1/gtfs/realtime/feed/egr?types=Alert
   mission-bay-tma:  # Mission Bay TMA
     path: ../../data/gtfs/bayarea/mission-bay-tma.zip
     url: https://data.trilliumtransit.com/gtfs/missionbaytma-ca-us/missionbaytma-ca-us.zip
@@ -210,9 +218,13 @@ gtfs:
     licence: Open Data Commons Attribution License (ODC-BY) 1.0
     licence_url: https://mvgo.org/developers/
     attribution: >-
-      Contains information from MVgo's GTFS (https://mvgo.org/developers/), which is made
-      available under the ODC Attribution License
+      Contains information from MVgo's GTFS and GTFS Realtime (https://mvgo.org/developers/),
+      which is made available under the ODC Attribution License
       (https://opendatacommons.org/licenses/by/1-0/)
+    # Live and keyless, under the same license by name. It answered on the evening of Saturday
+    # 2026-12-26 with no trip and no alert, so that its trips are this timetable's is not yet seen.
+    realtime_trips: https://mtma.tripshot.com/v1/gtfs/realtime/feed/mvgo?types=TripUpdate
+    realtime_alerts: https://mtma.tripshot.com/v1/gtfs/realtime/feed/mvgo?types=Alert
   mountain-view-community:  # Mountain View Community Shuttle
     path: ../../data/gtfs/bayarea/mountain-view-community.zip
     url: https://gtfs.mvcommunityshuttle.com/gtfs.zip
@@ -220,9 +232,13 @@ gtfs:
     licence: Open Data Commons Attribution License (ODC-BY) 1.0
     licence_url: https://mvcommunityshuttle.com/developers/
     attribution: >-
-      Contains information from the Mountain View Community Shuttle's GTFS
+      Contains information from the Mountain View Community Shuttle's GTFS and GTFS Realtime
       (https://mvcommunityshuttle.com/developers/), which is made available under the ODC
       Attribution License (https://opendatacommons.org/licenses/by/1-0/)
+    # Live and keyless, under the same license by name. Both stops its alerts named on 2026-12-27 are
+    # in this timetable; no trip was running to compare.
+    realtime_trips: https://mtma.tripshot.com/v1/gtfs/realtime/feed/mvcs?types=TripUpdate
+    realtime_alerts: https://mtma.tripshot.com/v1/gtfs/realtime/feed/mvcs?types=Alert
 
 # Left out, from the Mobility Database catalog of 2026-12-25, each file read (ADR 0122). "The box"
 # is the polygon's:

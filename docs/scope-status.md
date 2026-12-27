@@ -232,6 +232,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 7.6 `legality` | met | MCP. A flag on a supplied line is checked against the router's match first; what that does with a noisy one is measured below |
 | 7.6 `hazards` | met | MCP; rail, tunnels, bridges, wind, fords, cattle grids, snow, flood and red-flag warnings, and no other kind of warning (item 3). A Warning in force during the run is hard, wherever on the line it is; silence counts for three days ahead (ADR 0110): `test_weather_warnings`. A railway in its own tunnel or on its own bridge is not a crossing |
 | 7.7 `transit_at` | met | MCP and CLI: San Francisco, Boston, Johnson County until 31 December; Kansas City's own buses from 3 January, and until then every board there says they are not on it (ADR 0065) |
+| 7.7 GTFS-RT where published | partly | asked: BART, MBTA, Santa Cruz METRO, Emery Go-Round, MVgo, Mountain View Community Shuttle, SMART (Wilsonville), Yamhill County; alerts alone from ClackCo Connects, Sandy and the Washington Park Shuttle. The first two of those three have live trips with another timetable's ids. The database holds the new ones once `longrun region-terms` or a build has run. Not asked: C-TRAN (down on 27 December), and Valley Metro, whose address carries a key nobody was seen to publish. person: a key for VTA, SF Bay Ferry, VINE, RideKC, Tillamook, Muni, Caltrain, Tri Delta, TriMet and Marin (ADR 0079) |
 | 7.7 `bailouts` | met | MCP; stations and pickups marked likely or possible. LIVE: next departures at each |
 | 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router the run has: a repair, the region's own and `serve --router` as well (ADR 0134). A meeting place on a bridge is driven to where it is, and none is ever in a tunnel (ADR 0139) |
 | 7.7 `cell_coverage` | met | MCP; the FCC's 2021 map, and it says so |
@@ -288,7 +289,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | Clause | State | Evidence |
 |---|---|---|
 | GPX with track and every kind of waypoint | met | SF: water, toilets, food, bailouts, crew, medical, hazards, markers. No locked gate was on it. A hazard is a tunnel, a railway or a ford, and where each dangerous road or crossing left on the line begins |
-| FIT course and TCX | test | `test_export_course.py`: hazards, gates and signals to cross at are never dropped for the 200-point limit, water before turns, markers thinned; or in parts (ADR 0081) |
+| FIT course and TCX | test | `test_export_course.py`, and three plans of 42 to 103 km. For the 200-point limit: dangers, gates and signals to cross at are never dropped; then water, toilets and urgent care, one at a spot; then turns, whole up to a distance the sheet gives (20 to 46 km on those three), with a tenth of the room held for distance markers, of which every one or every second is left; then a bailout every 3 km, for which one file of those three had no room. `--parts auto` keeps every turn and marker and a bailout every 3 km, in 2 to 3 files (ADR 0081, ADR 0142) |
 | Sheet as markdown | met | SF |
 | Sheet as one HTML file with an embedded map | test | `ui/gestures/sheet.spec.ts`: MapLibre in the file, and a drawn SVG without a network (ADR 0082) |
 | Distance, gain, duration, finish | met | LIVE |

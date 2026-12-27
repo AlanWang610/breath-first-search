@@ -868,20 +868,26 @@ def record_feed(connection: Any, region: str, record: FeedRecord, *, schema: str
 
 #: What a region spec says of a feed that no reading of the zip could.
 _TERMS = ("licence", "licence_url", "redistribution", "attribution")
+_LIVE = ("realtime_trips", "realtime_alerts")
 
 
 def record_feed_terms(
     connection: Any, region: str, sources: Mapping[str, FeedSource], *, schema: str = "gtfs"
 ) -> tuple[list[str], list[str]]:
-    """Write a spec's terms over a loaded region's, and nothing else of the feed. The caller
-    commits. Returns the feeds whose terms changed, and the ones this region has not loaded.
+    """Write a spec's terms and live addresses over a loaded region's, and nothing else of the
+    feed. The caller commits. Returns the feeds that changed, and the ones this region has not
+    loaded.
     """
     changed, absent = [], []
-    names = ", ".join(_TERMS)
-    marks = ", ".join(["%s"] * len(_TERMS))
+    said = (*_TERMS, *_LIVE)
+    names = ", ".join(said)
+    marks = ", ".join(["%s"] * len(said))
     with connection.cursor() as cursor:
+        for name in _LIVE if sources else ():
+            # A region loaded before ADR 0079 has no column for them.
+            ensure(cursor, f"ALTER TABLE {schema}.feeds ADD COLUMN IF NOT EXISTS {name} text")
         for feed, source in sorted(sources.items()):
-            terms = [getattr(source, name) for name in _TERMS]
+            terms = [getattr(source, name) for name in said]
             cursor.execute(
                 f"SELECT {names} FROM {schema}.feeds WHERE feed = %s AND region = %s",
                 (feed, region),
