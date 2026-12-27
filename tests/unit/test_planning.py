@@ -1749,3 +1749,43 @@ def test_the_mcp_repair_tool_takes_the_tolerance_the_command_does(
     made = _tools()["repair"](**given, out_dir=str(tmp_path / "r"), target_km="5", tolerance_pct=3)
     plan = Plan.model_validate_json(Path(made["plan_path"]).read_text(encoding="utf-8"))
     assert plan.request.distance_tolerance_pct == 3
+
+
+def test_every_stop_a_run_was_asked_for_by_name_is_on_its_sheet(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`stop:Palo Alto` was a hospital 5 km from the station, and no sheet or plan named it."""
+    from shapely.geometry import box
+
+    from longrun.core.export.sheet_html import render_html
+    from longrun.planning import Places
+    from longrun.regions.stops import NamedStop
+
+    class Bay:
+        def shape(self) -> Any:
+            return box(-122.6, 37.6, -122.2, 37.9)
+
+    rail = frozenset({"subway"})
+    stops = [
+        NamedStop("Embarcadero", LatLon(lat=37.7955, lon=-122.3937), modes=rail),
+        NamedStop("Civic Center", LatLon(lat=37.7825, lon=-122.4200), modes=rail),
+        NamedStop("Civic Drive & 1st St", LatLon(lat=37.7950, lon=-122.3950)),
+        NamedStop("Powell", LatLon(lat=37.7890, lon=-122.4070), modes=rail),
+    ]
+    monkeypatch.setattr("longrun.regions.routers.region_specs", lambda *a: {"sf": Bay()})
+    monkeypatch.setattr(Places, "_stops_near", lambda self, area: stops)
+    names = {"--from": "stop:Embarcadero", "--via": "stop:Powell", "--to": "stop:Civic"}
+    plan, _ = _plan(tmp_path, *(x for pair in names.items() for x in pair), "--rounds", "0")
+    assert plan is not None
+    told = {n: said for e in plan.coverage.entries for n, said in e.looked_up.items()}
+    assert set(told) == {"Embarcadero", "Powell", "Civic"}
+    assert told["Civic"].startswith("the stop 'Civic' is Civic Center (37.78250,-122.42000)")
+    for sheet in ((tmp_path / "out" / "sheet.md").read_text(encoding="utf-8"), render_html(plan)):
+        for full in ("Embarcadero (37.79550", "Powell (37.78900", "Civic Center (37.78250"):
+            assert full in sheet, full
+
+    made = _tools()["plan"](
+        start="stop:Embarcadero", end="stop:Civic", date=DAY, out_dir=str(tmp_path / "p"), rounds=0
+    )
+    kept = Plan.model_validate_json(Path(made["plan_path"]).read_text(encoding="utf-8"))
+    assert {n for e in kept.coverage.entries for n in e.looked_up} == {"Embarcadero", "Civic"}

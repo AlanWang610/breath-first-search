@@ -37,12 +37,13 @@ from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraint
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
 from longrun.core.plan.edits import insert_via
 from longrun.core.plan.jumps import moved, now_at
-from longrun.core.plan.warnings import closed_first, next_day
+from longrun.core.plan.warnings import CORNER_SAID, closed_first, next_day
 from longrun.core.routing.base import NoRouteError, RouterUnavailable, RoutingError
 from longrun.core.routing.cached import ROUTE_TOOL, stood_in
 from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 from longrun.core.scorers.evidence import unanswered
-from longrun.regions.placing import PART, Match, Named, fit
+from longrun.regions.placing import Match, Named
+from longrun.regions.stops import NamedStop, also_named, places_named, stop_taken, with_walks
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import CallSites, LoopOutcome
@@ -156,6 +157,8 @@ class Asked:
     #: The notes that say a thing was read otherwise than it was written. These go on the
     #: sheet too: a terminal line is gone by the time somebody wonders at the finish time.
     read_as: list[str] = field(default_factory=list)
+    #: Where each stop is that was asked for by name (`Places.stops`).
+    stops: dict[str, LatLon] = field(default_factory=dict)
 
 
 @dataclass
@@ -312,7 +315,8 @@ def build_request(
     if window is not None:
         start_at = datetime.combine(day, window.earliest)
     assert start_at is not None
-    return Asked(request, start_at, [*read_as, *notes], read_as)
+    stops = place.stops if isinstance(place, Places) else {}
+    return Asked(request, start_at, [*read_as, *notes], read_as, stops)
 
 
 def _standing(
@@ -673,7 +677,9 @@ class Places:
     def __init__(self, where: Where, cache: Cache, budget: Budget, report: Report) -> None:
         self.where, self.cache, self.budget, self.report = where, cache, budget, report
         self.doubts: list[str] = []
-        self._stops: dict[str, list[tuple[str, LatLon]]] = {}
+        #: The stops a name was taken for, as they are on `budget.looked_up`, and where each is.
+        self.stops: dict[str, LatLon] = {}
+        self._stops: dict[str, list[NamedStop]] = {}
 
     def __call__(self, text: str) -> LatLon:
         return self.together([text])[0]
@@ -728,17 +734,23 @@ class Places:
             if choice.region not in each.by_region:
                 raise BadRequest(self._no_stop(stops[text], [str(choice.region)], specs))
         for text in sorted(named, key=ways, reverse=True):
-            there = self._stops[str(choice.region)]
-            match = best_stop(stops[text], there, list(placed.values()))
-            assert match is not None
-            full, placed[text] = match
-            at = f"{placed[text].lat:.5f},{placed[text].lon:.5f}"
-            self.report(f"stop {stops[text]!r} -> {full} ({at})")
+            name, there = stops[text], self._stops[str(choice.region)]
+            ranked = places_named(name, there, list(placed.values()))
+            best, also = ranked[0], also_named(ranked)
+            placed[text] = self.stops[name] = best.at
+            more = f"; {also}" if also else ""
+            self.report(f"stop {name!r} -> {best}{more}")
+            self.budget.looked_up.append(stop_taken(name, f"{best}{more}"))
             used = replace(
-                named[text].by_region[str(choice.region)], label=full, point=placed[text]
+                named[text].by_region[str(choice.region)], label=best.label, point=best.at
             )
             if doubt := choice.doubt(named[text], used):
                 self.doubts.append(doubt)
+            if best.at_a_corner:
+                self.doubts.append(
+                    f"{name!r}{CORNER_SAID}: it is part of a street's, and this run is at the "
+                    f"stop {best}. If you meant another place, give its lat,lon"
+                )
         return [placed[text] for text in texts]
 
     def _named_stop(self, name: str, regions: Sequence[str], specs: Mapping[str, Any]) -> Named:
@@ -748,12 +760,11 @@ class Places:
         for region in regions:
             if region not in self._stops:
                 self._stops[region] = self._stops_near(_area(specs[region]))
-            match = best_stop(name, self._stops[region])
-            if match is not None:
-                full, point = match
-                how = fit(name, full)
-                alike = sum(fit(name, each) == how for each, _ in self._stops[region])
-                found[region] = Match(full, point, PART if how is None else how, -alike)
+            ranked = places_named(name, self._stops[region])
+            if ranked:
+                best = ranked[0]
+                alike = sum(p.held for p in ranked if p.standing == best.standing)
+                found[region] = Match(best.label, best.at, best.standing, -alike)
         return Named(name, found)
 
     def _no_stop(self, name: str, looked: Sequence[str], specs: Mapping[str, Any]) -> str:
@@ -765,7 +776,7 @@ class Places:
         there = "; ".join(f"{match.label} in {region}" for region, match in elsewhere.items())
         return f"no transit stop named {name!r} {within}" + (f". There is {there}" if there else "")
 
-    def _stops_near(self, area: tuple[Any, Route]) -> list[tuple[str, LatLon]]:
+    def _stops_near(self, area: tuple[Any, Route]) -> list[NamedStop]:
         from longrun.core.data.file_store import LayerNotFound
         from longrun.core.models.geometry import BBox, Corridor
         from longrun.core.preferences.store import load_defaults
@@ -793,12 +804,14 @@ class Places:
                 frame = ctx.layers.points_in_corridor(window, [], layer=STOPS_LAYER)
             except (LayerNotFound, FileNotFoundError):
                 return []
-        if "name" not in frame.columns:
-            return []
+            if "name" not in frame.columns:
+                return []
+            rows = [row for row in frame.to_dict("records") if row["name"]]
+            keys = [str(row.get("stop_key") or "") for row in rows]
+            stations = {} if ctx.timetable is None else ctx.timetable.stations(keys)
         return [
-            (str(row.name), LatLon(lat=row.geometry.y, lon=row.geometry.x))
-            for row in frame.itertuples()
-            if row.name
+            NamedStop.of(row, key, *stations.get(key, (key, "")))
+            for row, key in zip(rows, keys, strict=True)
         ]
 
 
@@ -810,27 +823,11 @@ def _area(spec: Any) -> tuple[Any, Route]:
 
 
 def best_stop(
-    name: str, stops: Sequence[tuple[str, LatLon]], near: Sequence[LatLon] = ()
+    name: str, stops: Sequence[NamedStop | tuple[str, LatLon]], near: Sequence[LatLon] = ()
 ) -> tuple[str, LatLon] | None:
-    """The stop a name most likely means: the whole name, then its start, then any part.
-
-    A tie goes to the one nearest the points already placed, and after that to the first by
-    name, so the same words always give the same stop.
-    """
-    from longrun.core.geo.gpx import haversine_m
-
-    def away(point: LatLon) -> float:
-        return min((haversine_m(point.lat, point.lon, p.lat, p.lon) for p in near), default=0.0)
-
-    ranked = sorted(
-        (rank, away(point), full, point.lat, point.lon)
-        for full, point in stops
-        if (rank := fit(name, full)) is not None
-    )
-    if not ranked:
-        return None
-    _, _, full, lat, lon = ranked[0]
-    return full, LatLon(lat=lat, lon=lon)
+    """The stop a name most likely means, and where it is (`regions.stops`)."""
+    ranked = places_named(name, stops, near)
+    return (ranked[0].label, ranked[0].at) if ranked else None
 
 
 def sketch(points: Sequence[LatLon]) -> Route:
@@ -1202,6 +1199,12 @@ def _run_plan(
                         f"{', '.join(silent)}: no answer for this one, or less of one."
                     )
                 others.append(other)
+        for each in (outcome, *others):
+            # Not before: what is kept of the plan is what its line came to.
+            if each.plan is not None and asked.stops:
+                each.plan.coverage.entries[:] = with_walks(
+                    each.plan.coverage, asked.stops, each.plan.route
+                ).entries
         if tape is not None and tape.following:
             _check_followed(tape, outcome.plan, plan_args, ctx)
         elif tape is not None and not offline:

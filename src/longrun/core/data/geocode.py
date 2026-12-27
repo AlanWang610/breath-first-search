@@ -21,6 +21,7 @@ import math
 import threading
 import time
 from dataclasses import dataclass, field
+from itertools import product
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import STATIC_DAY, CacheMiss, args_hash, fetch, peek, said_of_miss
@@ -127,27 +128,32 @@ class Geocoded:
 
 
 def lookups_in(coverage: CoverageManifest) -> list[CoverageEntry]:
-    """What a plan says of the places it looked up."""
-    return [entry for entry in coverage.entries if entry.source == SOURCE]
+    """What a plan says of the places it looked up, by the geocoder or among the feeds' stops."""
+    return [entry for entry in coverage.entries if _is_lookup(entry)]
+
+
+def _is_lookup(entry: CoverageEntry) -> bool:
+    return entry.source == SOURCE or bool(entry.looked_up)
 
 
 def with_lookups(coverage: CoverageManifest, asked: Iterable[CoverageEntry]) -> CoverageManifest:
-    """`coverage` with these lookups in it, beside any it had: one entry for the names that were
-    found and one for those that were not, however many there are. The last word on a name holds.
+    """`coverage` with these lookups in it, beside any it had: of each source one entry for the
+    names that were found and one for those that were not, however many there are. The last word on
+    a name holds.
     """
-    last: dict[str, tuple[CoverageEntry, str]] = {}
+    last: dict[tuple[str, str], dict[str, tuple[CoverageEntry, str]]] = {(SOURCE, "geocode"): {}}
     for entry in [*lookups_in(coverage), *asked]:
         for name, said in entry.looked_up.items():
-            last[name] = (entry, said)
-    entries = [entry for entry in coverage.entries if entry.source != SOURCE]
-    for checked in (True, False):
-        of = {name: held for name, held in last.items() if held[0].checked is checked}
+            last.setdefault((entry.source, entry.kind), {})[name] = (entry, said)
+    entries = [entry for entry in coverage.entries if not _is_lookup(entry)]
+    for ((source, kind), names), checked in product(last.items(), (True, False)):
+        of = {name: held for name, held in names.items() if held[0].checked is checked}
         if of:
             sure = [entry.confidence for entry, _ in of.values() if entry.confidence is not None]
             entries.append(
                 CoverageEntry(
-                    source=SOURCE,
-                    kind="geocode",
+                    source=source,
+                    kind=kind,
                     checked=checked,
                     reason="; ".join(said for _, said in of.values()),
                     confidence=min(sure, default=None),

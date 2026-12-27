@@ -257,6 +257,9 @@ _NAME_NOT_KEPT = (
 #: taken to be, whatever is scored again.
 SEVERAL_SAID = " is in more than one region, and nothing else asked for says which"
 
+#: How a stop that only has the name of a street is said (`planning.Places`), for as long.
+CORNER_SAID = " is the name of no station here"
+
 #: How a chosen stretch that does not reach the line is said (`plan.jumps`).
 JUMPS_SAID = "The line jumps "
 
@@ -298,6 +301,7 @@ def _of_the_request(note: str) -> bool:
         and any(said in note for said in _NAME_NOT_KEPT)
         or "avoid-by-name lookups were made" in note
         or SEVERAL_SAID in note
+        or CORNER_SAID in note
     )
 
 
@@ -1111,6 +1115,7 @@ def clock_change(route: Route, etas: Sequence[datetime]) -> list[str]:
 __all__ = [
     "CHECK_SAID",
     "CLOSED_SAID",
+    "CORNER_SAID",
     "HEAT_SAID",
     "JUMPS_SAID",
     "OFFLINE_SAID",
