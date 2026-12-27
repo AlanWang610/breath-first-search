@@ -80,6 +80,21 @@ NODE_KINDS: dict[str, frozenset[str]] = {
             # a cattle grid is something you slow for and something you can turn an ankle
             # on. `hazards` reads it; `stop_density` counts it like any other barrier.
             "cattle_grid",
+            # What `_gates` reads beside the gates above (ADR 0150). A closed one on a way a
+            # runner may use is one in sixteen of all that are.
+            "chain",
+            "block",
+            "jersey_barrier",
+            "sliding_gate",
+            "wicket_gate",
+            "hampshire_gate",
+            "sally_port",
+            "turnstile",
+            "full-height_turnstile",
+            "door",
+            "fence",
+            "wall",
+            "yes",
         }
     ),
 }
