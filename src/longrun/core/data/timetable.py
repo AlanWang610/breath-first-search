@@ -933,7 +933,7 @@ def _amend(
     trips already running. A trip mentioned *without this stop* also keeps it, because a feed
     drops the stops a vehicle has passed and never says which case it is.
     """
-    from longrun.core.data.realtime import alerts_during
+    from longrun.core.data.realtime import alerts_during, calls_said
 
     offset = timedelta(hours=offset_hours)
     arrive = (arrive_at - offset).replace(tzinfo=UTC)
@@ -956,11 +956,18 @@ def _amend(
                 kept: list[_Departure] = []
                 cancelled: list[tuple[datetime, str]] = []
                 runs = _undated_runs(departures, told, prefix, live.now(), offset)
+                calls: dict[tuple[str, date, str], list[datetime]] = {}
+                for one in sorted(departures, key=lambda one: one.when):
+                    calls.setdefault((one.trip, one.service_day, one.stop_key), []).append(one.when)
                 for one in departures:
                     update = told.of(one.trip, one.service_day)
                     if update is None and runs.get(one.trip) == one.service_day:
                         update = told.undated(one.trip)
-                    at_stop = (update or {}).get("stops", {}).get(one.stop_key[len(prefix) :], {})
+                    leaves = calls[one.trip, one.service_day, one.stop_key]
+                    at_stop = calls_said(
+                        (update or {}).get("stops", {}).get(one.stop_key[len(prefix) :]),
+                        [(when - offset).replace(tzinfo=UTC) for when in leaves],
+                    )[leaves.index(one.when)]
                     if update is not None and (update["cancelled"] or at_stop.get("skipped")):
                         route, _mode, headsign = index.slice.patterns[one.pattern]
                         cancelled.append(
@@ -1035,16 +1042,17 @@ def _undated_runs(
     or nearest to now where it gives a delay or a cancellation. With none within
     `UNDATED_REACH` it is about a run that is not here, and amends nothing.
     """
-    from longrun.core.data.realtime import UNDATED_REACH
+    from longrun.core.data.realtime import UNDATED_REACH, calls_said
 
     nearest: dict[str, tuple[timedelta, date]] = {}
     for one in departures:
         update = told.undated(one.trip)
         if update is None:
             continue
-        said = update["stops"].get(one.stop_key[len(prefix) :], {}).get("time")
-        about = now if said is None else datetime.fromtimestamp(said, tz=UTC)
-        apart = abs((one.when - offset).replace(tzinfo=UTC) - about)
+        leaves = (one.when - offset).replace(tzinfo=UTC)
+        [said] = calls_said(update["stops"].get(one.stop_key[len(prefix) :]), [leaves])
+        about = now if said.get("time") is None else datetime.fromtimestamp(said["time"], tz=UTC)
+        apart = abs(leaves - about)
         if apart <= UNDATED_REACH and (one.trip not in nearest or apart < nearest[one.trip][0]):
             nearest[one.trip] = (apart, one.service_day)
     return {trip: day for trip, (_, day) in nearest.items()}

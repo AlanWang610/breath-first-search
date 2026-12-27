@@ -128,13 +128,13 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.plan.versions import OutOfTime
         from longrun.core.routing.base import RoutingError
 
-        given = {
+        given: dict[str, Any] = {
             "start_m": start_m,
             "end_m": end_m,
-            "points": points,
-            "place": place,
-            "date": date,
-            "start_time": start_time,
+            "points": points or [],
+            "place": place or None,
+            "date": date or None,
+            "start_time": start_time or None,
             "mine": mine,
         }
         if (reads := READS.get(operation)) is not None:
@@ -142,21 +142,11 @@ def register(server: Any, settings: ToolSettings) -> None:
             unread = [name for name in given if given[name] and name not in reads]
             if unread:
                 return unavailable("edit_plan", "; ".join(_unread(operation, n) for n in unread))
+            given = {name: given[name] for name in given if name in reads}
         said: list[str] = []
         try:
             proposal = Proposal.model_validate(
-                {
-                    "operation": operation,
-                    "summary": "",
-                    "start_m": start_m,
-                    "end_m": end_m,
-                    "points": points or [],
-                    "place": place,
-                    "date": date,
-                    "start_time": start_time,
-                    "line": line,
-                    "mine": mine,
-                }
+                {"operation": operation, "summary": "", "line": line or None, **given}
             )
             plan = apply(proposal, Path(plan_path), settings, said.append)
         except ValidationError as exc:

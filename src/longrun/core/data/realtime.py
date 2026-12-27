@@ -24,7 +24,7 @@ numbers are gtfs-realtime.proto's, read 2026-12-24.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -203,17 +203,19 @@ def decode_trips(data: bytes, stops: Iterable[str]) -> dict[str, Any]:
                 "cancelled": _int(trip, 4) in (3, 7),
                 "stops": {},
             }
-            seen: set[str] = set()
+            # One for each time the trip calls at a stop, in the order it does (`calls_said`). A
+            # loop comes back to where it began, and with one for each stop the return took the
+            # departure's place: a bus on time was 40 min late.
+            calls: dict[str, list[tuple[int, dict[str, Any]]]] = {}
             for stop in _parts(update, 2):
                 stop_id = _text(stop, 4)
-                # A loop comes back to where it began, and a timetable boards it the first time.
-                # The return took its place, and a bus on time was 40 min late.
-                if stop_id not in wanted or stop_id in seen:
+                if stop_id not in wanted:
                     continue
-                seen.add(stop_id)
+                said: dict[str, Any] = {}
+                calls.setdefault(stop_id, []).append((_int(stop, 1) or 0, said))
                 relation = _int(stop, 5) or 0
                 if relation == 1:
-                    record["stops"][stop_id] = {"skipped": True}
+                    said["skipped"] = True
                     continue
                 if relation == 2:
                     continue
@@ -221,12 +223,39 @@ def decode_trips(data: bytes, stops: Iterable[str]) -> dict[str, Any]:
                 event = next(_parts(stop, 3), None) or next(_parts(stop, 2), None)
                 if event is None:
                     continue
-                said = {"time": _int(event, 2), "delay": _int(event, 1)}
-                if said["time"] is not None or said["delay"] is not None:
-                    record["stops"][stop_id] = said
+                told = {"time": _int(event, 2), "delay": _int(event, 1)}
+                if told["time"] is not None or told["delay"] is not None:
+                    said.update(told)
+            for stop_id, each in calls.items():
+                if any(said for _, said in each):
+                    each.sort(key=lambda call: call[0])
+                    record["stops"][stop_id] = [said for _, said in each]
             if record["cancelled"] or record["stops"]:
                 trips[f"{trip_id}|{record['date'] or ''}"] = record
     return {"at": stamp, "trips": trips}
+
+
+def calls_said(told: Any, scheduled: Sequence[datetime]) -> list[dict[str, Any]]:
+    """What an update says of each time its trip leaves a stop, `scheduled` in order and in UTC.
+
+    In order where there is one for each, and what is over is the return to a loop's last stop,
+    which nobody boards at. Where there are fewer, a feed has dropped the calls that are past: a
+    time is about the departure nearest it, and a bare delay about the last ones.
+    """
+    said = told if isinstance(told, list) else [told] if told else []  # One, in an older record.
+    if len(said) >= len(scheduled):
+        return list(said[: len(scheduled)])
+    found: list[dict[str, Any]] = [{} for _ in scheduled]
+    free = list(range(len(scheduled)))
+    for at, each in enumerate(said, len(scheduled) - len(said)):
+        time = each.get("time")
+        which = at if at in free else free[-1]
+        if time is not None:
+            about = datetime.fromtimestamp(time, tz=UTC)
+            which = min(free, key=lambda i: abs(scheduled[i] - about))
+        found[which] = each
+        free.remove(which)
+    return found
 
 
 def decode_alerts(data: bytes, stops: Iterable[str], routes: Iterable[str]) -> dict[str, Any]:
@@ -495,5 +524,6 @@ __all__ = [
     "NotAFeed",
     "alerts_during",
     "decode_alerts",
+    "calls_said",
     "decode_trips",
 ]

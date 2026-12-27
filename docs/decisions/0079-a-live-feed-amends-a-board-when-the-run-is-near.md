@@ -78,11 +78,12 @@ Database lists for a loaded agency was looked at, each asked once or twice, and 
 - **A trip feed whose ids are another timetable's is not named.** It answers, and can amend nothing. Its
   alerts are named where they are for the whole agency, as all five seen were. One for a stop or a route
   would be left out, because the id is not known here.
-- **A loop calls twice at a stop, and an update names the stop twice.** The timetable boards it the first
-  time, so the first is what counts: with the last, Emery Go-Round's 19:00 from MacArthur, on time, was
+- **A loop calls twice at a stop, and an update names the stop twice.** The two are taken in order, each for
+  the departure it is about; where the trip ends at the stop the timetable has one departure there, and the
+  return is nobody's. With the last for all, Emery Go-Round's 19:00 from MacArthur, on time, was
   "+40 min". That is right where a feed lists the stops a bus has passed, as Emery's does. One that drops
   them leaves only the return, which nothing here can tell from a late departure: the timetable keeps no
-  `stop_sequence`. So the trips of MVgo (63 of 70 are loops) and Yamhill (42 of 98) are not named until
+  `stop_sequence`. So the trips of MVgo (63 of 70 end at a stop they left) and Yamhill (42 of 98) are not named until
   somebody has seen theirs with a bus on the way.
 - **Left out because they need a key**: VTA, San Francisco Bay Ferry, VINE, RideKC and Tillamook (the
   vendor's), Muni, Caltrain and Tri Delta (511.org's), TriMet with the Portland Streetcar, and Marin

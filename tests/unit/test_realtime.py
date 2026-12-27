@@ -499,6 +499,42 @@ def test_a_loops_return_to_a_stop_is_not_its_departure(tmp_path: Path, first: st
     assert ("18:28" in shown) is (first != "skipped")
 
 
+def _twice(tmp_path: Path, *stops: bytes, at: datetime = HERE, day: str = "20260912") -> Any:
+    """MBTA's 238 at Granite St: one trip that leaves the stop at 18:28, and again at 18:48."""
+    twice = _slice().model_copy(update={"trips": ["C", "A", "A"]})
+    write_slice(twice, tmp_path / SLICE_FILE)
+    agency = _Agency(trips=_feed(_update("A", *stops, day=day)))
+    live = LiveTransit(SqliteCache(), Budget(), now=lambda: NOW, get=agency)
+    return FileTimetable(tmp_path, live=live).board("t:P1", at, utc_offset_hours=OFFSET)
+
+
+@pytest.mark.parametrize("day", ["20260912", ""])
+def test_a_trip_that_leaves_a_stop_twice_keeps_both(tmp_path: Path, day: str) -> None:
+    """One update went to both, so the 22:59 was "-4 min" and at 22:57 nothing left any more."""
+
+    def shown(*stops: bytes) -> list[tuple[str, float | None]]:
+        [line] = _twice(tmp_path, *stops, day=day).lines
+        return list(
+            zip([f"{t:%H:%M}" for t in line.next], line.late_min or [None] * 3, strict=True)
+        )
+
+    late, later = NOW + timedelta(minutes=9), NOW + timedelta(minutes=33)
+    first, second = _stop("P1", time=late), _stop("P1", time=later)
+    both = [("18:29", 1.0), ("18:53", 5.0), ("19:08", None)]
+    assert shown(first, second) == both
+    assert shown(_field(1, 9) + second, _field(1, 2) + first) == both, "by the order it calls in"
+    # Only the second is left once the first has gone.
+    assert shown(second) == [("18:28", None), ("18:53", 5.0), ("19:08", None)]
+    assert shown(_stop("P1", delay=300)) == [("18:28", None), ("18:53", 5.0), ("19:08", None)]
+    assert (
+        _twice(tmp_path, first, second, at=HERE + timedelta(minutes=20)).lines[0].next[0].minute
+        == 53
+    )
+    skipped = _twice(tmp_path, _field(4, "P1") + _field(5, 1), second, day=day)
+    assert [f"{t:%H:%M}" for t in skipped.lines[0].next] == ["18:53", "19:08"]
+    assert len(skipped.cancelled) == 1
+
+
 def test_alerts_nobody_read_are_said_beside_trips_that_say_nothing(tmp_path: Path) -> None:
     def down(url: str) -> bytes:
         if url == ALERTS:

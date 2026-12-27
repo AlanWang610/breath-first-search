@@ -987,7 +987,9 @@ def test_the_refusal_names_the_argument_that_was_meant(
     assert right is None or f"did you mean {right}?" in said
 
 
-def test_an_argument_left_empty_is_not_given(tmp_path: Path) -> None:
+def test_an_argument_left_empty_is_not_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A client that fills in every argument sends null, "" and 0 for "not given"."""
     import asyncio
 
@@ -1006,7 +1008,31 @@ def test_an_argument_left_empty_is_not_given(tmp_path: Path) -> None:
     for asked in (empty | lock, empty | refresh):
         with pytest.raises(FileNotFoundError):  # Past the arguments, and on to the plan.
             edit(**asked)
+    # And as far as the plan: every argument there is, each empty one as empty as it can be.
+    from longrun.agent import chat
+
+    asked_for: list[Any] = []
+    monkeypatch.setattr(chat, "apply", lambda proposal, *_: asked_for.append(proposal) or 1 / 0)
+    none = empty | {"start_m": 0, "end_m": 0, "date": "", "start_time": "", "line": ""}
+    for asked in (lock, {"operation": "refresh", "date": "2026-12-28"}, {"operation": "reroute"}):
+        with pytest.raises(ZeroDivisionError):
+            edit(**none | asked)
+    locked, refreshed, rerouted = asked_for
+    assert (locked.start_m, locked.end_m, locked.line, locked.place) == (0, 900, None, None)
+    assert (str(refreshed.date), refreshed.start_time, refreshed.end_m) == (
+        "2026-12-28",
+        None,
+        None,
+    )
+    assert rerouted.model_dump(exclude_defaults=True) == {"operation": "reroute", "summary": ""}
     assert "lock does not use `date`" in edit(**empty, **lock, date="2026-12-28")["reason"]
+
+
+def test_an_address_that_does_not_parse_is_not_quoted() -> None:
+    from longrun.regions.status import region_statuses_now
+
+    said = {s.now_unknown for s in region_statuses_now(dsn="postgresql://u:secret@[bad/x")}
+    assert said == {"the address in LONGRUN_POSTGIS_DSN is not one of a database"}
 
 
 def test_a_refusal_says_why_where_a_tool_did_not_expect_it() -> None:
