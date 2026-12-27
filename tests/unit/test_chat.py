@@ -268,6 +268,45 @@ def test_exact_forms_are_read_without_a_model(said: str, operation: str) -> None
     assert [p.operation for p in reply.proposals] == [operation], reply.text
 
 
+@pytest.mark.parametrize(
+    ("bare", "worded"),
+    [
+        ("lock s00014", "lock segment 14"),
+        ("lock `s00014`", "lock segment 14"),
+        ("unlock s00003", "unlock segment 3"),
+        ("explain s00014", "explain segment 14"),
+        ("why is s00014 flagged?", "why is segment 14 flagged?"),
+        ("use B for s00014", "use B for segment 14"),
+        ("avoid S00014", "avoid segment 14"),
+        ("lock s00002 to s00004", "lock segments 2 to 4"),
+        ("avoid `s00002 to s00004`", "avoid segments 2 to 4"),
+        ("lock segment s00002 to segment s00004", "lock segments 2 to 4"),
+        ("lock s99999", "lock segment s99999"),
+        ("avoid s99999", "avoid segment s99999"),
+    ],
+)
+def test_a_segment_goes_by_its_id_alone_as_the_sheet_writes_it(bare: str, worded: str) -> None:
+    """`avoid s00014` was staying off a street of that name, and the rest were not read."""
+    request = _plan().request.model_copy(update={"locked": [LockedRange(start_m=0, end_m=900)]})
+    plan = _plan().model_copy(update={"request": request})
+    reply = _read(bare, plan, offers=_offer)
+    assert reply.read_by == "exact"
+    assert reply == _read(worded, plan, offers=_offer)
+    assert ("has no segment s99999" in reply.text) == ("99999" in bare)
+
+
+@pytest.mark.parametrize("name", ["14", "S1", "S54", "S 54th Street", "S000145", "US00014"])
+def test_what_only_looks_like_an_id_is_still_a_name(name: str) -> None:
+    (proposal,) = _read(f"avoid {name}", offers=_offer).proposals
+    assert (proposal.operation, proposal.place) == ("avoid", name)
+    assert _read(f"lock {name}").read_by == "none"
+
+
+def test_an_id_among_other_words_is_no_street_either() -> None:
+    reply = _read("avoid s00002 and s00014", offers=_offer)
+    assert reply.proposals == [] and reply.read_by == "none"
+
+
 def test_ranges_units_and_dates_become_the_numbers_they_name() -> None:
     plan = _plan()
     (km,) = _read("lock km 0.2 to 0.9").proposals
@@ -594,6 +633,22 @@ def test_what_the_model_got_wrong_is_refused_by_the_same_resolver(model: Any) ->
     answers.append({"reply": "Sure.", "operations": [{"operation": "lock", "segment": 400}]})
     reply = _read("pin down that far bit somewhere")
     assert reply.proposals == [] and "no segment 400" in reply.text
+
+
+@pytest.mark.parametrize(
+    ("place", "says"),
+    [
+        ("s00014", "Go around s00014"),
+        ("s99999", "has no segment s99999"),
+        ("s00002 and s00014", "is not the name of a street or place"),
+    ],
+)
+def test_an_id_the_model_calls_a_place_is_a_segment(model: Any, place: str, says: str) -> None:
+    _, answers = model
+    answers.append({"reply": "Yes.", "operations": [{"operation": "avoid", "place": place}]})
+    reply = _read(f"{place} was horrible last time", offers=_offer)
+    assert all(p.operation == "choose" for p in reply.proposals)
+    assert says in "\n".join([reply.text, *(p.summary for p in reply.proposals)])
 
 
 def test_a_preference_takes_the_existing_call_site_and_stops_at_two_calls(model: Any) -> None:

@@ -39,18 +39,19 @@ def register(server: Any, settings: ToolSettings) -> None:
     @server.tool(
         name="explain_plan",
         description=(
-            "Scope 10.2: what a stored plan recorded, by segment id. A segment number, a topic "
-            "such as 'water' or 'traffic', or neither for the summary and the close calls."
+            "Scope 10.2: what a stored plan recorded, by segment id. A segment by its id "
+            "(s00014) or number, a topic such as 'water' or 'traffic', or neither for the "
+            "summary and the close calls."
         ),
     )
     def explain_plan(
-        plan_path: str, segment: int | None = None, topic: str | None = None
+        plan_path: str, segment: int | str | None = None, topic: str | None = None
     ) -> dict[str, Any]:
         from longrun.agent.edits import load_plan
         from longrun.core.plan import explain
 
         plan = load_plan(Path(plan_path))
-        if segment is not None:
+        if segment not in (None, ""):
             found = explain.find_segment(plan, str(segment))
             if found is None:
                 return unavailable("explain_plan", f"this plan has no segment {segment}")

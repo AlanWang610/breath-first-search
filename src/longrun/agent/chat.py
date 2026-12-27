@@ -248,12 +248,19 @@ What I can read exactly:
 - refresh for 2026-10-04 at 06:30
 - set water gap to 60, set traffic tolerance to 3, I don't mind sun when it's cool
 - keep that (the preferences this plan alone was run with, for every plan from now on)
+A segment goes by its id too, as the sheet writes it: lock s00014, avoid s00060 to s00092.
 Nothing changes until you press the button beside it."""
 
 
 # --- the exact forms ----------------------------------------------------------
 
-_SEG = r"(?:segments?|seg\.?|stretch)\s*(#?s?\d+)(?:\s*(?:to|-|through)\s*(#?s?\d+))?"
+#: A segment as the sheet writes it, which needs no word before it. Nothing shorter does: "S1"
+#: is a train line, "S 54th Street" a street, and "avoid 14" a road.
+_ID = r"s\d{5}(?!\d)"
+_SEG = (
+    rf"(?:(?:segments?|seg\.?|stretch)\s*|(?={_ID}))(#?s?\d+)"
+    r"(?:\s*(?:to|-|through)\s*(?:segments?\s*)?(#?s?\d+))?"
+)
 _NUM = r"(\d+(?:\.\d+)?)"
 _KM = r"(?:kms?|k|kilometres?|kilometers?)"
 _MI = r"(?:mi|miles?)"
@@ -350,6 +357,7 @@ class _Reader:
         self.offers = offers
 
     def exact(self, said: str) -> Reply | None:
+        said = said.replace("`", "")  # the Markdown sheet writes an id as `s00014`
         text = re.sub(r"^(?:please|can you|could you)\s+", "", said.strip(), flags=re.I)
         text = re.sub(
             r"[\s,]+(?:please|pls|thanks|thank you)$", "", text.rstrip(" .!?"), flags=re.I
@@ -928,6 +936,9 @@ def _ask_model(said: str, reader: _Reader, history: Sequence[Turn], budget: Budg
 def _resolve(read: ReadOperation, reader: _Reader, budget: Budget) -> Proposal | None:
     """The model's operation through the resolvers the exact forms use."""
     if read.operation == "avoid" and read.place:
+        named = re.fullmatch(_SEG, read.place.replace("`", "").strip().lower())
+        if named:
+            return reader.around(*_extent(reader._segments(named.group(1), named.group(2))))
         return reader.avoid(read.place)
     if read.operation == "via":
         return reader.via(read.place or "")
@@ -1279,6 +1290,8 @@ def _clock(text: str | None) -> time_type | None:
 
 def _names_no_place(what: str) -> bool:
     """Whether "avoid X" was about a kind of ground rather than somewhere with a name."""
+    if re.search(rf"\b{_ID}", what, re.I):
+        return True  # "s00014 and s00020": segments, whatever else is said of them
     if re.search(r"\d", what):
         return False  # "Highway 40"
     words = [w for w in re.findall(r"[a-z']+", what.lower()) if w not in {"the", "a", "any"}]

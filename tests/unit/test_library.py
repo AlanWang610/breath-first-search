@@ -723,6 +723,7 @@ def test_a_chat_client_can_do_all_of_scope_10_2(
 ) -> None:
     assert "LTS 4" in "\n".join(tools["explain_plan"](str(path), segment=0)["lines"])
     assert tools["explain_plan"](str(path), segment=99)["checked"] is False
+    assert "no segment s99999" in tools["explain_plan"](str(path), segment="s99999")["reason"]
 
     (proposal,) = tools["read_reply"](str(path), "lock segment 3")["proposals"]
     given = {k: proposal[k] for k in ("operation", "start_m", "end_m", "line")}
@@ -750,7 +751,10 @@ def test_a_proposal_is_done_when_it_is_handed_back_whole(path: Path) -> None:
         found: dict[str, Any] = answer.structured_content
         return found
 
-    for said, left in (("lock segment 3", 1), ("unlock segment 3", 0)):
+    by_id = call("explain_plan", segment="s00003")
+    assert by_id["checked"] and by_id == call("explain_plan", segment=3)
+    assert call("explain_plan", segment="") == call("explain_plan")
+    for said, left in (("lock s00003", 1), ("unlock segment 3", 0)):
         (proposal,) = call("read_reply", message=said)["proposals"]
         done = call("edit_plan", **proposal)
         assert done["checked"] and len(done["locked"]) == left, done
