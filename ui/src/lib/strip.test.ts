@@ -449,8 +449,20 @@ describe("the start-time slider", () => {
 
   it("says an outcome was not measured rather than printing a zero", () => {
     const said = outcomes(startRows(swept)[0]);
-    expect(said.find((each) => each.label === "Water and food not shut")?.value).toBe("not measured");
+    expect(said.find((each) => each.label === "Water, food, toilets not shut")?.value).toBe("not measured");
     expect(said.find((each) => each.label === "In the dark")?.value).toBe("0 min");
+  });
+
+  it("says what is shut on arrival only in a sweep that met something", () => {
+    const label = "Shut when you get there";
+    expect(outcomes(startRows(swept)[0]).some((each) => each.label === label)).toBe(false);
+    const met = scored("start_time_optimizer", {
+      "start@06:30": { ...row(18), start: "06:30", on_arrival: "gate shut at km 0.4" },
+      "start@08:00": { ...row(18), start: "08:00", on_arrival: null },
+      "shut@access_hours@400": { on_arrival: "gate shut at km 0.4", later: "2026-09-15T07:58" },
+    });
+    const said = startRows(plan([met])).map((each) => outcomes(each).find((one) => one.label === label)?.value);
+    expect(said).toEqual(["gate shut at km 0.4", "nothing known of"]);
   });
 
   it("gives the scorer's own reason when there is no sweep", () => {
