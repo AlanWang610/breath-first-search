@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 
 from longrun.core.geo.follow import Track
 from longrun.core.geo.gpx import haversine_m, joined, off_line_m
-from longrun.core.models.geometry import LatLon, Route, RoutePoint
+from longrun.core.models.geometry import LatLon, Pin, Route, RoutePoint
 from longrun.core.models.request import TOUCH_M, LockedRange, LockSource, PlanRequest
 from longrun.core.plan.jumps import after_edit
 from longrun.core.routing.base import NoRouteError
@@ -294,7 +294,7 @@ def _marks(request: PlanRequest, line: Route) -> list[tuple[float, LatLon]]:
         due = lock.start_m
         for point in inside:
             if point.cum_dist_m >= due or point is inside[-1]:
-                marks.append((point.cum_dist_m, LatLon(lat=point.lat, lon=point.lon)))
+                marks.append((point.cum_dist_m, Pin(lat=point.lat, lon=point.lon)))
                 due = point.cum_dist_m + LOCK_PIN_M
     return sorted(marks, key=lambda mark: mark[0])
 

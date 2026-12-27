@@ -103,6 +103,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             path_to_route,
             route_body,
             summary_details,
+            where_asked,
         )
 
         areas: list[dict[str, Any]] = []
@@ -128,7 +129,7 @@ def register(server: Any, settings: ToolSettings) -> None:
                 model, text = checked.used, checked.settled(vector).text
             details = (*summary_details(has_lts="lts" in router.encoded_values()), WAY_ID_DETAIL)
             body = route_body(waypoints, profile, areas or None, model, details=details)
-            path = router.paths(body, waypoints)[0]
+            path = where_asked(router.paths, body, waypoints)[0]
             drawn = path_to_route(path, route_id="generated")
         except (RouterUnavailable, NoRouteError) as exc:
             return unavailable("route", f"{type(exc).__name__}: {exc}")

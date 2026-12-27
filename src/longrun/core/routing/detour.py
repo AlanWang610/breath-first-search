@@ -23,7 +23,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.geometry import LatLon, Pin, Route
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.routing.base import CostingModel, Router
@@ -95,17 +95,17 @@ def detour_waypoints(
     validate with fewer than two points - the check belongs where it already is.
     """
     points = route.points
-    first = LatLon(lat=points[0].lat, lon=points[0].lon)
-    last = LatLon(lat=points[-1].lat, lon=points[-1].lon)
+    first = Pin(lat=points[0].lat, lon=points[0].lon)
+    last = Pin(lat=points[-1].lat, lon=points[-1].lon)
 
     before_index = index_at_distance(route, start_m - margin_m)
     after_index = index_at_distance(route, end_m + margin_m)
 
     middle: list[LatLon] = []
     if before_index > 0:
-        middle.append(LatLon(lat=points[before_index].lat, lon=points[before_index].lon))
+        middle.append(Pin(lat=points[before_index].lat, lon=points[before_index].lon))
     if after_index < len(points) - 1:
-        middle.append(LatLon(lat=points[after_index].lat, lon=points[after_index].lon))
+        middle.append(Pin(lat=points[after_index].lat, lon=points[after_index].lon))
 
     return [first, *middle, last]
 

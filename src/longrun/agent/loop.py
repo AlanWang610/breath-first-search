@@ -260,6 +260,12 @@ SHUT_CHECKS = (5, 6)
 #: there are checks that fail on a place (2, 3, 5, 6 and 8), so that each can have one.
 MAX_VERIFY_ROUNDS = 5
 
+#: Said wherever a runner sets the number of rounds, 0 as well.
+CHECKS_TOO = (
+    f"A stretch that fails a check is tried besides, up to {MAX_VERIFY_ROUNDS} of them, "
+    "with 0 as well."
+)
+
 
 class IntentUnavailable(RuntimeError):
     """A natural-language request arrived and nothing can read it.

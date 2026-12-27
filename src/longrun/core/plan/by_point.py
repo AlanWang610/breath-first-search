@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import CacheMiss
 from longrun.core.geo.gpx import haversine_m, nearest_on, off_line_m
-from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.geometry import LatLon, Pin, Route
 from longrun.core.models.request import TOUCH_M, LockedRange
 from longrun.core.plan.edits import point_said, via_marks, with_points_at
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
@@ -93,7 +93,7 @@ def drawn_by(
     it than `within_m`: a router goes to the nearest path it may use, however far off that is.
     """
     first, last = between.points[0], between.points[-1]
-    ends = [LatLon(lat=p.lat, lon=p.lon) for p in (first, last)]
+    ends = [Pin(lat=p.lat, lon=p.lon) for p in (first, last)]
     try:
         way = router.route(
             [ends[0], place, ends[1]], avoid_polygons=areas or None, custom_model=costing

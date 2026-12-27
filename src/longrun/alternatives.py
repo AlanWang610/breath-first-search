@@ -127,7 +127,7 @@ def lines_past(
     hold busier roads than the redraw would have accepted. And they stay off what a redraw
     stays off, the streets the plan names looked up again on its own map under `root`.
     """
-    from longrun.core.models.geometry import LatLon
+    from longrun.core.models.geometry import Pin
     from longrun.core.plan.alternatives import propose, stretch_of
     from longrun.core.routing.custom_model import drawn_again
     from longrun.core.routing.hills import CheckedHills
@@ -144,7 +144,7 @@ def lines_past(
         lines = propose(asked, start_m, end_m, asker, k=k, ctx=ctx, report=report)
     if not lines:
         cut, _ = stretch_of(stored.route, start_m, end_m)
-        router.route([LatLon(lat=p.lat, lon=p.lon) for p in (cut.points[0], cut.points[-1])])
+        router.route([Pin(lat=p.lat, lon=p.lon) for p in (cut.points[0], cut.points[-1])])
     return lines
 
 

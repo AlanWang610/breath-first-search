@@ -19,13 +19,14 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.geo.gpx import haversine_m
-from longrun.core.models.geometry import LatLon
+from longrun.core.models.geometry import Pin
 from longrun.core.routing.base import NoRouteError
 from longrun.core.routing.graphhopper import (
     MATCH_DETAILS,
     path_to_summary,
     path_way_ids,
     route_body,
+    where_asked,
 )
 from longrun.core.routing.preferences import pairs_from_history
 from longrun.core.routing.tuning import PreferencePair, RouteSummary
@@ -73,7 +74,7 @@ def history_pairs(
             if asked >= max_spans:
                 break
             asked += 1
-            waypoints = [LatLon(lat=p.lat, lon=p.lon) for p in (a, b)]
+            waypoints = [Pin(lat=p.lat, lon=p.lon) for p in (a, b)]
             paths, details = _asked(router, waypoints, details)
             if paths is None:
                 unrouted += 1
@@ -96,7 +97,7 @@ def history_pairs(
 
 
 def _asked(
-    router: Any, waypoints: list[LatLon], details: tuple[str, ...]
+    router: Any, waypoints: list[Pin], details: tuple[str, ...]
 ) -> tuple[list[dict[str, Any]] | None, tuple[str, ...]]:
     """The router's lines, or `None`, and the details to ask the next stretch for.
 
@@ -106,9 +107,8 @@ def _asked(
     plain = tuple(detail for detail in details if detail != "lts")
     for wanted in dict.fromkeys((details, plain)):
         try:
-            return router.paths(route_body(waypoints, alternatives=3, details=wanted), waypoints), (
-                wanted
-            )
+            body = route_body(waypoints, alternatives=3, details=wanted)
+            return where_asked(router.paths, body, waypoints), wanted
         except NoRouteError:
             continue
     return None, details
