@@ -864,6 +864,11 @@ def test_surface_class_table(tags: dict[str, Any], expected: str | None) -> None
         # None on either side is none. None on one says nothing of the other.
         ({"shoulder:left": "no", "shoulder:right": "no"}, False),
         ({"shoulder:left": "no"}, None),
+        # Told by the bicycles on it, unless the shoulder's own tag says otherwise.
+        ({"cycleway": "shoulder"}, True),
+        ({"cycleway:right": "shoulder", "shoulder:left": "no"}, True),
+        ({"cycleway:right": "shoulder", "shoulder": "no"}, False),
+        ({"cycleway:right": "lane"}, None),
         ({}, None),
     ],
 )
@@ -877,6 +882,7 @@ def test_has_shoulder_table(tags: dict[str, Any], expected: bool | None) -> None
         ({"highway": "secondary", "sidewalk": "no", "shoulder": "no"}, False, True),
         ({"highway": "secondary", "sidewalk": "no", "shoulder": "both"}, True, False),
         ({"highway": "secondary", "sidewalk": "no", "shoulder:right": "yes"}, True, False),
+        ({"highway": "secondary", "sidewalk": "no", "cycleway": "shoulder"}, True, False),
         ({"highway": "secondary", "sidewalk": "both", "shoulder": "no"}, False, False),
         ({"highway": "secondary", "sidewalk": "both", "shoulder": "both"}, False, False),
         # Untagged either way: unknown, which is most of rural US OSM (scope 12).

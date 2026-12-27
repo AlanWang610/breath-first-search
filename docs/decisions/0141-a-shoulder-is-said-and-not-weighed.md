@@ -22,7 +22,8 @@ water runs off, and its shoulder slopes at least as much. Paths, tracks and stre
 in this. The flag says what it does to a runner: one foot lands lower than the other.
 
 **Unknown is unknown.** Both the sidewalk and the shoulder have to be tagged. "No shoulder" on one side says
-nothing of the other, and on both sides it is none: it was read as a shoulder. Where the sidewalk is mapped
+nothing of the other, and on both sides it is none: it was read as a shoulder. `cycleway=shoulder` says there is
+one, unless the shoulder's own tag says there is not. Where the sidewalk is mapped
 as a way of its own, nothing says whether the runner is on it, so `on_shoulder` is unknown there.
 
 **It is said and not weighed.** The flag is listed like any other, at half the severity the same length in

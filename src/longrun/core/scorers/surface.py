@@ -105,7 +105,7 @@ NO_SHOULDER_VALUES = frozenset({"no", "none", "0"})
 #: Where a sidewalk may be tagged as `separate`.
 SIDEWALK_KEYS = ("sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right")
 
-#: Where a shoulder that bicycles use may be tagged as one.
+#: Where a shoulder may be tagged by the bicycles that use it.
 CYCLEWAY_KEYS = ("cycleway", "cycleway:both", "cycleway:left", "cycleway:right")
 
 #: Which surface class each profile preference objects to.
@@ -150,8 +150,10 @@ def has_shoulder(tags: dict[str, Any]) -> bool | None:
     sides = [tags.get(f"shoulder:{side}") for side in ("left", "right")]
     if any(side is not None and _says(side) not in NO_SHOULDER_VALUES for side in sides):
         return True
-    # None on one side says nothing of the other.
-    return None if None in sides else False
+    if None not in sides:
+        return False
+    # None on one side says nothing of the other. One that bicycles are sent to is one.
+    return True if any(_says(tags.get(key)) == "shoulder" for key in CYCLEWAY_KEYS) else None
 
 
 def _says(value: Any) -> str:
@@ -225,7 +227,6 @@ def shoulder_unmapped(tags: dict[str, Any]) -> bool:
         and has_sidewalk(tags) is False
         and not sidewalk_beside(tags)
         and has_shoulder(tags) is None
-        and not any(_says(tags.get(key)) == "shoulder" for key in CYCLEWAY_KEYS)
     )
 
 
