@@ -1144,11 +1144,13 @@ def _next_stretch(pad: Scratchpad, search: _Search, *, last: bool = False) -> _S
         return None
     excluded = locked_segment_ids(pad.segments, pad.locked)
     index_of = {segment.id: i for i, segment in enumerate(pad.segments)}
-    # A gap is over kilometres. A lock on the ground it begins on does not hold it.
+    # A gap is over kilometres. A lock on the ground it begins on does not hold it. One that has
+    # severity and no weight counts for nothing, and is no neighbour to widen a try by either.
     ranked = [
         each
         for each in rank_flags(pad.results, pad.segments, _total(pad))
-        if each.flag.segment_id not in excluded or is_gap(each.flag)
+        if (each.flag.segment_id not in excluded or is_gap(each.flag))
+        and not each.weighted == 0.0 < each.flag.severity
     ]
 
     def turn(item: RankedFlag) -> int:
@@ -1169,8 +1171,6 @@ def _next_stretch(pad: Scratchpad, search: _Search, *, last: bool = False) -> _S
             if (wide := _joined(pad, search, dangers, ranked)) is not None:
                 return wide
         at = index_of.get(flag.segment_id)
-        if item.weighted == 0.0 < flag.severity:  # the runner has it count for nothing
-            continue
         if is_gap(flag) and (past := _past_a_stop(pad, search, flag)) is not None:
             return past
         if at is None or flag.scorer in NOT_A_DETOURS_BUSINESS:

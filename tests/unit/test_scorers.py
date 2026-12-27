@@ -56,6 +56,7 @@ from longrun.core.scorers.stop_density import stop_density, window_density
 from longrun.core.scorers.surface import (
     UNKNOWN_SURFACE_CONFIDENCE,
     has_shoulder,
+    in_roadway,
     on_shoulder,
     surface_class,
     surface_profile,
@@ -858,6 +859,10 @@ def test_surface_class_table(tags: dict[str, Any], expected: str | None) -> None
         ({"shoulder:both": "none"}, False),
         ({"shoulder": "both"}, True),
         ({"shoulder:right": "yes"}, True),
+        ({"shoulder:left": "no", "shoulder:right": "yes"}, True),
+        # None on either side is none. None on one says nothing of the other.
+        ({"shoulder:left": "no", "shoulder:right": "no"}, False),
+        ({"shoulder:left": "no"}, None),
         ({}, None),
     ],
 )
@@ -866,21 +871,35 @@ def test_has_shoulder_table(tags: dict[str, Any], expected: bool | None) -> None
 
 
 @pytest.mark.parametrize(
-    ("tags", "expected"),
+    ("tags", "shoulder", "roadway"),
     [
-        ({"highway": "secondary", "sidewalk": "no", "shoulder": "no"}, True),
-        ({"highway": "secondary", "sidewalk": "no", "shoulder": "both"}, False),
-        ({"highway": "secondary", "sidewalk": "both", "shoulder": "no"}, False),
+        ({"highway": "secondary", "sidewalk": "no", "shoulder": "no"}, False, True),
+        ({"highway": "secondary", "sidewalk": "no", "shoulder": "both"}, True, False),
+        ({"highway": "secondary", "sidewalk": "no", "shoulder:right": "yes"}, True, False),
+        ({"highway": "secondary", "sidewalk": "both", "shoulder": "no"}, False, False),
+        ({"highway": "secondary", "sidewalk": "both", "shoulder": "both"}, False, False),
         # Untagged either way: unknown, which is most of rural US OSM (scope 12).
-        ({"highway": "secondary", "shoulder": "no"}, None),
-        ({"highway": "secondary", "sidewalk": "no"}, None),
-        ({"highway": "secondary"}, None),
-        # A separated path is not roadway running whatever else is tagged.
-        ({"highway": "footway", "sidewalk": "no", "shoulder": "no"}, False),
+        ({"highway": "secondary", "shoulder": "no"}, None, None),
+        ({"highway": "secondary", "shoulder": "yes"}, None, None),
+        ({"highway": "secondary", "sidewalk": "no"}, None, None),
+        ({"highway": "secondary"}, None, None),
+        # A sidewalk mapped as its own way: which of the two is run is not known.
+        ({"highway": "secondary", "sidewalk": "separate", "shoulder": "yes"}, None, False),
+        (
+            {"highway": "secondary", "sidewalk:left": "no", "sidewalk:right": "separate"}
+            | {"shoulder": "yes"},
+            None,
+            False,
+        ),
+        # A separated path is neither, whatever else is tagged.
+        ({"highway": "footway", "sidewalk": "no", "shoulder": "no"}, False, False),
+        ({"highway": "cycleway", "sidewalk": "no", "shoulder": "yes"}, False, False),
     ],
 )
-def test_on_shoulder_table(tags: dict[str, Any], expected: bool | None) -> None:
-    assert on_shoulder(tags) is expected
+def test_on_shoulder_and_in_roadway_table(
+    tags: dict[str, Any], shoulder: bool | None, roadway: bool | None
+) -> None:
+    assert (on_shoulder(tags), in_roadway(tags)) == (shoulder, roadway)
 
 
 @pytest.fixture
@@ -987,21 +1006,70 @@ def test_a_long_run_split_into_many_segments_is_still_one_flag(tmp_path: Path) -
     assert _flag(result, "sustained_unpaved").severity == 1.0
 
 
-def test_sustained_shoulder_running_is_flagged_where_it_is_taggable(tmp_path: Path) -> None:
+def test_a_shoulder_and_a_roadway_are_each_flagged_in_their_own_words(tmp_path: Path) -> None:
+    """Scope 7.2 asks for the shoulder. Only the roadway was flagged, and by the other's name."""
+    route = _route(21)
+    way_ids = [1] * 10 + [2] * 11
+    road = {"highway": "secondary", "sidewalk": "no", "surface": "asphalt"}
+    _write_ways(
+        tmp_path, route, way_ids, {1: road | {"shoulder": "no"}, 2: road | {"shoulder": "both"}}
+    )
+
+    result = surface_profile(route, _segments(route, way_ids), _ctx(tmp_path))
+    roadway = _flag(result, "sustained_roadway_running")
+    shoulder = _flag(result, "sustained_shoulder_running")
+
+    assert sorted(_codes(result)) == ["sustained_roadway_running", "sustained_shoulder_running"]
+    assert "in the roadway" in roadway.detail and "no shoulder" in roadway.detail
+    assert "on the shoulder" in shoulder.detail and "slopes" in shoulder.detail
+    assert {(f.kind, f.tier) for f in result.flags} == {(FlagKind.SOFT, Tier.COMFORT)}
+    assert roadway.severity == 1.0 and shoulder.severity == 0.5
+    assert roadway.ground_m[0][1] == pytest.approx(shoulder.ground_m[0][0])
+
+
+def test_the_tool_an_assistant_calls_says_the_shoulder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The road that said nothing: MA 225, with a shoulder on both sides and no sidewalk."""
+    from longrun.tools.base import FIXTURES_ENV_VAR
+    from longrun.tools.server import build_server
+
     route = _route(11)
-    way_ids = [1] * 11
+    road = {"highway": "secondary", "sidewalk": "no", "shoulder": "both", "surface": "asphalt"}
+    _write_ways(tmp_path, route, [1] * 11, {1: road})
+    points = "".join(f'<trkpt lat="{p.lat}" lon="{p.lon}"/>' for p in route.points)
+    gpx = tmp_path / "road.gpx"
+    gpx.write_text(
+        '<gpx version="1.1" creator="t" xmlns="http://www.topografix.com/GPX/1/1">'
+        f"<trk><trkseg>{points}</trkseg></trk></gpx>",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(FIXTURES_ENV_VAR, str(tmp_path))
+    tool = {t.name: t.fn for t in build_server()._tool_manager.list_tools()}["surface_profile"]
+
+    answer = tool(str(gpx), "2026-07-04", "07:00")
+
+    assert [f["reason_code"] for f in answer["flags"]] == ["sustained_shoulder_running"]
+    assert "on the shoulder" in answer["flags"][0]["detail"]
+
+
+def test_a_short_shoulder_is_not_sustained(tmp_path: Path) -> None:
+    route = _route(11)
+    way_ids = [1] * 2 + [2] * 9
     _write_ways(
         tmp_path,
         route,
         way_ids,
-        {1: {"highway": "secondary", "sidewalk": "no", "shoulder": "no", "surface": "asphalt"}},
+        {
+            1: {"highway": "secondary", "sidewalk": "no", "shoulder": "yes"},
+            2: {"highway": "secondary", "sidewalk": "both"},
+        },
     )
+    segments = _segments(route, way_ids)
+    result = surface_profile(route, segments, _ctx(tmp_path))
 
-    result = surface_profile(route, _segments(route, way_ids), _ctx(tmp_path))
-    flag = _flag(result, "sustained_shoulder_running")
-
-    assert flag.kind is FlagKind.SOFT
-    assert flag.tier is Tier.COMFORT
+    assert result.flags == []
+    assert _values(result, segments[0].id)["on_shoulder"] is True
 
 
 def test_an_untagged_rural_road_is_not_shoulder_running(tmp_path: Path) -> None:

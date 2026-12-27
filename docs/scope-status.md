@@ -217,7 +217,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 7.2 `segment_hostility` | met | MCP; volume, class, speed surveys (2,034 ways), notes, known roads and posted speeds. On a supplied line a hard flag is checked against the router's match, as `legality` is |
 | 7.2 `crossings` | test | `test_crossings_by_place`: by which side of the road the route is on, so one it also runs along counts. At a signal on a followed stretch only if the sheet, the cue sheet and the course files say which, and it is on that road (ADR 0111) |
 | 7.2 `stop_density` | met | MCP. One stop per junction the runner goes through (ADR 0127) |
-| 7.2 `surface_profile`, long shoulder running | met | MCP; its imagery check is person |
+| 7.2 `surface_profile`, long shoulder running | met | MCP; its imagery check is person. A shoulder with no sidewalk and a roadway with neither are two flags; only the second was raised. The shoulder is said and not weighed, and every road for cars is taken to be crowned (ADR 0141) |
 | 7.2 `cue_sheet` | met | MCP: 47 turns, 41 ambiguous, on the BOS course. A plan with no turns has a warning (ADR 0114). At 98 to 102 km in four regions the list has 387 to 525 turns and takes 4 to 8 s. The one that never came was of a line by ferry, which none is now (ADR 0130), and a stored one like it has its turns too (ADR 0131) |
 | 7.3 `pacing_model` | met | MCP |
 | 7.4 `sun_exposure` | met | MCP; footprints, heights and canopy |
