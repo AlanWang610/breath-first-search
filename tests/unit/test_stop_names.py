@@ -328,3 +328,26 @@ def test_whose_a_station_is_comes_from_the_feeds() -> None:
     assert GUESSED_SAID in str(doubt("Woodland", places_named("Woodland", unknown, [at])))
     row = {"name": "Antioch", "geometry": Point(-121.78, 38.0), "routes": "Y", "modes": "subway"}
     assert NamedStop.of(row, "bart:ANTC", "bart:ANTC", "").feed == "bart"
+
+
+@pytest.mark.parametrize(
+    ("name", "station", "guessed"),
+    [
+        # Half of a name that every city has is no station's own.
+        ("Downtown", "Metro Church Station/Downtown", True),
+        ("University", "University-Santa Clara", True),
+        ("Church", "Metro Church Station/Downtown", False),
+        # All of it is, with a street in it or not, however the street's kind is written.
+        ("Goose Hollow/SW Jefferson St", "Goose Hollow/SW Jefferson St MAX Station", False),
+        ("Goose Hollow", "Goose Hollow/SW Jefferson St MAX Station", False),
+        ("Powell St", "Powell Street", False),
+        ("Main St", "Center/Main St", True),
+        ("Airport", "Metro/Airport Station", True),
+        ("Jefferson St", "Goose Hollow/SW Jefferson St MAX Station", True),
+    ],
+)
+def test_half_of_a_name_is_a_stations_own_where_it_names_a_place(
+    name: str, station: str, guessed: bool
+) -> None:
+    found = places_named(name, [_stop(station, 37.77, -122.43, "J", "tram")])
+    assert (doubt(name, found) is not None) is guessed

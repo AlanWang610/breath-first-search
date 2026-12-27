@@ -66,6 +66,19 @@ _OF_A_STATION = frozenset(
     "light metro max wes amtrak".split()
 )
 
+#: What a name says that is no place's own: "University-Santa Clara" and "Metro/Airport" are
+#: crossings.
+_IN_EVERY_CITY = frozenset("airport university college hospital mall school".split())
+
+#: How a street's kind is written in one feed and asked for by another's way.
+_SHORT_FOR = {
+    "st": "street",
+    "av": "avenue",
+    "ave": "avenue",
+    "bl": "boulevard",
+    "blvd": "boulevard",
+}
+
 #: Between the two names that one station can have.
 _TWO_NAMES = re.compile(r"[/(),-]")
 
@@ -262,8 +275,12 @@ def _is_street(wanted: str, name: str) -> bool:
 def _is_name_of(wanted: str, name: str, besides: Set[str]) -> bool:
     """Whether a station's name, or one of its two, is these words and only `besides` more."""
     want, parts = _words(wanted), (name, *_TWO_NAMES.split(name))
-    if want == ["airport"]:
-        return False  # There is one to every city, and "Metro/Airport" is a crossing.
+    # Only what comes after it: "Center/Main St" is not Main Street's.
+    if (own := _but_last(want, besides)) and own == _but_last(_words(name), besides):
+        return True
+    # "Metro Church Station/Downtown" is not the downtown of every city near it.
+    if all(word in _IN_EVERY_CITY or word in besides for word in want):
+        return False
     if _A_STREET.search(name):
         # "Gateway/NE 99th Ave TC" is Gateway's, and "Buckeye/Central Ave" is at two streets.
         parts = parts[1:2] if _CALLED_ONE.search(name) else ()
@@ -277,8 +294,15 @@ def _is_name_of(wanted: str, name: str, besides: Set[str]) -> bool:
     return False
 
 
+def _but_last(words: list[str], besides: Set[str]) -> list[str]:
+    """Without those of `besides` that they end with."""
+    while words and words[-1] in besides:
+        words = words[:-1]
+    return words
+
+
 def _words(name: str) -> list[str]:
-    return re.findall(r"[\w']+", name.lower())
+    return [_SHORT_FOR.get(word, word) for word in re.findall(r"[\w']+", name.lower())]
 
 
 def _together(places: list[StopPlace]) -> list[StopPlace]:
