@@ -768,6 +768,7 @@ def test_the_manifest_holds_what_was_spent_beside_what_was_allowed() -> None:
     """Scope 6.4: "budgets are recorded in the manifest"."""
     budget = Budget(latency_budget_s=180.0)
     budget.spend_api_call(3)
+    budget.spend_router_call(7)
     budget.spend_model_call()
     budget.extraction_calls_used = 2
     budget.search_calls_used = 1
@@ -780,11 +781,15 @@ def test_the_manifest_holds_what_was_spent_beside_what_was_allowed() -> None:
     assert manifest.model_calls_used == 5, "tier 4's readings and searches are model calls too"
     assert manifest.degradation == ["ran out of time for closures"]
     sheet = render_markdown(_plan(manifest=manifest))
-    assert "3 of 200 external API call(s), 0 of 10 imagery tile(s), 5 of 34 model call(s)" in sheet
+    assert (
+        "3 of 200 external API call(s), 7 of 1000 to this machine's router, "
+        "0 of 10 imagery tile(s), 5 of 34 model call(s)" in sheet
+    )
 
 
 def test_a_plan_stored_before_the_caps_still_renders() -> None:
-    assert "- 0 external API call(s)," in render_markdown(_plan())
+    # Nor does it say that a router here was asked nothing: such a plan has it in the first count.
+    assert "- 0 external API call(s), 0 imagery tile(s)" in render_markdown(_plan())
 
 
 def test_a_scraped_record_carries_its_confidence() -> None:
