@@ -197,9 +197,17 @@ def snow_plausible(elevation_m: float | None, when: date) -> bool | None:
 
 def has_walkway(tags: dict[str, Any]) -> bool | None:
     """Whether a bridge carries something to run on, or None when the tags do not say."""
-    for key in ("sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right", "footway"):
+    for key in ("sidewalk", "sidewalk:both"):
         if key in tags:
             return _set(tags, key)
+    # One side is enough, and one side that has none says nothing of the other.
+    sides = [_set(tags, key) for key in ("sidewalk:left", "sidewalk:right") if key in tags]
+    if any(sides):
+        return True
+    if len(sides) == 2:
+        return False
+    if "footway" in tags:
+        return _set(tags, "footway")
     if str(tags.get("highway", "")).strip().lower() in ("footway", "path", "pedestrian", "steps"):
         return True
     return None

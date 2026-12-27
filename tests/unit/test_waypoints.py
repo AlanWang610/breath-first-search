@@ -150,8 +150,12 @@ def test_what_is_shut_is_left_out_by_whoever_asked_the_hour_of_the_same_list() -
         name="resupply_schedule",
         measurements=[SegmentMeasurement(segment_id="route", values={}, confidence=1.0)],
     )
-    old = {"carried_from": datetime(2027, 1, 23, 7, 0), "not_renewed": "the map did not answer"}
-    kept_along, kept_hours = (r.model_copy(update=old) for r in (along, hours))
-    assert merge_waypoints([along, hours]) == merge_waypoints([kept_along, kept_hours]) == []
-    # Nobody asked, or it was asked of another list.
-    assert len(merge_waypoints([along])) == len(merge_waypoints([along, kept_hours])) == 1
+    then, july = datetime(2027, 1, 23, 7, 0), datetime(2027, 7, 10, 7, 0)
+    assert merge_waypoints([along, hours], then) == []
+    # Read for this very start and kept since, it still holds. For another it says nothing: a
+    # plan moved from January to July had no water on it with four fountains running.
+    for why in ("the map did not answer", None):
+        old = {"carried_from": then, "not_renewed": why}
+        kept = [r.model_copy(update=old) for r in (along, hours)]
+        assert merge_waypoints(kept, then) == [] and len(merge_waypoints(kept, july)) == 1
+    assert len(merge_waypoints([along])) == 1

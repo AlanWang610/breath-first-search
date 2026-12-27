@@ -307,6 +307,19 @@ def _windy(monkeypatch: pytest.MonkeyPatch, wind_ms: float | None) -> list[int]:
     return asked
 
 
+def test_a_bridge_is_read_on_both_of_its_sides() -> None:
+    """ "No" on the left and "separate" on the right was "no footway", and mirrored it was not."""
+    from longrun.core.scorers.hazards import has_walkway
+
+    def bridge(left: str | None, right: str | None) -> bool | None:
+        sides = {"sidewalk:left": left, "sidewalk:right": right}
+        return has_walkway({"highway": "primary"} | {k: v for k, v in sides.items() if v})
+
+    assert bridge("no", "separate") is bridge("separate", "no") is True
+    assert bridge("no", "no") is False
+    assert bridge("no", None) is bridge(None, "no") is bridge(None, None) is None
+
+
 def _bridge(points: int = 11) -> Any:
     ways = _lines([{"way_id": 1, "highway": "cycleway", "bridge": "yes"}], [_crossing_at(0)])
     route = _route(points)

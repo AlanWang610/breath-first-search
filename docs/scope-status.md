@@ -209,7 +209,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 7.1 `map_match` | met | MCP: 244 of 244 points on a way |
 | 7.1 LTS per way, in the graph | met | `osm_lts.way_lts`; graphs say which rules (`+lts3`) and speeds they hold |
 | 7.1 Six parameters; surface and hills from the profile | met | the sheet's "Drawn with" line names every term sent, scenery and directness too, and says neutral only of none (ADR 0133). Neutral until fitted (ADR 0021) |
-| 7.1 Missing sidewalk on a collector | test | on roads known to have none, where the graph says (`no_sidewalk`). The six graphs here were built before that: until each is built again the term is on every collector, and a plan it draws says so (ADR 0133). At 1.0 until a fit moves it |
+| 7.1 Missing sidewalk on a collector | test | on roads known to have none, where the graph says (`no_sidewalk`), as the six here do since 2026-12-27. On an older graph the term is on every collector, and a plan it draws says so (ADR 0133). At 1.0 until a fit moves it |
 | 7.1 Hard excludes | test | `verify_lts_routing.py`, contract tests |
 | 7.1 Weight by position not in the router | met | `core/plan/weighting.py`, used by the loop only |
 | 7.1 Tuning on pairs and known roads | person | `longrun tune` fits; saving is the runner's (ADR 0051) |

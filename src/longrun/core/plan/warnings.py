@@ -722,9 +722,8 @@ def _earlier_heat(heat: ScorerResult, segments: Sequence[Segment]) -> str:
             update={"flags": [f for f in heat.flags if f.measured_for == when]}
         )
         if hot := _hard_ground("heat_stress", [of_then], segments):
-            said.append(
-                f" For {when:%Y-%m-%d %H:%M} at least {hot.long} was past the safety limit."
-            )
+            long = hot.long.removeprefix("all ")
+            said.append(f" For {when:%Y-%m-%d %H:%M} at least {long} was past the safety limit.")
     return "".join(said)
 
 

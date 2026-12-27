@@ -355,7 +355,9 @@ def score_late(scored: ScoredRoute, ctx: ScorerContext, manifest: Manifest) -> S
 WAYPOINT_PRIORITY = ("resupply_schedule", "services_along", "bailouts", "crew_points")
 
 
-def merge_waypoints(results: list[ScorerResult]) -> list[PlanWaypoint]:
+def merge_waypoints(
+    results: list[ScorerResult], start: datetime | None = None
+) -> list[PlanWaypoint]:
     """Every scorer's waypoints, deduplicated and ordered along the route.
 
     Dedup is on `(kind, position, metre along the route)`, the position at six decimal places -
@@ -370,7 +372,8 @@ def merge_waypoints(results: list[ScorerResult]) -> list[PlanWaypoint]:
 
     Water, a toilet or a shop that is shut when the run gets there is not among them. Only
     `services_along` has it then, which does not ask the hour, and a watch announced water at
-    fountains that the plan's own figures held to be drained for the winter.
+    fountains that the plan's own figures held to be drained for the winter. `start` is when the
+    run begins: what was shut for another start says nothing of this one.
     """
     rank = {name: index for index, name in enumerate(WAYPOINT_PRIORITY)}
     best: dict[tuple[str, float, float, int, str], PlanWaypoint] = {}
@@ -385,14 +388,7 @@ def merge_waypoints(results: list[ScorerResult]) -> list[PlanWaypoint]:
         )
 
     hours = next((r for r in results if r.name == "resupply_schedule"), None)
-    along = next((r for r in results if r.name == "services_along"), None)
-    # Of a pass that asked, or of the one both are kept from. With no hour, or an old answer
-    # beside a new list, nobody knows what is shut.
-    asked = (
-        hours is not None
-        and bool(hours.measurements)
-        and (not hours.kept or (along is not None and along.kept))
-    )
+    asked = hours is not None and bool(hours.measurements) and hours.carried_from in (None, start)
     open_then = {key_of(each) for each in hours.waypoints} if hours is not None else set()
     for result in results:
         for waypoint in result.waypoints:
@@ -519,7 +515,7 @@ def build_plan(
         elevation=scored.elevation,
         manifest=manifest,
         pacing_caveats=scored.caveats,
-        waypoints=merge_waypoints(scored.results),
+        waypoints=merge_waypoints(scored.results, scored.etas[0] if scored.etas else None),
         warnings=closed_first([*of_the_checks(verify, scored.segments, beside, notes), *beside]),
         # `None` means the caller did not say, which is not the same as asking and getting
         # nothing back.
