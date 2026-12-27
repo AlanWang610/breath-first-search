@@ -906,7 +906,8 @@ def _sidewalks(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> 
         and m.values.get("on_shoulder") is None
         and m.values.get("sidewalk") is None
     )
-    # Other roads than those: here it is known that there is no sidewalk.
+    # Other roads than those: here it is known that there is no sidewalk. Not every such road,
+    # so the sentence is about the shoulder: where that is known, a flag says what there is.
     unmapped_m = sum(
         lengths.get(m.segment_id, 0.0)
         for m in surface.measurements
@@ -922,9 +923,9 @@ def _sidewalks(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> 
         )
     if unmapped_m >= _SAID_FROM_M:
         said.append(
-            f"There is no sidewalk on {unmapped_m / 1000:.1f} of {total_m / 1000:.1f} km "
-            f"({unmapped_m / total_m:.0%}), and OpenStreetMap does not say whether those roads "
-            f"have a shoulder. You may have to run in the roadway there."
+            f"Shoulder data is missing on {unmapped_m / 1000:.1f} of {total_m / 1000:.1f} km "
+            f"({unmapped_m / total_m:.0%}), on roads with no sidewalk: OpenStreetMap does not say "
+            f"whether they have a shoulder. You may have to run in the roadway there."
         )
     return said
 

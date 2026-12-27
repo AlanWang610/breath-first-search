@@ -251,11 +251,11 @@ def test_a_road_with_no_sidewalk_and_no_word_of_a_shoulder_is_among_the_warnings
 ) -> None:
     """Way 103 of `synthetic-hazards` is `sidewalk=no` and has no shoulder tag (scope 12)."""
     run = golden_run("synthetic-hazards")
-    said = "There is no sidewalk on 0.4 of 4.0 km (10%), and OpenStreetMap does not say whether"
+    said = "Shoulder data is missing on 0.4 of 4.0 km (10%), on roads with no sidewalk"
     assert len([text for text in run.plan.warnings if text.startswith(said)]) == 1
     assert run.sheet.partition("## Warnings")[2].count(said) == 1
     # The Embarcadero and Kearny Street have theirs beside them, mapped as ways of their own.
-    assert "There is no sidewalk" not in golden_run("bay-urban").sheet
+    assert "Shoulder data is missing" not in golden_run("bay-urban").sheet
 
 
 @pytest.mark.parametrize("name", ROUTE_NAMES)

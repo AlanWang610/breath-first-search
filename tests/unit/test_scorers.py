@@ -912,6 +912,8 @@ def test_on_shoulder_and_in_roadway_table(
         # The shoulder is known, either way: a flag says so where it is long enough.
         ({"highway": "tertiary", "sidewalk": "no", "shoulder": "no"}, False),
         ({"highway": "tertiary", "sidewalk": "no", "shoulder": "yes"}, False),
+        ({"highway": "tertiary", "sidewalk": "no", "cycleway:right": "shoulder"}, False),
+        ({"highway": "tertiary", "sidewalk": "no", "cycleway:right": "no"}, True),
         # There is a sidewalk, on the road or beside it, or nobody has said.
         ({"highway": "tertiary", "sidewalk": "right"}, False),
         ({"highway": "tertiary", "sidewalk": "separate"}, False),

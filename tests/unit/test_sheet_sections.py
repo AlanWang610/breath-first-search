@@ -138,8 +138,8 @@ def test_no_sidewalk_and_no_word_of_a_shoulder_is_a_warning_with_its_length() ->
     """2.4 km of Powisset Street, `sidewalk=no` and no shoulder tag, said nothing at all."""
     results = [_no_sidewalk(True, True, True, False)]
     [warning] = explicit_warnings(results, SEGMENTS, CoverageManifest())
-    assert warning.startswith("There is no sidewalk on 1.5 of 2.0 km (75%), and OpenStreetMap")
-    assert "does not say whether those roads have a shoulder" in warning
+    assert warning.startswith("Shoulder data is missing on 1.5 of 2.0 km (75%), on roads with no")
+    assert "does not say whether they have a shoulder" in warning
     plan = _plan(results=results, warnings=[warning])
     for sheet in (render_markdown(plan), render_html(plan)):
         assert sheet.count(warning) == 1
@@ -149,9 +149,9 @@ def test_roads_with_no_sidewalk_and_roads_nobody_tagged_are_each_said_once() -> 
     warnings = explicit_warnings(
         [_no_sidewalk(True, None, True, None)], SEGMENTS, CoverageManifest()
     )
-    assert [text[:42] for text in warnings] == [
-        "Sidewalk data is missing on 1.0 of 2.0 km ",
-        "There is no sidewalk on 1.0 of 2.0 km (50%",
+    assert [text[:41] for text in warnings] == [
+        "Sidewalk data is missing on 1.0 of 2.0 km",
+        "Shoulder data is missing on 1.0 of 2.0 km",
     ]
 
 

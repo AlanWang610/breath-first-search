@@ -105,6 +105,9 @@ NO_SHOULDER_VALUES = frozenset({"no", "none", "0"})
 #: Where a sidewalk may be tagged as `separate`.
 SIDEWALK_KEYS = ("sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right")
 
+#: Where a shoulder that bicycles use may be tagged as one.
+CYCLEWAY_KEYS = ("cycleway", "cycleway:both", "cycleway:left", "cycleway:right")
+
 #: Which surface class each profile preference objects to.
 FLAGGED_CLASS: dict[str, str] = {"paved": "unpaved", "dirt": "paved"}
 
@@ -222,6 +225,7 @@ def shoulder_unmapped(tags: dict[str, Any]) -> bool:
         and has_sidewalk(tags) is False
         and not sidewalk_beside(tags)
         and has_shoulder(tags) is None
+        and not any(_says(tags.get(key)) == "shoulder" for key in CYCLEWAY_KEYS)
     )
 
 

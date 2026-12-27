@@ -130,7 +130,7 @@ def sun_exposure(
     _measure_segments(result, segments, etas, direct, diffuse, lit, horizons, forecast)
     _measure_person(result, segments, hours, direct, diffuse, position, horizons.svf)
     _summarise(result, etas, direct, diffuse, lit, horizons, offset, guessed, how)
-    _flag_against_preference(result, segments, ctx, lit, forecast, etas)
+    _flag_against_preference(result, segments, ctx, lit, position.elevation > 0.0, forecast, etas)
     if horizons.uncast.any():
         missed = [p for p, gone in zip(route.points, horizons.uncast, strict=True) if gone]
         result.coverage.append(
@@ -344,6 +344,7 @@ def _flag_against_preference(
     segments: list[Segment],
     ctx: ScorerContext,
     lit: np.ndarray,
+    up: np.ndarray,
     forecast: RouteForecast,
     etas: list[datetime],
 ) -> None:
@@ -353,6 +354,9 @@ def _flag_against_preference(
     below or above the pivot. Both default to zero, so the shipped behaviour is to report
     shade and cost nothing — which is why this is the last thing the scorer does and the
     first thing it skips.
+
+    Only while the sun is up (`up`). After dark there is neither sun nor shade to prefer, and
+    the dark is `lighting`'s to judge.
     """
     if not ctx.profile.scores_sun:
         return
@@ -360,7 +364,10 @@ def _flag_against_preference(
     preference = ctx.profile.sun.value
     for segment in segments:
         lo, hi = segment.start_idx, segment.end_idx
-        exposed = float(np.mean(lit[lo : hi + 1].astype(float)))
+        by_day = up[lo : hi + 1]
+        if not by_day.any():
+            continue
+        exposed = float(np.mean(lit[lo : hi + 1][by_day].astype(float)))
         centre = segment.cum_start_m + segment.length_m / 2.0
         reading = forecast.at_distance(centre, etas[lo])
         temp = None if reading is None else reading.temp_c

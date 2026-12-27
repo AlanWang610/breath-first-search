@@ -76,9 +76,8 @@ def test_a_runner_who_likes_the_sun_when_it_is_cold_is_still_told_of_the_dark(
     run = _with("boston-winter", tmp_path, sun={"cool": 1.0, "hot": 0.0})
 
     assert SUN_WEIGHED in run.sheet and SUN_WEIGHED not in own.sheet
-    sun = _flags(run.plan, "sun_exposure")
-    assert len(sun) == len(run.plan.segments) and _flags(own.plan, "sun_exposure") == []
-    assert {(f.kind, f.reason_code) for f in sun} == {(FlagKind.SOFT, "shaded_against_preference")}
+    # With the sun down there is no shade to dislike either: the dark is what is told.
+    assert _flags(run.plan, "sun_exposure") == []
 
     unlit = _flags(run.plan, "lighting")
     assert unlit == _flags(own.plan, "lighting")

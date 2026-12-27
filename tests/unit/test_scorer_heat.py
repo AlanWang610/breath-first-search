@@ -190,6 +190,25 @@ def test_who_likes_the_sun_in_the_heat_is_told_of_the_shade_and_of_the_heat(
     assert heat.flags and heat_of_it.flags == heat.flags
 
 
+@pytest.mark.parametrize("weight", [1.0, -1.0])
+def test_after_dark_there_is_no_sun_or_shade_to_prefer(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch, weight: float
+) -> None:
+    """Before dawn every stretch was "0% sunlit, against a stated sun preference"."""
+    _horizons(monkeypatch, 1.5)  # Shade all the way, once the sun is up.
+    route = _route()
+    segments = segment_route(route, way_ids=[1] * (POINTS // 2) + [2] * (POINTS - POINTS // 2))
+    entry = PreferenceEntry(value={"cool": weight, "hot": weight})
+    ctx = replace(_ctx(tmp_path), profile=PreferenceProfile(sun=entry))
+
+    def flagged(hours: float) -> list[str]:
+        etas = [when + timedelta(hours=hours) for when in _etas(route)]
+        return [f.reason_code for f in sun.sun_exposure(route, segments, ctx, etas).flags]
+
+    assert flagged(-9.0) == [] == flagged(10.0)
+    assert bool(flagged(0.0)) is (weight > 0)
+
+
 def test_cloud_and_wind_each_bring_it_down(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     _horizons(monkeypatch, 0.0)
     base = _summary(_run(_ctx(tmp_path))[1])["max_wbgt_c"]

@@ -338,13 +338,13 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | Adapter contract tests on recordings | met | `tests/contract` |
 | "Would you run this" labels | person | `tests/eval/cases` has five labels, none by a person, and three cases that ask and wait: `boston-winter`, `ozarks-thin`, `kc-long-loop`. 50 pairs, a person's, are in `tests/eval/pairs` |
 | Boston, Phoenix, Ozarks, Kansas City state line, Bay Area | met | a golden each, and LIVE in each and in Portland |
-| Phoenix "verifies a `sun.hot > 0` user still gets a sane plan"; Boston's `sun.cool` and darkness tolerance | met | the two goldens' recordings run again with the weight set: every flag and warning of the heat and of the dark is as without it, and the sheet says the sun has a weight. `tests/golden/test_sun_seekers.py`; on a stretch half in shade, `test_scorer_heat.py` |
+| Phoenix "verifies a `sun.hot > 0` user still gets a sane plan"; Boston's `sun.cool` and darkness tolerance | met | the two goldens' recordings run again with the weight set: every flag and warning of the heat and of the dark is as without it, and the sheet says the sun has a weight. After dark the weight flags nothing: there is neither sun nor shade. `tests/golden/test_sun_seekers.py`; on a stretch half in shade, `test_scorer_heat.py` |
 
 ## 12. Known limits
 
 | Clause | State | Evidence |
 |---|---|---|
-| Missing tags are unknown, and reported | met | SF: "Sidewalk data is missing on 0.5 of 21.9 km (2%) ... unknown, not safe". Lighting has the same warning (ADR 0119), and so has a road with no sidewalk whose shoulder is not mapped: Powisset Street, "no sidewalk on 2.4 of 2.4 km (100%), and OpenStreetMap does not say whether those roads have a shoulder". A fountain that does not say it is for drinking is not counted as water (ADR 0078), and the sheet does not mention it: of the 230 in the six regions that say, 228 are not |
+| Missing tags are unknown, and reported | met | SF: "Sidewalk data is missing on 0.5 of 21.9 km (2%) ... unknown, not safe". Lighting has the same warning (ADR 0119), and so has a road with no sidewalk whose shoulder is not mapped: Powisset Street, "Shoulder data is missing on 2.4 of 2.4 km (100%), on roads with no sidewalk". A fountain that does not say it is for drinking is not counted as water (ADR 0078), and the sheet does not mention it: of the 230 in the six regions that say, 228 are not |
 | Local streets default to low volume | met | with no volume, a residential street is LTS 1 and a tertiary 2, at confidence 0.55 (`lts_from_tags`); `test_scorers_lts_extra.py` |
 | Unchecked closures reported | met | BOS |
 | Extrapolated pace labelled | met | SF, HIST |

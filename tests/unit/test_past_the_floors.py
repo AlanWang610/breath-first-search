@@ -307,7 +307,8 @@ def test_a_sun_weight_that_is_one_at_any_temperature_needs_no_forecast() -> None
         unread: Any = type("Unread", (), {"at_distance": lambda *_: None})()
         result = ScorerResult(name="sun_exposure")
         lit = np.ones(len(SEGMENTS) + 1, dtype=bool)
-        _flag_against_preference(result, SEGMENTS, ctx, lit, unread, [START] * (len(SEGMENTS) + 1))
+        starts = [START] * (len(SEGMENTS) + 1)
+        _flag_against_preference(result, SEGMENTS, ctx, lit, lit, unread, starts)
         return len(result.flags), len(result.unread_m.get("cloud_cover", []))
 
     assert flagged(hot=-1.0, cool=-1.0) == (len(SEGMENTS), 0)
