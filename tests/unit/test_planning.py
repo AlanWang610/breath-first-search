@@ -1586,7 +1586,7 @@ def test_a_run_the_clocks_change_on_says_so(
     )
     assert result.exit_code == 0, result.output
     plan = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
-    said = [line for line in plan.warnings if "clocks" in line]
+    said = [line for line in plan.warnings if line.startswith("The clocks go")]
     assert (len(said) == 1 and says in said[0]) if says else said == []
 
 
