@@ -630,29 +630,29 @@ class _Reader:
             raise CannotDo(
                 f"{name!r} is not the name of a street or place, so it cannot be avoided."
             )
-        self._needs_ends(
-            f"stay off {name}",
-            f'or have the line repaired off it: `longrun repair plan.json --avoid-name "{name}"`, '
-            "or draw an area over it on the map and press Repair",
-        )
         return Proposal(
             operation="avoid",
             place=name,
-            summary=f"Stay off {name}: add it to the plan, draw the line again and re-score it.",
+            summary=f"Stay off {name}: {self._does('off that ground')}.",
         )
 
     def via(self, place: str) -> Proposal:
+        name = place.strip(" \"'.")
+        return Proposal(
+            operation="via", place=name, summary=f"Go via {name}: {self._does('there')}."
+        )
+
+    def _does(self, where: str) -> str:
+        """What becomes of a place to go by or to stay off."""
         from longrun.core.plan.edits import has_ends
 
-        name = place.strip(" \"'.")
-        does = "add it to the plan, draw the line again and re-score it"
-        if not has_ends(self.plan.request):
-            # A line the runner brought is moved by a repair and by nothing here (ADR 0140).
-            does = (
-                "add it to the plan. The line is yours, so the next repair takes it there: Repair "
-                "on the page, or `longrun repair`"
-            )
-        return Proposal(operation="via", place=name, summary=f"Go via {name}: {does}.")
+        if has_ends(self.plan.request):
+            return "add it to the plan, draw the line again and re-score it"
+        # A line the runner brought is moved by a repair and by nothing here (ADR 0140, 0144).
+        return (
+            f"add it to the plan. The line is yours, so the next repair takes it {where}: Repair "
+            "on the page, or `longrun repair`"
+        )
 
     def reroute(self) -> Proposal:
         self._needs_ends(
@@ -1029,6 +1029,8 @@ def apply(proposal: Proposal, path: Path, settings: ToolSettings, report: Any) -
         return edits.reroute(path, settings, report)
     if op == "avoid":
         name = _given(proposal.place, "avoid", "a name")
+        if not has_ends(edits.load_plan(path).request):
+            return edits.stay_off(path, name, settings, report)
 
         def with_name(plan: Plan) -> tuple[Plan, str]:
             names = [*plan.request.avoid_names]

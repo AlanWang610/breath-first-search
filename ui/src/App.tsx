@@ -374,11 +374,11 @@ export default function App() {
                 selection={selection}
                 busy={busy}
                 onAct={(proposal) =>
-                  // A via asked for in words draws a routed line again itself. The runner's own
-                  // is only given the point, and is repaired after it as after a drag.
+                  // A via or a street to avoid, asked for in words, draws a routed line again
+                  // itself. The runner's own only keeps it, and is repaired after it as after a drag.
                   void edit(
                     (id) => api.chat.act(id, proposal),
-                    proposal.operation === "via" && !routable(plan),
+                    ["via", "avoid"].includes(proposal.operation) && !routable(plan),
                   )
                 }
                 onProfile={setProfile}

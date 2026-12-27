@@ -609,6 +609,156 @@ def test_a_name_that_cannot_be_kept_off_changes_nothing(house: House) -> None:
     assert house.plan().request.avoid_names == ["Main Street"]
 
 
+#: Doors a runner says "avoid Main Street" at of a plan that is there.
+AVOIDS: dict[str, Callable[[House, str], Any]] = {
+    "shell: chat": lambda h, name: h.shell("chat", str(h.path), f"avoid {name}", "--yes"),
+    "page: a chat button": lambda h, name: h.post(
+        "/api/plans/one/actions", {"operation": "avoid", "place": name, "summary": ""}
+    ),
+    "tool: edit_plan": lambda h, name: h.tool(
+        "edit_plan", plan_path=str(h.path), operation="avoid", place=name
+    ),
+}
+
+
+def _brought(house: House, *, area: bool = False) -> Plan:
+    """The stored plan as one of the runner's own line, with nothing to stay off, or an area far
+    from it that it is clear of."""
+    from longrun.core.plan.refresh import checked_for_request
+
+    plan = house.plan()
+    ring = [[0, 0], [0.001, 0], [0.001, 0.001], [0, 0]]
+    far = {
+        "type": "Feature",
+        "id": "avoid-0",
+        "properties": {},
+        "geometry": {"type": "Polygon", "coordinates": [ring]},
+    }
+    asked = plan.request.model_copy(
+        update={
+            "mode": "repair",
+            "start": None,
+            "end": None,
+            "avoid_names": [],
+            "avoid_polygons": [far] if area else [],
+        }
+    )
+    told = [w for w in plan.warnings if "Main Street" not in w]
+    plan = plan.model_copy(update={"request": asked, "warnings": told})
+    plan = checked_for_request(plan)
+    house.path.write_text(plan.model_dump_json(), encoding="utf-8")
+    return plan
+
+
+def _thirteen(plan: Plan) -> Any:
+    assert plan.verify is not None
+    return next((check for check in plan.verify.results if check.number == 13), None)
+
+
+@pytest.mark.parametrize("door", AVOIDS)
+def test_a_street_to_avoid_is_kept_on_the_runners_own_line_for_its_next_repair(
+    house: House, door: str
+) -> None:
+    was = _brought(house, area=True)
+    assert _thirteen(was).status == "passed"
+    AVOIDS[door](house, "Main Street")
+    kept = house.plan()
+    assert kept.request.avoid_names == ["Main Street"] and kept.route == was.route
+    assert not _Router.asked, "nothing is repaired until the runner asks for it"
+    # Looked for on the line there is, which is along it: the earlier pass was of the area.
+    assert (
+        _thirteen(kept).status == "failed" and "along Main Street" in _thirteen(kept).offenders[0]
+    )
+    assert any("run along Main Street, which you asked to avoid" in w for w in kept.warnings)
+
+    out = house.root / "new"
+    house.shell("repair", str(house.path), "--rounds", "1", "--out", str(out))
+    assert _Router.asked and all(
+        any((a["properties"] or {}).get("asked") == "Main Street" for a in areas)
+        for areas in _Router.asked
+    )
+
+
+def test_a_street_kept_for_the_next_repair_says_the_line_has_not_moved(house: House) -> None:
+    _brought(house)
+    said = " ".join(house.shell("chat", str(house.path), "avoid Main Street").split())
+    assert "The line is yours, so the next repair takes it off that ground: Repair on" in said
+    assert house.plan().request.avoid_names == [], "a message changes nothing"
+    done = house.tool(
+        "edit_plan", plan_path=str(house.path), operation="avoid", place="Main Street"
+    )
+    [note] = done["events"]
+    assert "The line has not moved: " in note and "longrun repair" in note
+    assert "of this route run along Main Street" in note
+
+
+def test_a_street_that_is_not_there_is_not_kept(house: House) -> None:
+    _brought(house)
+    before = house.path.read_text(encoding="utf-8")
+    edit = build_server(ToolSettings.from_env())._tool_manager.get_tool("edit_plan").fn
+    refused = edit(plan_path=str(house.path), operation="avoid", place="Elm Street")
+    assert refused["checked"] is False and "no street called Elm Street" in refused["reason"]
+    assert house.path.read_text(encoding="utf-8") == before
+
+
+def test_a_place_to_avoid_is_kept_as_its_ground_which_a_repair_goes_round(
+    house: House, geocoder: None
+) -> None:
+    """By its name a repair looks for a street, finds none and moves nothing, and check 13 was
+    passed for a line through the middle of it."""
+    was = _brought(house)
+    for _ in range(2):  # said twice, it is there once
+        AVOIDS["tool: edit_plan"](house, "The Middle")
+    kept = house.plan()
+    assert kept.route == was.route and not _Router.asked
+    assert kept.request.avoid_names == [] and len(kept.request.avoid_polygons) == 1
+    assert "in an area to avoid" in _thirteen(kept).offenders[0]
+    assert "The Middle, San Francisco" in str(_looked_up(kept))
+
+
+def test_a_name_no_one_has_looked_for_is_not_passed_by_an_earlier_check(house: House) -> None:
+    """An edit of the request reads no map. The pass that was there is of what was asked then."""
+    from longrun.agent.edits import edit_request, with_request
+    from longrun.core.plan.edits import lock_range
+
+    def ask(*names: str) -> Any:
+        def change(plan: Plan) -> tuple[Plan, str]:
+            return with_request(plan, avoid_names=list(names)), "asked"
+
+        return _thirteen(edit_request(house.path, change, print))
+
+    def lock() -> Any:
+        def change(plan: Plan) -> tuple[Plan, str]:
+            return with_request(plan, locked=lock_range([], 0.0, 100.0)), "locked"
+
+        return _thirteen(edit_request(house.path, change, print))
+
+    _brought(house, area=True)
+    assert lock().status == "passed"
+    unread = "nobody has looked for Main Street on this line"
+    # The second edit changes nothing about the name, and may not pass it either.
+    for check in (ask("Main Street"), lock()):
+        assert (check.status, check.detail) == ("skipped", unread)
+    # Looked for, it is answered; and that answer is of no other name.
+    house.tool("refresh_plan", plan_path=str(house.path), write=True)
+    assert _thirteen(house.plan()).status == "failed"
+
+    _brought(house)
+    AVOIDS["tool: edit_plan"](house, "Main Street")
+    plan = house.plan()
+    assert plan.verify is not None
+    clear = _thirteen(plan).model_copy(update={"status": "passed", "offenders": []})
+    rest = [check for check in plan.verify.results if check.number != 13]
+    verify = plan.verify.model_copy(update={"results": [*rest, clear]})
+    house.path.write_text(plan.model_copy(update={"verify": verify}).model_dump_json())
+    assert lock().status == "passed", "it was looked for, and the line has not moved"
+    check = ask("Main Street", "Elm Street")
+    assert (check.status, check.detail) == (
+        "skipped",
+        "nobody has looked for Elm Street on this line",
+    )
+
+
 def test_the_lines_past_a_stretch_are_scored_in_one_context_with_a_clock_each(
     house: House, monkeypatch: pytest.MonkeyPatch
 ) -> None:

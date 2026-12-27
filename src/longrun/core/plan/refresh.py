@@ -50,6 +50,7 @@ from longrun.core.plan.avoided import (
     THROUGH_SAID,
     along_avoided,
     marked_against,
+    names_noted,
     on_the_line,
     readings,
     said_of_drawing,
@@ -459,7 +460,7 @@ def rescore_plan(
         only = affected_scorers(stored, start_at=start_at) | set(due)
         route = None
         if not only:
-            again = stored if policy is None else _said_of(stored, policy, ctx.layers)
+            again = stored if policy is None else with_names(stored, policy, ctx.layers)
             again = checked_for_request(again)
             return Refreshed(plan=again, delta=_unmoved(stored, again))
     edited = route is not None
@@ -679,7 +680,8 @@ def checked_for_request(plan: Plan) -> Plan:
     if plan.verify is None:
         return plan
     again = again_for_request(plan.verify, plan.route, plan.request, plan.etas)
-    checked = with_avoided_check(again, plan.route, plan.request, None)
+    noted = names_noted(plan.request.avoid_names, [*plan.manifest.degradation, *plan.warnings])
+    checked = with_avoided_check(again, plan.route, plan.request, None, looked_for=noted)
     if checked is None or all(c.number != 13 for c in checked.failures):
         plan.warnings[:] = [t for t in plan.warnings if not t.startswith(STILL_THERE_SAID)]
     return with_failed_checks(plan.model_copy(update={"verify": checked}))
@@ -706,19 +708,25 @@ def _of_a_name(text: str) -> bool:
     return text.lower().startswith(AVOID_SAID) or "avoid-by-name" in text
 
 
-def _said_of(stored: Plan, policy: RoutingPolicy, layers: LayerStore) -> Plan:
+def with_names(
+    stored: Plan, policy: RoutingPolicy, layers: LayerStore, *, drawn: bool = True
+) -> Plan:
     """`stored`, whose line came back the same, with what that drawing says of avoided streets.
 
     A street named since the plan was made may not be in the line's way, or may have had to be
     opened, and nothing else on the plan would say which.
+
+    Not `drawn` is a line nobody asked the router about, only the map about the names: what its
+    own drawing said of it holds.
     """
+    of_a_drawing = (OPENED_SAID, COST_SAID, *_HELD_SAID) if drawn else ()
     names, read = stored.request.avoid_names, readings(policy)
     was = along_avoided(stored.route, names, layers, stored.avoid_read)
     before = along_avoided(stored.route, names, layers, read)
     kept = [
         line
         for line in stored.warnings
-        if not line.startswith((OPENED_SAID, COST_SAID, READ_AS_SAID, *_HELD_SAID))
+        if not line.startswith((READ_AS_SAID, *of_a_drawing))
         and not _of_a_name(line)
         and line not in (*was, *before)
     ]
@@ -775,6 +783,7 @@ __all__ = [
     "RefreshDelta",
     "affected_scorers",
     "checked_for_request",
+    "with_names",
     "line_moved",
     "rescore_plan",
     "standing",

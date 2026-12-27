@@ -47,10 +47,25 @@ Three things are not as in a re-route:
   over it 21 s. The lock stayed.
 * A repair also goes on improving what is flagged, and may lengthen a run without a target by 10 % each time it is
   pressed, as the command does. The version before it is there to compare with.
-* The chat stores a via for such a line, and on the page the repair follows it too. "Avoid" by name is still
-  refused in the chat, with the two ways to have it.
+* The chat stores a via for such a line, and on the page the repair follows it too. So it does a street to avoid
+  (below).
+
+### "Avoid Van Buren Street" is kept as a via is
+
+The chat refused it at first, and gave two other ways to have it. Now the name is kept on the plan for
+its next repair, by `longrun chat`, the page and MCP's `edit_plan` alike. The page follows it with the repair.
+
+* **The line does not move, and the answer says so**, with how many metres of it are along the street and what moves
+  it. A repair needs a router and may lengthen the run, so nobody gets one for having said a name.
+* **The name is looked up when it is stored**, on the plan's own map, as a re-route looks it up. One that is no street
+  here is refused with the nearest names, and the plan is as it was.
+* **The line is held to it at once.** Check 13 fails where the line is on the street. What an earlier check passed
+  is no answer about a name that came later: an edit that reads no map leaves the check "not made" for a name without a
+  note of its look-up on the plan.
+* **A place is kept as its ground**, like an area drawn round it. By name a repair looks for a street. Given a park's
+  name it moved nothing, and check 13 passed a line through the middle of it.
 
 ## What would make us revisit it
 
 A runner who drags a point and is surprised that another stretch moved as well. The repair would then need a way to
-do only what was asked. Or an `avoid_names` for a line that was brought, from the page.
+do only what was asked.
