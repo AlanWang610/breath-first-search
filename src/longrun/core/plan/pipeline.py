@@ -385,8 +385,14 @@ def merge_waypoints(results: list[ScorerResult]) -> list[PlanWaypoint]:
         )
 
     hours = next((r for r in results if r.name == "resupply_schedule"), None)
-    # Of a pass that asked. With no hour, or an old answer, nobody knows what is shut.
-    asked = hours is not None and bool(hours.measurements) and not hours.kept
+    along = next((r for r in results if r.name == "services_along"), None)
+    # Of a pass that asked, or of the one both are kept from. With no hour, or an old answer
+    # beside a new list, nobody knows what is shut.
+    asked = (
+        hours is not None
+        and bool(hours.measurements)
+        and (not hours.kept or (along is not None and along.kept))
+    )
     open_then = {key_of(each) for each in hours.waypoints} if hours is not None else set()
     for result in results:
         for waypoint in result.waypoints:

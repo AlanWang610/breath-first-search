@@ -138,3 +138,20 @@ def test_a_scorer_that_found_nothing_contributes_nothing() -> None:
     """An `unavailable` scorer must not fabricate a waypoint - `boston-winter` returns
     `unavailable` from three of the six that emit them."""
     assert merge_waypoints([ScorerResult(name="services_along")]) == []
+
+
+def test_what_is_shut_is_left_out_by_whoever_asked_the_hour_of_the_same_list() -> None:
+    from datetime import datetime
+
+    from longrun.core.models.measurement import SegmentMeasurement
+
+    along = ScorerResult(name="services_along", waypoints=[_waypoint(scorer="services_along")])
+    hours = ScorerResult(
+        name="resupply_schedule",
+        measurements=[SegmentMeasurement(segment_id="route", values={}, confidence=1.0)],
+    )
+    old = {"carried_from": datetime(2027, 1, 23, 7, 0), "not_renewed": "the map did not answer"}
+    kept_along, kept_hours = (r.model_copy(update=old) for r in (along, hours))
+    assert merge_waypoints([along, hours]) == merge_waypoints([kept_along, kept_hours]) == []
+    # Nobody asked, or it was asked of another list.
+    assert len(merge_waypoints([along])) == len(merge_waypoints([along, kept_hours])) == 1
