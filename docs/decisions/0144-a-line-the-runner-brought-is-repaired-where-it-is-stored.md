@@ -64,6 +64,8 @@ its next repair, by `longrun chat`, the page and MCP's `edit_plan` alike. The pa
   note of its look-up on the plan.
 * **A place is kept as its ground**, like an area drawn round it. By name a repair looks for a street. Given a park's
   name it moved nothing, and check 13 passed a line through the middle of it.
+  So is one named to `repair --avoid-name`, to a new plan or to a tool, and one a stored plan still has by name:
+  every line that is drawn or repaired turns it into its ground first (`with_places`).
 
 ## What would make us revisit it
 

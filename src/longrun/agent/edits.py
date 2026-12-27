@@ -196,6 +196,8 @@ def reroute(
                 if text := not_honoured(name, pad.policy):
                     raise NotAnEdit(f"{text}; the plan was left as it was")
             line = redraw(pad, checked, ctx=ctx)
+            # A place it named is an area now, for the next line to be held to.
+            stored = stored.model_copy(update={"request": pad.request})
     if (settled := checked.settled(drawn)) != drawn:
         report(f"drawn with {settled.text}")
         stored = _drawn_by(stored, settled)

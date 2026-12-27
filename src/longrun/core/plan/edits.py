@@ -215,7 +215,9 @@ def relocate_locks(
                 "The rest is still locked"
             )
         elif len(parts) > 1:
-            where = " and ".join(f"{part.was_m[1]:.0f} m" for part in parts[:-1])
+            where = " and ".join(f"{part.was_m[1]:.0f} m" for part in parts[:-1][:_NAMED])
+            if len(parts) - 1 > _NAMED:
+                where += f" and {len(parts) - 1 - _NAMED} more places"
             lost.append(
                 f"{which} whole: the new line goes off it at {where} and comes back. "
                 "Both sides are still locked"
@@ -878,15 +880,16 @@ def carrier(plan: Plan, ctx: ScorerContext | None = None) -> Scratchpad:
     that names any and no context gets a policy whose notes say they are not honoured, where it
     used to get a line drawn down the street the runner had asked to stay off.
     """
-    from longrun.core.plan.avoided import policy_for
+    from longrun.core.plan.avoided import policy_for, with_places
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.core.routing.custom_model import costing, drawn_with
 
     drawn = plan.manifest.drawn_with or drawn_with(None)
     policy = policy_for(plan.request, costing(drawn, plan.profile), ctx, plan.route)
+    request, policy = with_places(plan.request, policy)
     return Scratchpad(
         plan_id=plan.id,
-        request=plan.request,
+        request=request,
         route=plan.route,
         profile=plan.profile,
         policy=policy,

@@ -80,6 +80,7 @@ from longrun.core.plan.avoided import (
     still_there,
     through_areas,
     with_avoided_check,
+    with_places,
 )
 from longrun.core.plan.buildings import through_buildings
 from longrun.core.plan.by_point import (
@@ -913,7 +914,7 @@ def _fresh(
     # On the manifest, which the scratchpad persists, so an edit in another process reports
     # the vector the plan was drawn with rather than whatever the profile holds now.
     manifest.drawn_with = drawn_with
-    policy = policy_for(request, custom_model, ctx, route)
+    request, policy = with_places(request, policy_for(request, custom_model, ctx, route))
     return Scratchpad(
         plan_id=plan_id,
         job_id=uuid.uuid4().hex[:12],

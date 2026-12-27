@@ -126,6 +126,38 @@ def policy_for(
     )
 
 
+def with_places(request: PlanRequest, policy: RoutingPolicy) -> tuple[PlanRequest, RoutingPolicy]:
+    """The two of them with each name that is a place's, and no street's, kept as its ground.
+
+    By name only a street is looked for on a line, so a repair left one in the park it was to stay
+    out of and check 13 passed it. The ground is what a line can be held to, and it is there for
+    the next repair and the next refresh, when nobody looks the name up again.
+    """
+    found = [(area, area.get("properties") or {}) for area in policy.avoid_polygons]
+    places = [
+        (area, of)
+        for area, of in found[len(request.avoid_polygons) :]
+        if "asked" in of and "street" not in of
+    ]
+    if not places:
+        return request, policy
+    named = {of["asked"] for _, of in places}
+    areas = list(request.avoid_polygons)
+    shapes = [area.get("geometry", area) for area in areas]
+    for area, _ in places:
+        if area["geometry"] not in shapes:
+            areas.append({**area, "id": f"avoid-{len(areas)}"})
+    streets = [area for area, of in found if "street" in of]
+    asked = {
+        "avoid_names": [name for name in request.avoid_names if name not in named],
+        "avoid_polygons": areas,
+    }
+    return (
+        request.model_copy(update=asked),
+        policy.model_copy(update={"avoid_polygons": [*areas, *streets]}),
+    )
+
+
 def _parted(notes: Sequence[str]) -> tuple[list[str], list[str]]:
     """What became of each name, and which of them were read as another."""
     return (
@@ -322,7 +354,10 @@ def price_avoiding(
     """
     request = pad.request
     asked = {(a.get("properties") or {}).get("asked") for a in pad.policy.avoid_polygons}
-    names = [name for name in request.avoid_names if name in asked]
+    # A place that was named is an area by now (`with_places`), and one drawn has no name.
+    drawn = [a for a in request.avoid_polygons if not (a.get("properties") or {}).get("asked")]
+    places = [a["properties"]["asked"] for a in request.avoid_polygons if a not in drawn]
+    names = [*(name for name in request.avoid_names if name in asked), *places]
     if not names or request.target_distance_km or request.start is None or request.end is None:
         return
     # Under the wrapper that checks hills: the line this is held against is already drawn.
@@ -330,7 +365,7 @@ def price_avoiding(
     try:
         without = plain.route(
             list(through or [request.start, *request.via, request.end]),
-            avoid_polygons=list(request.avoid_polygons) or None,
+            avoid_polygons=drawn or None,
             custom_model=pad.policy.costing(),
         )
     except (RoutingError, BudgetExceeded):
@@ -716,6 +751,7 @@ __all__ = [
     "open_if_shut",
     "policy_for",
     "price_avoiding",
+    "with_places",
     "reach_m",
     "readings",
     "said_of_drawing",

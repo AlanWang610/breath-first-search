@@ -37,6 +37,7 @@ from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import Plan
+from longrun.core.plan.avoided import through_areas
 from longrun.core.plan.unverified import unverified_in
 from longrun.core.preferences import remarks
 from longrun.core.routing.base import NoRouteError
@@ -720,6 +721,33 @@ def test_a_place_to_avoid_is_kept_as_its_ground_which_a_repair_goes_round(
     assert kept.request.avoid_names == [] and len(kept.request.avoid_polygons) == 2
     assert "in an area to avoid" in _thirteen(kept).offenders[0]
     assert "The Middle, San Francisco" in str(_looked_up(kept))
+
+
+@pytest.mark.parametrize("door", ["shell", "tool", "stored"])
+def test_a_repair_takes_the_line_off_a_place_it_is_to_avoid_by_name(
+    house: House, geocoder: None, monkeypatch: pytest.MonkeyPatch, door: str
+) -> None:
+    """It was looked for among the streets of the line: a run through a park it was to stay out of
+    was left there, and check 13 passed it. "stored" is a plan that has the name from before."""
+    monkeypatch.setattr(_Router, "aside", 0.0004)
+    was, out = _brought(house), house.root / "new"
+    if door == "tool":
+        house.tool("repair", gpx_path=str(house.path), avoid_names=["The Middle"], out_dir=str(out))
+    else:
+        if door == "stored":
+            asked = was.request.model_copy(update={"avoid_names": ["The Middle"]})
+            house.path.write_text(was.model_copy(update={"request": asked}).model_dump_json())
+        name = ["--avoid-name", "The Middle"] if door == "shell" else []
+        house.shell("repair", str(house.path), "--out", str(out), *name)
+    plan = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+    assert plan.request.avoid_names == []
+    [area] = plan.request.avoid_polygons
+    assert area["properties"]["asked"] == "The Middle"
+    assert plan.attempts[0].scorer == "avoided" and plan.route.points != was.route.points
+    # The one street there is here leads through it, and that is told of what is left.
+    check, inside = _thirteen(plan), through_areas(plan.route, [area])
+    assert (check.status == "passed") is (inside == [])
+    assert set(inside) <= set(plan.warnings)
 
 
 def test_a_name_no_one_has_looked_for_is_not_passed_by_an_earlier_check(house: House) -> None:

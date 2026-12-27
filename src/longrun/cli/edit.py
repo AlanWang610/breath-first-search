@@ -433,6 +433,8 @@ def reroute_command(
                 # whatever areas the request has grown since.
                 pad = carrier(plan, ctx)
                 line = redraw(pad, checked, ctx=ctx)
+                # A place it named is an area now, for the next line to be held to.
+                plan = plan.model_copy(update={"request": pad.request})
         except (RouterUnavailable, NoRouteError, NotAnEdit) as exc:
             if not isinstance(exc, NotAnEdit):
                 explain(exc, chosen)
