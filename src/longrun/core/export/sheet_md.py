@@ -1201,6 +1201,11 @@ def _air_quality_lines(plan: Plan) -> list[str]:
 _SERVED = {"True": "running", "False": "none"}
 
 
+#: What the table has for a start that meets nothing shut. Not that nothing is: a gate whose hours
+#: are not on the map is not known of.
+NOTHING_SHUT = "nothing known of"
+
+
 def _start_time_section(plan: Plan) -> list[str]:
     """Scope 9's start-time table.
 
@@ -1248,6 +1253,8 @@ def _start_time_section(plan: Plan) -> list[str]:
         ]
     limited = plan.request.time_constraints.any and bool(plan.etas)
     broken = _limits_broken(plan, [str(row.values["start"]) for row in rows]) if limited else {}
+    # Only where some start meets something shut (ADR 0152).
+    shut = any("on_arrival" in row.values for row in rows)
     out = [
         "## If you started at a different time",
         "",
@@ -1257,9 +1264,11 @@ def _start_time_section(plan: Plan) -> list[str]:
         else f"Within the window you gave, {window.earliest:%H:%M} to {window.latest:%H:%M}.",
         *([f"You asked to {_limits_said(plan)}."] if limited else []),
         "",
-        "| Start | Finish | Sunlit | Dark min | Peak WBGT | Food, water not shut | "
-        f"Transit within {HORIZON_MIN // 60} h |" + (" Your time limits |" if limited else ""),
-        "|---|---|---|---|---|---|---|" + ("---|" if limited else ""),
+        "| Start | Finish | Sunlit | Dark min | Peak WBGT | Water, food, toilets not shut | "
+        f"Transit within {HORIZON_MIN // 60} h |"
+        + (" Shut when you get there |" if shut else "")
+        + (" Your time limits |" if limited else ""),
+        "|---|---|---|---|---|---|---|" + "---|" * (shut + limited),
     ]
     requested = plan.etas[0].strftime("%H:%M") if plan.etas else None
     for row in rows:
@@ -1278,6 +1287,7 @@ def _start_time_section(plan: Plan) -> list[str]:
             f"{_num('sunlit_fraction', '.0f', 100.0)}% | {_num('dark_minutes', '.0f')} | "
             f"{_num('peak_wbgt_c', '.1f')} | {_num('water_open', '.0f')} | "
             f"{_SERVED.get(str(values.get('finish_served')), '-')} |"
+            + (f" {values.get('on_arrival') or NOTHING_SHUT} |" if shut else "")
             + (f" {broken.get(start) or 'kept'} |" if limited else "")
         )
 
@@ -1339,7 +1349,9 @@ def _best_starts(plan: Plan, rows: Sequence[dict[str, Any]], broken: Collection[
             kept = [r for r in rows if r["start"] not in broken and r.get(axis) is not None]
             best = min(kept, key=lambda r: float(r[axis]))["start"] if kept else None
         if best:
-            hints.append(f"{word} {best}")
+            row = next((r for r in rows if r["start"] == best), {})
+            meets = f" ({row['on_arrival']})" if row.get("on_arrival") else ""
+            hints.append(f"{word} {best}{meets}")
     return hints
 
 
