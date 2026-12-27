@@ -1126,3 +1126,63 @@ def test_a_stored_plans_markers_are_not_asked_for_another_hour(
     assert markers(str(path), "1km")["markers"][0]["eta"].startswith("2026-09-12T07")
     refused = markers(str(path), "1km", date="2026-09-13", start="16:00")
     assert refused["checked"] is False and "refresh_plan" in refused["reason"]
+
+
+def test_a_gpx_is_timed_by_every_tool_as_a_plan_of_it_is(tmp_path: Path) -> None:
+    """Scope 7.3: every tool takes its times from the pacing model, and 6.2 and 12: with what they
+    rest on. The markers had no signals and no dirt in them, urgent care no dirt."""
+    import asyncio
+
+    import geopandas as gpd
+    from shapely.geometry import LineString, Point
+    from typer.testing import CliRunner
+
+    from longrun.cli.main import app
+    from longrun.core.models.plan import Plan
+    from longrun.tools.base import ToolSettings
+    from longrun.tools.server import build_server
+
+    def layer(file: str, geometry: list[Any], **columns: list[Any]) -> None:
+        frame = gpd.GeoDataFrame(columns, geometry=geometry, crs="EPSG:4326")
+        frame.to_file(tmp_path / f"{file}.geojson", driver="GeoJSON")
+
+    lats = [38.0 + i * 0.0005 for i in range(61)]
+    ways = [LineString([(-94.5, a), (-94.5, b)]) for a, b in ((38.0, 38.01), (38.01, 38.03))]
+    tags = {"highway": ["track", "residential"], "surface": ["dirt", "asphalt"]}
+    layer("ways", ways, way_id=[1, 2], **tags)
+    layer("nodes", [Point(-94.5, 38.015)], kind=["traffic_signals"])
+    layer("amenities", [Point(-94.5, 38.001)], kind=["toilets"])
+    layer("places", [Point(-94.499, 38.0275)], kind=["urgent_care"], name=["Clinic"])
+    gpx = tmp_path / "line.gpx"
+    line = "".join(f'<trkpt lat="{lat}" lon="-94.5"/>' for lat in lats)
+    gpx.write_text(f'<gpx version="1.1"><trk><trkseg>{line}</trkseg></trk></gpx>', encoding="utf-8")
+
+    asked = ["repair", str(gpx), "--score-only", "--date", "2026-03-15", "--start", "09:00"]
+    asked += ["--fixtures", str(tmp_path), "--out", str(tmp_path / "out")]
+    done = CliRunner().invoke(app, asked)
+    assert done.exit_code == 0, done.output
+    stored = tmp_path / "out" / "plan.json"
+    plan = Plan.model_validate_json(stored.read_text(encoding="utf-8"))
+    assert any("1 signal" in said for said in plan.pacing_caveats)
+
+    server = build_server(ToolSettings(root=tmp_path, offline=True))
+
+    def call(name: str, **given: Any) -> dict[str, Any]:
+        found: dict[str, Any] = asyncio.run(server.call_tool(name, given)).structured_content
+        return found
+
+    when = {"date": "2026-03-15", "start": "09:00"}
+    of_plan = call("distance_markers", path=str(stored), interval="1km")
+    assert len(of_plan["markers"]) == 3 and of_plan["caveats"] == plan.pacing_caveats
+    assert call("distance_markers", path=str(gpx), interval="1km", **when) == of_plan
+    assert call("distance_markers", path=str(gpx))["caveats"] == [], "no times, so nothing of them"
+
+    paced = call("pacing_model", gpx_path=str(gpx), **when)
+    assert (paced["finish"], paced["caveats"]) == (plan.etas[-1].isoformat(), plan.pacing_caveats)
+
+    beside = call("services_along", gpx_path=str(gpx), types=["medical"], **when)
+    [clinic] = [w for w in plan.waypoints if w.kind == "medical"]
+    assert clinic.eta is not None
+    assert [w["eta"] for w in beside["waypoints"]] == [clinic.eta.isoformat()]
+    assert beside["caveats"] == plan.pacing_caveats
+    assert "caveats" not in call("services_along", gpx_path=str(gpx), types=["medical"])

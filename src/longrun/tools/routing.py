@@ -266,19 +266,12 @@ def register(server: Any, settings: ToolSettings) -> None:
 
     @server.tool(name="pacing_model", description="Scope 7.3: ETAs along the route.")
     def pacing_model(gpx_path: str, date: str, start: str | None = None) -> dict[str, Any]:
-        from longrun.core.geo.dem import sample_elevation
-        from longrun.core.geo.segments import segment_route
-        from longrun.core.pacing.on_route import pace_route
-        from longrun.core.plan.pipeline import match_ways
-        from longrun.tools.base import scoring_context
+        from longrun.tools.base import paced, scoring_context
 
         route = read_route(gpx_path)
         start_at = start_of(date, start)
         with scoring_context(settings, route, start_at) as ctx:
-            elevations = sample_elevation(route, ctx.rasters)
-            match = match_ways(route, ctx)
-            segments = segment_route(route, way_ids=match.way_ids if match else None)
-            etas = pace_route(route, segments, ctx, start_at, elevations)
+            etas = paced(route, ctx, start_at)
         return {
             "start": etas.etas[0].isoformat() if etas.etas else None,
             "finish": etas.etas[-1].isoformat() if etas.etas else None,

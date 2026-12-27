@@ -32,6 +32,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import LatLon, Route, RoutePoint, Segment
     from longrun.core.models.measurement import ScorerResult
     from longrun.core.models.request import TimeWindow
+    from longrun.core.pacing.model import ETAVector
     from longrun.regions.routers import Resolved
 
 
@@ -182,6 +183,22 @@ def scoring_context(
         yield ctx
 
 
+def paced(route: Route, ctx: ScorerContext, start_at: datetime) -> ETAVector:
+    """When the run gets to each point of a GPX, as a plan of the same line has it.
+
+    Matched to its ways first: the surface, and which signals are the runner's to wait at, are
+    read by way, and without them the same line had another finish.
+    """
+    from longrun.core.geo.dem import sample_elevation
+    from longrun.core.geo.segments import segment_route
+    from longrun.core.pacing.on_route import pace_route
+    from longrun.core.plan.pipeline import match_ways
+
+    match = match_ways(route, ctx)
+    segments = segment_route(route, way_ids=match.way_ids if match else None)
+    return pace_route(route, segments, ctx, start_at, sample_elevation(route, ctx.rasters))
+
+
 def _profile() -> Any:
     from longrun.core.preferences.remarks import profile_in_use
 
@@ -325,6 +342,7 @@ def unavailable(name: str, reason: str, *, blocked_on: Blocker | None = None) ->
 __all__ = [
     "Blocker",
     "ToolSettings",
+    "paced",
     "read_route",
     "reporting",
     "register_scorers",

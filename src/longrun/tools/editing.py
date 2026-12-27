@@ -19,6 +19,7 @@ from longrun.core.plan.versions import store_plan
 from longrun.core.plan.whole import unwritable
 from longrun.tools.base import (
     ToolSettings,
+    paced,
     read_route,
     reporting,
     scoring_context,
@@ -175,7 +176,10 @@ def register(server: Any, settings: ToolSettings) -> None:
 
     @server.tool(
         name="distance_markers",
-        description="Scope 7.8: a waypoint every N km or miles, with its ETA.",
+        description=(
+            "Scope 7.8: a waypoint every N km or miles, with its ETA. `caveats` is what the times "
+            "rest on."
+        ),
     )
     def distance_markers(
         path: str, interval: str = "5km", date: str | None = None, start: str | None = None
@@ -196,7 +200,9 @@ def register(server: Any, settings: ToolSettings) -> None:
         except (OSError, ValueError) as exc:
             return unavailable("distance_markers", str(exc))
         route = _route_of(source)
-        etas = source.etas if isinstance(source, Plan) else []
+        etas, caveats = (
+            (source.etas, source.pacing_caveats) if isinstance(source, Plan) else ([], [])
+        )
         if etas and (date or start):
             return unavailable(
                 "distance_markers",
@@ -206,16 +212,10 @@ def register(server: Any, settings: ToolSettings) -> None:
         if start and not date:
             return unavailable("distance_markers", "give a date with `start`: times need both")
         if not etas and date is not None:
-            from longrun.core.geo.dem import sample_elevation
-            from longrun.core.pacing.model import pacing_model
-
-            with scoring_context(settings, route, start_of(date, start)) as ctx:
-                etas = pacing_model(
-                    route,
-                    start_of(date, start),
-                    curves=ctx.profile.pacing.value,
-                    elevations=sample_elevation(route, ctx.rasters),
-                ).etas
+            start_at = start_of(date, start)
+            with scoring_context(settings, route, start_at) as ctx:
+                times = paced(route, ctx, start_at)
+            etas, caveats = times.etas, times.caveats
         return {
             "interval": interval,
             "markers": [
@@ -228,6 +228,7 @@ def register(server: Any, settings: ToolSettings) -> None:
                 }
                 for m in (markers_along(route, etas, every) if every else [])
             ],
+            "caveats": list(caveats),
         }
 
     @server.tool(

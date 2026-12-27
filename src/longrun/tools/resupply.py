@@ -11,6 +11,7 @@ from typing import Any
 
 from longrun.tools.base import (
     ToolSettings,
+    paced,
     read_route,
     register_scorers,
     scoring_context,
@@ -37,9 +38,7 @@ def services(
     the run passes it, and one that is shut then is named only as shut. Without one no hours are
     read, and those of the rest are `resupply_schedule`'s in either case.
     """
-    from longrun.core.geo.dem import sample_elevation
     from longrun.core.geo.segments import segment_route
-    from longrun.core.pacing.on_route import pace_route
     from longrun.core.scorers.services import DEFAULT_BUFFER_M, SERVICE_CATEGORIES, services_along
     from longrun.runtime import today_at
 
@@ -56,21 +55,20 @@ def services(
     start_at = start_of(day or today_at(route.points[0]).isoformat(), start)
     with scoring_context(settings, route, start_at) as ctx:
         segments = segment_route(route)
-        etas = None
-        if start:
-            heights = sample_elevation(route, ctx.rasters)
-            etas = pace_route(route, segments, ctx, start_at, heights).etas
+        times = paced(route, ctx, start_at) if start else None
         result = services_along(
             route,
             segments,
             ctx,
-            etas,
+            times.etas if times else None,
             buffer_m=reach,
             types={category for category in SERVICE_CATEGORIES if category in types}
             if types
             else None,
         )
     answer = dict(result.model_dump(mode="json"))
+    if times:
+        answer["caveats"] = list(times.caveats)
     return answer | ({"notes": list(notes)} if (notes := ctx.budget.degradation) else {})
 
 
