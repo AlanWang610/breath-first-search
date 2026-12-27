@@ -6,9 +6,13 @@ meet measurements. ADR 0033 left it open - "nobody has asked for it yet" - and t
 scope is the asking (ADR 0069).
 
 Ordered as scope 8.4 orders everything: hours clear of a flood or red-flag warning before any
-that is not, then a broken time limit and hard heat, then soft heat, then darkness and services,
-then the runner's own sign on sun. The planner never asks (ADR 0067), so the hour is taken and
-the sheet says which and why.
+that is not, then a broken time limit, a closure that fails the plan and ground under the tide, then
+hard heat and a hard dry gap, then a gate or a park that is shut, then soft heat, then darkness and
+services, then the runner's own sign on sun. The planner never asks (ADR 0067), so the hour is taken
+and the sheet says which and why.
+
+A shut gate is in the comfort tier and yet before soft heat: it is there because the clock can open
+it (ADR 0013), and here is where the clock is chosen (ADR 0152).
 
 Where nobody has forecast the day, heat used to tie and the count of open shops settled it: a
 50 km loop in July was given ten in the morning. The sun is known for any day, so there it takes
@@ -17,7 +21,7 @@ the forecast's place, ahead of the shops, and the reason says that it did (ADR 0
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime, time, timedelta
 from math import ceil
 from typing import Any
@@ -71,36 +75,34 @@ def choose_start(
         row for row in rows if not _is_warned(moment_of(row, etas[0], window), duration, warned)
     ]
     all_warned = not clear
-    # After the warned hours are gone: measured beside one of those, a clear hour that lacks a
-    # reading would be set aside for it.
-    rows = _measured_alike(clear or rows, f"{etas[0]:%H:%M}")
-    unforecast = all(row.get("peak_wbgt_c") is None for row in rows)
+    every, unwarned = rows, clear or rows
 
-    def first(remarks: bool) -> tuple[tuple[float, ...], dict[str, Any]]:
-        return min(
-            (
-                (
-                    _key(
-                        row,
-                        moment_of(row, etas[0], window),
-                        duration,
-                        profile,
-                        constraints,
-                        place,
-                        remarks,
-                        unforecast,
-                    ),
-                    row,
-                )
-                for row in rows
-            ),
-            key=lambda pair: pair[0],
-        )
+    def late(row: dict[str, Any]) -> int:
+        return _late_min(row, moment_of(row, etas[0], window), duration, constraints, place)
 
-    key, best = first(remarks=True)
+    def settle(
+        remarks: bool = True, shut: bool = True
+    ) -> tuple[tuple[float, ...], dict[str, Any], bool]:
+        """The best hour, its key, and whether it had to be chosen with no forecast."""
+        # What is of the safety tier first. An hour is measured beside those that are left: beside
+        # one out in a warning or on a closed road, a clear one that lacks a reading would be set
+        # aside for it.
+        safest = min((late(row), *_unsafe(row, shut)) for row in unwarned)
+        left = [row for row in unwarned if (late(row), *_unsafe(row, shut)) == safest]
+        alike = _measured_alike(left, f"{etas[0]:%H:%M}")
+        unforecast = all(row.get("peak_wbgt_c") is None for row in alike)
+
+        def key_of(row: dict[str, Any]) -> tuple[float, ...]:
+            at = moment_of(row, etas[0], window)
+            return (late(row), *_key(row, at, profile, remarks, unforecast, shut))
+
+        best = min(alike, key=key_of)
+        return key_of(best), best, unforecast
+
+    key, best, unforecast = settle()
     start = moment_of(best, etas[0], window)
     reason = _why(best, key, constraints, unforecast)
-    if best.get("finish_served") and any(row.get("finish_served") is False for row in rows):
+    if best.get("finish_served") and any(row.get("finish_served") is False for row in unwarned):
         reason += (
             f", a departure within {HORIZON_MIN // 60} h of the finish, which not every start has"
         )
@@ -108,7 +110,9 @@ def choose_start(
         reason += ", and a weather warning is in force at every start in the window"
     elif len(clear) < considered:
         reason += ", clear of the weather warning that other starts would be out in"
-    if best is not (beaten := first(remarks=False)[1]):
+    if any(map(_meets_shut, every)):
+        reason += _about_shut(best, every, unwarned, settle(shut=False)[1], late)
+    if best is not (beaten := settle(remarks=False)[1]):
         reason += _settled_by_remarks(best, beaten, profile)
     return StartChoice(start=start, reason=reason, considered=considered)
 
@@ -154,22 +158,50 @@ def moment_of(row: dict[str, Any], scored: datetime, window: TimeWindow | None) 
     return window.at(window.day_of(scored), clock)
 
 
+def _late_min(
+    row: dict[str, Any],
+    start: datetime,
+    duration: timedelta,
+    constraints: TimeConstraints,
+    place: LatLon | None,
+) -> int:
+    """Minutes past the time limits. Up, as check 9 and the table count it: late by seconds is
+    late."""
+    return ceil(sum(overruns_min(constraints, start, start + duration, place).values()))
+
+
+def _unsafe(row: dict[str, Any], shut: bool = True) -> tuple[float, float]:
+    """What a start meets that is of the safety tier: closures that fail the plan, and then ground
+    under the tide. `shut` as `False` leaves both out."""
+    if not shut:
+        return 0.0, 0.0
+    return float(row.get("closed_roads") or 0), float(row.get("tidal_severity") or 0.0)
+
+
+def _meets_shut(row: dict[str, Any]) -> bool:
+    """Whether a start finds anything shut or under water. What nobody could tell is not that."""
+    return any(_unsafe(row)) or bool(row.get("shut_severity"))
+
+
+def _is_hard(row: dict[str, Any]) -> int:
+    """How much of the physiological tier is past its floor: heat, and stretches with no water."""
+    return (float(row.get("peak_wbgt_c") or 0.0) > WBGT_HARD_C) + int(row.get("hard_dry_gaps") or 0)
+
+
 #: Where `_strength` stands in the key.
-_STRENGTH = 7
+_STRENGTH = 8
 
 
 def _key(
     row: dict[str, Any],
     start: datetime,
-    duration: timedelta,
     profile: PreferenceProfile,
-    constraints: TimeConstraints,
-    place: LatLon | None,
     remarks: bool = True,
     unforecast: bool = False,
+    shut: bool = True,
 ) -> tuple[float, ...]:
-    """Lower is better. An axis with no data ties, so it cannot decide."""
-    late = sum(overruns_min(constraints, start, start + duration, place).values())
+    """Lower is better, among hours that are as safe as each other. An axis with no data ties, so
+    it cannot decide."""
     peak = row.get("peak_wbgt_c")
     heat = 0.0 if peak is None else float(peak)
     dark = 0.0 if profile.darkness_tolerance.value else float(row.get("dark_minutes") or 0.0)
@@ -177,9 +209,9 @@ def _key(
     sunlit = float(row.get("sunlit_fraction") or 0.0)
     sun = round(-_sun_sign(row, profile) * sunlit, 2)
     return (
-        # Up, as check 9 and the table count it: late by seconds is late.
-        ceil(late),
-        1.0 if heat > WBGT_HARD_C else 0.0,
+        _is_hard(row),
+        # Weighed by how sure its hours are: a rule somebody read off a page is half a gate.
+        float(row.get("shut_severity") or 0.0) if shut else 0.0,
         # Half a degree and five minutes are the resolution of the inputs, not of the sort.
         round(max(0.0, heat - WBGT_SOFT_C) * 2) / 2,
         round(dark / 5.0),
@@ -195,6 +227,40 @@ def _key(
         round(-_sun_leaning(row, profile) * sunlit, 2) if remarks else 0.0,
         (start - datetime.min).total_seconds(),
     )
+
+
+def _about_shut(
+    best: dict[str, Any],
+    every: Sequence[dict[str, Any]],
+    unwarned: Sequence[dict[str, Any]],
+    otherwise: dict[str, Any],
+    late: Callable[[dict[str, Any]], int],
+) -> str:
+    """What gates, tides and closures had to do with it, where any start in the window meets one.
+
+    `otherwise` is the hour that would have been taken had nobody asked."""
+    clear = [row for row in every if not _meets_shut(row)]
+    if not clear:
+        return (
+            ", and every start in the window meets something shut or under high water, this one: "
+            f"{best['on_arrival']}"
+        )
+    if not _meets_shut(best):
+        if not _meets_shut(otherwise):
+            return ""
+        return (
+            f", clear of what a start at {otherwise['start']} would meet: {otherwise['on_arrival']}"
+        )
+    open_to = [row for row in unwarned if not _meets_shut(row)]
+    if not open_to:
+        why = "is out in the weather warning"
+    elif min(map(late, open_to)) > late(best):
+        why = "breaks a time limit" + (" by more" if late(best) else "")
+    elif min(map(_is_hard, open_to)) > _is_hard(best):
+        why = "is in dangerous heat or too long without water"
+    else:
+        why = "has less known of it"
+    return f", though it meets this: {best['on_arrival']}. Every start that is clear {why}"
 
 
 def _is_cool(row: dict[str, Any], profile: PreferenceProfile) -> bool | None:
@@ -280,8 +346,8 @@ def _why(
     if row.get("water_open") is not None:
         # Counted once, here: a line rerouted later has its own count in the start-time table.
         parts.append(
-            f"{row['water_open']} water or food stop(s) not shut on arrival, counted when the "
-            "hour was chosen"
+            f"{row['water_open']} water, food or toilet stop(s) not shut on arrival, counted when "
+            "the hour was chosen"
         )
     # Not the finish: the line may be rerouted after this is written, and the summary has it.
     return ", ".join(parts)

@@ -66,9 +66,11 @@ def register(server: Any, settings: ToolSettings) -> None:
         name="start_time_optimizer",
         description=(
             "Scope 7.7: a route's heat, sun, daylight, open services and trains home for each "
-            "start in a window. window is HH:MM-HH:MM, past midnight if need be; without one, "
-            "the hours around start. It is told of no time limit, so its coolest and shadiest are "
-            "of every start; a plan's own sheet marks the starts that break one."
+            "start in a window, and which gates, parks, tides and closures it meets while they "
+            "are shut (on_arrival, there only when some start meets one). window is HH:MM-HH:MM, "
+            "past midnight if need be; without one, the hours around start. It is told of no time "
+            "limit, so its coolest and shadiest are of every start; a plan's own sheet marks the "
+            "starts that break one."
         ),
     )
     def start_time_optimizer(

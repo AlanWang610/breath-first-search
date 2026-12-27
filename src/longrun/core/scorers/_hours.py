@@ -361,6 +361,10 @@ def _parts(spec: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
+#: Just before a time, to ask what was so until then.
+_MOMENT = timedelta(seconds=1)
+
+
 @dataclass(frozen=True)
 class Hours:
     """One `opening_hours` value, read once."""
@@ -405,6 +409,26 @@ class Hours:
         for candidate in sorted(candidates):
             if when < candidate <= when + horizon and self.state(candidate, sun) is True:
                 return candidate
+        return None
+
+    def last_open(
+        self, when: datetime, sun: SunOn | None = None, horizon: timedelta = timedelta(days=1)
+    ) -> datetime | None:
+        """The last moment before `when`, within `horizon`, that reads open: when it shut."""
+        ends: set[datetime] = set()
+        for offset in range(-horizon.days - 1, 1):
+            day = when.date() + timedelta(days=offset)
+            midnight = datetime.combine(day, time())
+            # What one rule opens another may shut, so where either begins or ends is asked.
+            for start_at, end_at in (span for rule in self.rules for span in rule.spans):
+                start, end = start_at.resolve(sun, day), end_at.resolve(sun, day)
+                if start is not None and end is not None:
+                    end += DAY_MIN if end < start else 0.0
+                    ends |= {midnight + timedelta(minutes=m) for m in (start, end)}
+            ends.add(midnight)
+        for at in sorted(ends, reverse=True):
+            if when - horizon <= at <= when and self.state(at - _MOMENT, sun) is True:
+                return at
         return None
 
 
@@ -488,9 +512,14 @@ def next_open(
     return read_hours(spec).next_open(when, sun, horizon)
 
 
+def last_open(spec: str | None, when: datetime, sun: SunOn | None = None) -> datetime | None:
+    """When a place that is shut at `when` shut, or `None` where that is over a day before."""
+    return None if spec is None or not spec.strip() else read_hours(spec).last_open(when, sun)
+
+
 def sun_at(lat: float, lon: float, utc_offset_hours: float) -> SunOn:
     """The `sun` argument for a place: its day's events, computed only if a rule asks."""
     return lambda day: sun_events(lat, lon, day, utc_offset_hours)
 
 
-__all__ = ["DAY_MIN", "Hours", "SunOn", "is_open", "next_open", "read_hours", "sun_at"]
+__all__ = ["DAY_MIN", "Hours", "SunOn", "is_open", "last_open", "next_open", "read_hours", "sun_at"]

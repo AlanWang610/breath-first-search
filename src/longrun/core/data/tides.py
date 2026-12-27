@@ -187,7 +187,7 @@ class StationTides(BaseModel):
         """Minutes until the next predicted low water after `when`.
 
         What a runner does with a tide conflict, and the tide's answer to the gate scorer's
-        `earliest_feasible_start_shift_min`: not "start earlier" but "wait". `None` when the
+        `earliest_feasible_start_shift_min`: not "start later" but "wait". `None` when the
         series does not reach a low water after this arrival, which is a real answer — two
         days of predictions end somewhere.
         """

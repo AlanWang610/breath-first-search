@@ -16,6 +16,8 @@ export interface StartRow {
   darkMinutes: number | null;
   waterOpen: number | null;
   finishServed: boolean | null;
+  /** What this start finds shut or under high water. Only a sweep in which some start does says so. */
+  onArrival?: string | null;
 }
 
 const PREFIX = "start@";
@@ -32,6 +34,9 @@ export function startRows(plan: Plan): StartRow[] {
       darkMinutes: num(values.dark_minutes),
       waterOpen: num(values.water_open),
       finishServed: typeof values.finish_served === "boolean" ? values.finish_served : null,
+      ...("on_arrival" in values
+        ? { onArrival: typeof values.on_arrival === "string" ? values.on_arrival : null }
+        : {}),
     }));
 }
 
@@ -122,7 +127,10 @@ export function winner(plan: Plan, axis: "coolest_start" | "shadiest_start"): st
   return kept.length === 0 ? null : kept.reduce((a, b) => (of(b)! < of(a)! ? b : a)).start;
 }
 
-/** The five outcomes scope 7.7 names, each said even when it was not measured. */
+/**
+ * The five outcomes scope 7.7 names, each said even when it was not measured, and what is shut when
+ * the run gets there where any start of the sweep meets something.
+ */
 export function outcomes(row: StartRow): { label: string; value: string }[] {
   const say = (value: number | null, text: (value: number) => string) =>
     value === null ? "not measured" : text(value);
@@ -130,10 +138,13 @@ export function outcomes(row: StartRow): { label: string; value: string }[] {
     { label: "Peak WBGT", value: say(row.peakWbgtC, (v) => `${v.toFixed(1)} °C`) },
     { label: "In the sun", value: say(row.sunlitFraction, (v) => `${Math.round(v * 100)}%`) },
     { label: "In the dark", value: say(row.darkMinutes, (v) => `${Math.round(v)} min`) },
-    { label: "Water and food not shut", value: say(row.waterOpen, (v) => String(v)) },
+    { label: "Water, food, toilets not shut", value: say(row.waterOpen, (v) => String(v)) },
     {
       label: "Transit within 2 h of the finish",
       value: row.finishServed === null ? "not measured" : row.finishServed ? "running" : "none",
     },
+    ...(row.onArrival === undefined
+      ? []
+      : [{ label: "Shut when you get there", value: row.onArrival ?? "nothing known of" }]),
   ];
 }

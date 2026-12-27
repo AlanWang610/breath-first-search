@@ -41,6 +41,8 @@ class Teller:
     def __init__(self, route: Route, frame: RouteFrame, ctx: ScorerContext) -> None:
         self._route, self._frame, self._ctx = route, frame, ctx
         self._named: tuple[Any, list[str]] | None = None
+        #: By the record itself, which is kept with it.
+        self._told: dict[int, tuple[Feature, str]] = {}
 
     def _ways(self) -> tuple[Any, list[str]]:
         if self._named is None:
@@ -84,6 +86,11 @@ class Teller:
 
     def said(self, feature: Feature) -> str:
         """What is closed, on which road, and when."""
+        if id(feature) not in self._told:
+            self._told[id(feature)] = (feature, self._say(feature))
+        return self._told[id(feature)][1]
+
+    def _say(self, feature: Feature) -> str:
         parts = [(feature.detail or feature.category or "closure").strip().rstrip(".")]
         if feature.name and not _named_in(f" {spelled(parts[0])} ", feature.name):
             parts.append(f"on {feature.name}")
@@ -127,6 +134,15 @@ class Teller:
         # Closed "until 1 June 00:00" is open on the first.
         last = (end - timedelta(minutes=1)).date()
         return f"until {last}" if start is None else f"{start:%Y-%m-%d} to {last}"
+
+    def hours(self, feature: Feature) -> tuple[datetime | None, datetime | None] | None:
+        """From when to when it is shut, on the clock of the place, for a flag to hold."""
+        if feature.start is None and feature.end is None:
+            return None
+        return (
+            self._local(feature.start) if feature.start else None,
+            self._local(feature.end) if feature.end else None,
+        )
 
     def _local(self, utc: datetime) -> datetime:
         """An instant on the clock of the place, in the season it falls in: works that began on

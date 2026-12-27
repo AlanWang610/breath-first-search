@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING
 from longrun.core.data.jurisdictions import route_jurisdictions, unqualified_reason
 from longrun.core.geo.segments import DEFAULT_CORRIDOR_BUFFER_M
 from longrun.core.geo.unmoved import joined, shared
+from longrun.core.models.context import once_a_pass
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
 from longrun.core.pacing.model import eta_at_distance
@@ -253,13 +254,18 @@ def closures(
     result.coverage += found.coverage(name)
 
     frame = route_frame(route, ctx)
-    teller = Teller(route, frame, ctx)
-    roads = Roads(route, frame, segments, ctx)
+    # Where each lies does not move with the clock, and the sweep of start times asks every start.
+    teller, placed = once_a_pass(
+        ctx,
+        route,
+        ("closures", id(segments)),
+        lambda: _placed(found.features, route, segments, frame, ctx),
+    )
     counts: dict[str, dict[str, int]] = {}
     wide = 0
     points: dict[str, list[_Near]] = {}
 
-    for feature in map(teller.whole_day, found.features):
+    for feature, stretches, offset_m, cum_m in placed:
         if not vertices(feature.geometry):
             # A record about a whole jurisdiction ("every trail in the county is closed
             # through the 30th"). It was dropped here as off-route, which made a portal's or
@@ -267,10 +273,6 @@ def closures(
             if _note_jurisdiction_wide(feature, clock, etas, result, teller):
                 wide += 1
             continue
-        # The map is asked what road it is only where that settles something: a lane is no matter to
-        # a runner, and a footway that is said to be shut is shut, whatever road it goes beside.
-        by_map = blocks_pedestrians(feature) and not _shuts_a_footway(feature)
-        stretches, offset_m, cum_m = runs_along(feature, frame, roads if by_map else None)
         beside = offset_m > CLOSURE_BUFFER_M * 3
         if beside and not (_is_shut_point(feature) and offset_m <= POINT_REACH_M):
             continue  # not on this route at all; the adapter answered about a polygon
@@ -304,7 +306,8 @@ def closures(
         near = CLOSURE_BUFFER_M if offset_m <= CLOSURE_BUFFER_M else CLOSURE_BUFFER_M * 3
         ground = stretches if hard else frame.ground(feature.geometry, near, cum_m)
         told = teller.said(feature) + near_the_run
-        result.flags.append(_flag(segment_id, feature, hard, offset_m, ground, told))
+        holds = teller.hours(feature) if hard else None
+        result.flags.append(_flag(segment_id, feature, hard, offset_m, ground, told, holds))
 
     result.flags += [_point_flag(segment_id, near, teller) for segment_id, near in points.items()]
     return _summarise(
@@ -317,6 +320,24 @@ def closures(
     )
 
 
+def _placed(
+    features: Sequence[Feature],
+    route: Route,
+    segments: list[Segment],
+    frame: RouteFrame,
+    ctx: ScorerContext,
+) -> tuple[Teller, list[_Placed]]:
+    """Every record as it was meant, with what `runs_along` says of it, and who says what it is."""
+    teller, roads = Teller(route, frame, ctx), Roads(route, frame, segments, ctx)
+    out: list[_Placed] = []
+    for feature in map(teller.whole_day, features):
+        # The map is asked what road it is only where that settles something: a lane is no matter to
+        # a runner, and a footway that is said to be shut is shut, whatever road it goes beside.
+        by_map = blocks_pedestrians(feature) and not _shuts_a_footway(feature)
+        out.append((feature, *runs_along(feature, frame, roads if by_map else None)))
+    return teller, out
+
+
 def _is_shut_point(feature: Feature) -> bool:
     """A road said to be closed, and placed by a single coordinate."""
     return len(vertices(feature.geometry)) == 1 and blocks_pedestrians(feature)
@@ -327,6 +348,9 @@ ONE_POINT = " (given as one point"
 
 #: How a note on several points ends.
 _MORE = re.compile(r"; \d+ more like it near here\)$")
+
+#: A record, where the route goes along it, how near it comes and where the first of that is.
+_Placed = tuple["Feature", "tuple[Span, ...]", float, float]
 
 #: How far off a point closure is, the record, and the ground within reach of it.
 _Near = tuple[float, "Feature", "tuple[Span, ...]"]
@@ -496,6 +520,7 @@ def _flag(
     offset_m: float,
     ground: tuple[Span, ...],
     detail: str,
+    holds: tuple[datetime | None, datetime | None] | None = None,
 ) -> Flag:
     where = f"{offset_m:.0f} m from the route"
     if hard:
@@ -508,6 +533,7 @@ def _flag(
             reason_code="closed_to_pedestrians",
             detail=f"{detail} ({where}, tier {feature.tier})",
             ground_m=ground,
+            holds=holds,
             sources=feature.sources,
             about=feature.identity,
         )
@@ -550,6 +576,7 @@ def _shut_flag(
         detail=f"{teller.said(feature)}{_shut_for(feature, when)} "
         f"({offset_m:.0f} m from the route, tier {feature.tier})",
         ground_m=ground,
+        holds=teller.hours(feature),
         sources=feature.sources,
         about=feature.identity,
     )

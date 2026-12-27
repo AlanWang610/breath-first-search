@@ -43,6 +43,7 @@ from longrun.core.pacing.on_route import pace_route
 from longrun.core.plan.arbitrate import residual_flags
 from longrun.core.plan.constraints import start_of, time_constraint_result
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
+from longrun.core.plan.opening import when_open
 from longrun.core.plan.warnings import (
     by_ferry,
     clock_change,
@@ -498,6 +499,7 @@ def build_plan(
             coverage,
             scored.etas[0] if scored.etas else None,
         ),
+        *when_open(scored.results, scored.etas, request, start_of(scored.route)),
     ]
     return Plan(
         id=plan_id or f"{scored.route.id}-{uuid.uuid4().hex[:8]}",

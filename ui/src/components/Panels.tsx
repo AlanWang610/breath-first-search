@@ -154,6 +154,8 @@ const SAID_FIRST = [
   "MADE OFFLINE:",
   CLOSED_SAID,
   "This line runs along a road said to be closed",
+  "HIGH WATER AT YOUR HOUR",
+  "SHUT AT YOUR HOUR",
   "HEAT WAS NOT CHECKED",
   "DANGEROUS TRAFFIC:",
   "DANGEROUS HEAT:",

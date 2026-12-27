@@ -67,3 +67,9 @@ A runner's feedback says the order is wrong for them. The order is a policy and 
 An axis with no data still ties, but where no hour has a temperature the sun now stands in for heat,
 ahead of the open shops, and the reason says so
 ([ADR 0115](0115-with-no-forecast-the-hour-is-chosen-by-the-sun.md)).
+
+## Addendum, 2026-12-27: what is shut on arrival is in the order
+
+Closures that fail the plan and tidal ground come after the time limits, a hard dry gap counts beside hard heat, and a
+gate or a park that is shut comes before soft heat ([ADR 0152](0152-a-start-is-judged-by-what-is-shut-when-the-runner-gets-there.md)).
+Two things of the safety tier were not in the order at all.
