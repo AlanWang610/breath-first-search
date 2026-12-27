@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.plan.whole import unwritable
 from longrun.tools.base import (
     ToolSettings,
     ends_of,
@@ -108,6 +109,8 @@ def register(server: Any, settings: ToolSettings) -> None:
             where_asked,
         )
 
+        if destination is not None and (why := unwritable(Path(destination))):
+            return unavailable("route", why)
         areas: list[dict[str, Any]] = []
         for index, polygon in enumerate(avoid_polygons or []):
             area, why = area_from_polygon(polygon, area_id=f"avoid_{index}")
@@ -234,6 +237,8 @@ def register(server: Any, settings: ToolSettings) -> None:
     @server.tool(name="map_match", description="Scope 7.1: snap a track to the graph.")
     def map_match(gpx_path: str, destination: str | None = None) -> dict[str, Any]:
         """The ways a recorded track followed, and the track redrawn along them as a GPX."""
+        if destination is not None and (no := unwritable(Path(destination))):
+            return unavailable("map_match", no)
         track = read_route(gpx_path)
         matched, way_ids = router_for(settings, ends_of(track)).map_match(track)
         known = sum(1 for w in way_ids if w is not None)

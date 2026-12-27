@@ -32,7 +32,7 @@ from typing import Any
 
 import typer
 
-from longrun.cli.repair import say_warnings
+from longrun.cli.repair import can_write, out_for_a_plan, say_warnings
 from longrun.core.data.cache import CACHE_HELP, offline_from_env
 from longrun.core.data.where import data_dir
 from longrun.core.export.sheet_md import render_markdown
@@ -72,6 +72,9 @@ edit = typer.Typer(
 
 #: What replaces a stretch by a line the runner drew.
 _CHOOSE = "longrun edit choose {plan} --from-m M --to-m M --alternative LINE.gpx"
+
+
+_OUT = "Write here instead of over the plan: a file, or a folder for its plan.json."
 
 
 def _load(path: Path) -> Plan:
@@ -251,6 +254,7 @@ def alternatives_command(
     from longrun.core.models.geometry import Route
     from longrun.core.routing.base import RoutingError
 
+    can_write(out, folder=True)
     plan = _load(plan_path)
     try:
         found = alternatives_for(
@@ -312,7 +316,7 @@ def choose_command(
     fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer/raster directory."),
     cache_path: Path | None = typer.Option(None, "--cache", help=CACHE_HELP),
     offline: bool = typer.Option(False, "--offline", help="Fail on a cache miss."),
-    out: Path | None = typer.Option(None, "--out", help="Write here instead of over the plan."),
+    out: Path | None = typer.Option(None, "--out", help=_OUT),
 ) -> None:
     """Replace a flagged stretch with an alternative, auto-lock it, and re-score (scope 10.3).
 
@@ -324,6 +328,7 @@ def choose_command(
     so `longrun edit unlock --mine` can take it back, and the loop's next round will not
     reopen it.
     """
+    out = out_for_a_plan(out)
     plan = _load(plan_path)
     try:
         stored, line = with_chosen(
@@ -366,7 +371,7 @@ def reroute_command(
     fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer/raster directory."),
     cache_path: Path | None = typer.Option(None, "--cache", help=CACHE_HELP),
     offline: bool = typer.Option(False, "--offline", help="Fail on a cache miss."),
-    out: Path | None = typer.Option(None, "--out", help="Write here instead of over the plan."),
+    out: Path | None = typer.Option(None, "--out", help=_OUT),
 ) -> None:
     """Draw the line again through the request as it now stands, and re-score it.
 
@@ -388,6 +393,7 @@ def reroute_command(
     from longrun.regions.routers import explain, resolve
     from longrun.runtime import PLAN_LATENCY_BUDGET_S, runners_cache
 
+    out = out_for_a_plan(out)
     plan = _load(plan_path)
     if plan.request.start is None or plan.request.end is None:
         typer.echo(f"error: {OWN_LINE}. Replace a stretch of it instead:", err=True)
@@ -552,7 +558,7 @@ def _rescore(
         typer.echo(report)
     say_warnings(rescored.plan, said=changed)
     typer.echo(f"wrote {destination}")
-    if out:
+    if out and out.name == "plan.json":
         (out.parent / "sheet.md").write_text(render_markdown(rescored.plan), encoding="utf-8")
 
 

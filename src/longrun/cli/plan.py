@@ -18,7 +18,7 @@ from typing import Any
 import typer
 
 from longrun.agent.loop import CHECKS_TOO, MAX_ROUNDS
-from longrun.cli.repair import avoid_areas, load_snapshot, write_outputs
+from longrun.cli.repair import avoid_areas, can_write, load_snapshot, write_outputs
 from longrun.core.data.cache import CACHE_HELP, CacheMiss, offline_from_env
 from longrun.core.data.where import data_dir
 from longrun.core.models.context import BudgetExceeded
@@ -148,6 +148,7 @@ def plan(
     ),
 ) -> None:
     """Route between points and improve and score the result (scope 8.1)."""
+    can_write(out, folder=True)
     try:
         filed = _read_request(request_file) if request_file is not None else {}
     except (OSError, ValueError) as exc:

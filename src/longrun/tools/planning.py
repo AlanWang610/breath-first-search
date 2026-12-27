@@ -24,6 +24,7 @@ from longrun.core.models.measurement import FlagKind
 from longrun.core.models.plan import Plan
 from longrun.core.plan.attempts import tries
 from longrun.core.plan.versions import store_plan
+from longrun.core.plan.whole import unwritable
 from longrun.tools.base import ToolSettings, ends_of, router_for, unavailable, what_helps
 
 #: In the description, because that is all of a tool's own text that a client is shown.
@@ -236,6 +237,8 @@ def _run(
     )
     from longrun.runtime import runners_cache
 
+    if why := unwritable(Path(out_dir), folder=True):
+        return {"checked": False, "reason": why}
     areas = []
     for index, polygon in enumerate(fields.get("avoid_polygons") or []):
         area, refusal = area_from_polygon(polygon, area_id=f"avoid-{index}")

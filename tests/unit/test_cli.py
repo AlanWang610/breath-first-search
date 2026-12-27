@@ -572,6 +572,40 @@ def test_refresh_as_the_scope_writes_it_keeps_the_plans_own_day_and_hour(tmp_pat
     assert "2026-03-20" in (out / "sheet.md").read_text(encoding="utf-8"), "the old sheet stayed"
 
 
+def test_a_refresh_writes_a_sheet_beside_a_plan_json_and_no_other(tmp_path: Path) -> None:
+    """`--out p/plan_tue.json` left `p/plan.json` on its own day and put Tuesday's sheet beside it.
+    So did a refresh of `p/plan_tue.json` itself."""
+    directory = Path("tests/golden/routes/synthetic-hazards")
+    out = tmp_path / "out"
+    files = ["--fixtures", str(directory / "fixtures"), "--cache", str(directory / "cache.sqlite")]
+    offline = {"LONGRUN_OFFLINE": "1"}
+    args = ["repair", str(directory / "route.gpx"), "--date", "2026-03-15", *files]
+    runner.invoke(app, [*args, "--out", str(out)], env=offline)
+    plan, sheet, other = out / "plan.json", out / "sheet.md", out / "plan_fri.json"
+    was, stored = sheet.read_bytes(), plan.read_bytes()
+
+    for args in (
+        ["refresh", str(plan), "--date", "2026-03-20", "--out", str(other)],
+        ["refresh", str(other), "--date", "2026-03-21"],
+    ):
+        result = runner.invoke(app, [*args, *files], env=offline)
+        assert result.exit_code == 0, result.output
+        assert sheet.read_bytes() == was and plan.read_bytes() == stored
+    assert Plan.model_validate_json(other.read_text("utf-8")).request.date.isoformat() == (
+        "2026-03-21"
+    )
+
+    # A folder is where a plan.json goes, as `plan` and `repair` have it, and a sheet with it.
+    friday = tmp_path / "friday"
+    friday.mkdir()
+    args = ["refresh", str(plan), "--date", "2026-03-20", "--out", str(friday)]
+    result = runner.invoke(app, [*args, *files], env=offline)
+    assert result.exit_code == 0, result.output
+    assert "2026-03-20" in (friday / "sheet.md").read_text(encoding="utf-8")
+    assert "2026-03-20" in (friday / "plan.json").read_text(encoding="utf-8")
+    assert sheet.read_bytes() == was and plan.read_bytes() == stored
+
+
 def test_refresh_refuses_a_file_that_is_not_a_plan(tmp_path: Path) -> None:
     bad = tmp_path / "not-a-plan.json"
     bad.write_text("{}", encoding="utf-8")

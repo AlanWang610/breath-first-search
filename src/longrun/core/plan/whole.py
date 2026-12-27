@@ -1,4 +1,4 @@
-"""Writing a file that is being read (scope 4.2).
+"""Writing a file that is being read (scope 4.2), and asking first whether it can be.
 
 The page asks for a job while it is planned and for a plan while it is edited, each from its own
 file. Written in place, one asked for at the wrong moment was half there, and the answer was a
@@ -35,4 +35,20 @@ def write_whole(path: Path, text: str) -> None:
         staging.unlink(missing_ok=True)
 
 
-__all__ = ["write_whole"]
+def unwritable(path: Path, *, folder: bool = False) -> str | None:
+    """Why no file can be written at `path`, or with `folder` none in it, or `None`.
+
+    Asked before the work and not found out after it: a re-score took its half minute and then
+    ended in a traceback, because `--out` was a folder.
+    """
+    if not folder:
+        if path.is_dir():
+            return f"{path} is a folder, and this writes one file: name a file in it"
+        path = path.parent
+    there = next((each for each in (path, *path.parents) if each.exists()), None)
+    if there is not None and not there.is_dir():
+        return f"{there} is a file, and this writes in a folder"
+    return None
+
+
+__all__ = ["unwritable", "write_whole"]
