@@ -20,10 +20,11 @@ from typing import TYPE_CHECKING, Literal, get_args
 
 from longrun.core.export.course import (
     DEVICE_COURSE_POINT_MAX,
-    OPTIONAL,
+    SPARED,
     CoursePoint,
     ExportError,
     choose,
+    needed,
     require_etas,
 )
 from longrun.core.export.course import course_points as course_points_of
@@ -127,8 +128,8 @@ def export_plan(
             return written
         if parts > 1:
             advice = (
-                f"note: this is one file. `--parts auto` would write {parts}, and only food and "
-                f"meeting points could be left out of those"
+                f"note: this is one file. `--parts auto` would write {parts}, and those could "
+                f"leave out only {SPARED}"
             )
             return replace(written, notes=(*written.notes, advice))
     return written
@@ -144,7 +145,8 @@ def export_parts(
 ) -> list[Exported]:
     """A FIT or TCX course as several of equal length, each within what a watch shows.
 
-    `auto` is the fewest that keep every turn, marker, hazard, gate, tap, toilet and bailout.
+    `auto` is the fewest that keep every turn, marker, danger, gate and signal, water, a toilet
+    and urgent care wherever there is any, and a bailout every few kilometres (ADR 0142).
     A part starts at 0 km, as a course on a watch must, and its distance markers keep the
     whole run's numbers.
     """
@@ -207,7 +209,7 @@ def watch_lines(plan: Plan) -> list[str]:
         out += [
             f"`longrun export plan.json --fit --parts auto` writes {parts} "
             f"{'course that leaves' if parts == 1 else 'courses that leave'} out nothing but "
-            "food and meeting points. Some older watches show 50: add `--course-points 50`.",
+            f"{SPARED}. Some older watches show 50: add `--course-points 50`.",
             "",
         ]
     return out
@@ -229,7 +231,7 @@ def _parts(whole: _Stretch, parts: int | Literal["auto"], limit: int) -> list[_S
         return _cut(whole, parts)
     for count in range(1, MAX_PARTS + 1):
         cut = _cut(whole, count)
-        if all(sum(p.kind not in OPTIONAL for p in _course_points(part)) <= limit for part in cut):
+        if all(needed(_course_points(part)) <= limit for part in cut):
             return cut
     raise ExportError(f"no split into {MAX_PARTS} parts or fewer fits {limit} course points")
 

@@ -57,6 +57,11 @@ and a [report on the change](https://dcrainmaker.com/2023/10/garmin-removes-cour
 Garmin's own support page refused an automated read. So the writers aim at 200, and
 `--course-points` says otherwise.
 
+**The order below was changed on 2026-12-27 by
+[ADR 0142](0142-a-watchs-places-go-to-what-the-runner-must-do-next.md)**: turns and markers now come before
+bailouts, bailouts are thinned to one every 3 km, and a stream that may be in a culvert gives way to all of
+them. That turns are complete up to a distance stands.
+
 What does not fit goes in a fixed order. Hazards and gates are always written. Water, toilets
 and bailouts come next, thinned by spacing if even they do not fit. Turns are written complete
 up to a distance and then stop, because a turn missing here and there is an alert nobody knows

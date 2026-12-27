@@ -206,7 +206,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         description=(
             "Scope 7.8: write a stored plan as md, html, gpx, fit or tcx. A watch shows about 200 "
             "course points (50 on some older ones, `course_points`); `parts` splits a FIT or TCX "
-            "into that many courses, or `auto` for the fewest that lose no turn or water stop."
+            "into that many courses, or `auto` for the fewest that lose no turn, marker, danger or "
+            "place with water, and keep a bailout every 3 km."
         ),
     )
     def export(

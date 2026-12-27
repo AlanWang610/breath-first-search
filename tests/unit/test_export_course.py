@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from longrun.core.export.course import (
+    CULVERT,
     DEVICE_COURSE_POINT_MAX,
     NAME_PREFIX,
     CoursePoint,
@@ -48,6 +49,7 @@ from longrun.core.models.plan import Plan
 from longrun.core.models.request import PlanRequest
 from longrun.core.models.routing import Cue, CueSheet
 from longrun.core.models.waypoint import PlanWaypoint
+from longrun.core.scorers.services import who_for
 
 START = datetime(2026, 3, 15, 7, 0)
 
@@ -454,13 +456,13 @@ def _long_plan() -> Plan:
 
 def test_a_long_course_keeps_its_toilets_and_markers_and_stops_its_turns_at_one_place() -> None:
     """47 km kept 158 of 236 turns, no toilet and no marker. A turn missing here and there is
-    an alert nobody knows not to expect, so the ones kept are all of the first ones."""
+    an alert nobody knows not to expect, so the ones kept are all of the first ones. The bailouts
+    are what gives way to them (ADR 0142)."""
     written = export_plan(_long_plan(), "fit")
     kinds = Counter(kind for kind, _ in _course_points(written.body))
     assert {k: n for k, n in kinds.items() if k != "left"} == {
         "water": 30,
         "toilet": 28,
-        "transport": 12,
         "danger": 3,
         "mile_marker": 9,
     }
@@ -503,6 +505,125 @@ def test_a_course_split_into_parts_loses_no_turn_and_no_tap() -> None:
     assert float(reached[0][-1]) + float(reached[1][-1]) == pytest.approx(47000.0)
     assert "<Name>45KM</Name>" in bodies[1]
     assert re.findall(r"<Time>([^<]*)<", bodies[1])[0] in bodies[0]
+
+
+def _city_plan() -> Plan:
+    """100 km through a city: a bus stop every 360 m, a stream in a culvert every 3 km, and three
+    taps at the start. No turn and no distance marker got a place on it, and `auto` made nine."""
+    route = _route(points=1001)
+    counts = (("water", 30), ("toilet", 10), ("bailout", 274), ("hazard", 12), ("medical", 5))
+    places = [w for kind, n in counts for w in _along(kind, n, route.length_m)]
+    places += [
+        w.model_copy(update={"label": CULVERT, "scorer": "hazards"})
+        for w in _along("hazard", 35, route.length_m)
+    ]
+    places += [
+        w.model_copy(update={"cum_dist_m": 0.0, "label": f"tap {off}", "offset_m": off})
+        for w, off in zip(_along("water", 3, 1.0), (108.0, 7.0, 130.0), strict=True)
+    ]
+    return _long_plan().model_copy(
+        update={
+            "route": route,
+            "etas": _etas(route),
+            "waypoints": sorted(places, key=lambda w: w.cum_dist_m),
+            "cues": CueSheet(cues=[_cue(i * 240.0, "left") for i in range(1, 415)], checked=True),
+        }
+    )
+
+
+def test_a_city_course_has_its_turns_and_markers_before_its_bus_stops() -> None:
+    """Scope 7.8 names turns, water and markers. ADR 0142 is the order."""
+    plan = _city_plan()
+    chosen = choose(course_points([*plan.waypoints, *distance_markers(plan.route)], plan.cues.cues))
+    kinds = Counter(p.label if p.label == CULVERT else p.kind for p in chosen.kept)
+    assert len(chosen.kept) == DEVICE_COURSE_POINT_MAX
+    assert (kinds["hazard"], kinds["water"], kinds["toilet"], kinds["medical"]) == (12, 31, 10, 5)
+    assert kinds["marker"] == 9 and kinds["turn"] == 200 - 12 - 31 - 10 - 5 - 9
+    assert kinds["bailout"] == kinds[CULVERT] == 0
+    # Whole up to where they stop, as before.
+    turns = [p.cum_dist_m for p in chosen.kept if p.kind == "turn"]
+    assert turns == [i * 240.0 for i in range(1, len(turns) + 1)]
+    # One tap for the three at the start: the one that is nearest.
+    assert [p.label for p in chosen.kept if p.kind == "water"][0] == "tap 7.0"
+
+    said = chosen.lines()
+    assert "2 water within 50 m of one that is there" in said
+    assert "every bailout (274)" in said
+    assert "35 place(s) where a stream may cross, or be in a culvert" in said
+    for surface in (
+        render_markdown(plan),
+        render_html(plan),
+        " ".join(export_plan(plan, "fit").notes),
+        " ".join(export_plan(plan, "tcx").notes),
+    ):
+        assert "every bailout (274)" in surface
+        assert "2 water within 50 m of one that is there" in surface
+
+
+def test_a_city_course_in_parts_loses_no_turn_and_has_a_way_out_every_few_km() -> None:
+    plan = _city_plan()
+    parts = export_parts(plan, "tcx", "auto")
+    assert len(parts) == 3
+    bodies = [p.body.decode() for p in parts]
+    types = Counter(t for body in bodies for t in re.findall(r"<PointType>([^<]*)<", body))
+    assert types["Left"] == 414 and types["Water"] == 31
+    assert all(p.points <= DEVICE_COURSE_POINT_MAX for p in parts)
+    for body in bodies:
+        stops = re.findall(r"<Name>BAIL\d+</Name>.*?<Time>([^<]*)<", body, re.DOTALL)
+        assert len(stops) >= 11, "one every 3 km of 33"
+    assert "bailouts less than 3 km apart" in " ".join(export_plan(plan, "tcx").notes)
+
+
+def test_bailouts_are_one_every_few_km_and_a_line_says_so_that_can_be_read() -> None:
+    """The bullet printed 179 distances."""
+    stops = course_points(_along("bailout", 274, 100_000.0))
+    turns = [CoursePoint("turn", i * 700.0, "Main", None, "left") for i in range(140)]
+    chosen = choose([*stops, *turns])
+    left = [p.cum_dist_m for p in chosen.kept if p.kind == "bailout"]
+    # Two short of the limit: 60 places cannot be filled by one spacing, and 58 can.
+    assert (len(left), len(chosen.kept)) == (58, 198)
+    assert max(b - a for a, b in zip(left, left[1:], strict=False)) < 3400.0
+    [line] = chosen.lines()
+    assert line == "216 of 274 bailouts; the 58 left are between km 0.2 and 98.7"
+
+
+def test_dangers_and_water_are_never_thinned_to_make_room() -> None:
+    """On a watch that shows 50, they take what there is and the turns do without."""
+    plan = _city_plan()
+    chosen = choose(course_points(plan.waypoints, plan.cues.cues), 50)
+    kinds = Counter(p.label if p.label == CULVERT else p.kind for p in chosen.kept)
+    assert (kinds["hazard"], kinds["water"]) == (12, 31)
+    assert kinds["turn"] == 0 and "every turn (414)" in chosen.lines()
+    assert kinds["medical"] and kinds["toilet"], "and what is left goes to both the others"
+
+
+@pytest.mark.parametrize(
+    ("kind", "near", "far"),
+    [
+        ("medical", f"urgent care, 18 m from the route{who_for('Mercy Childrens Hospital')}", ""),
+        ("toilet", "open at arrival; for customers", "open at arrival"),
+        ("water", "hours not recorded; may be shut", "open at arrival"),
+    ],
+)
+def test_of_two_at_a_spot_the_one_anybody_can_use_is_kept(kind: Any, near: str, far: str) -> None:
+    """Kansas City's nearest hospital is 18 m off the line and for children, with one for
+    everybody 4 m further on."""
+    two = [
+        CoursePoint(kind, 1674.0, "near", near, offset_m=18.0),
+        CoursePoint(kind, 1678.0, "far", far, offset_m=288.0),
+    ]
+    turns = [CoursePoint("turn", i * 100.0, "Main", None, "left") for i in range(300)]
+    assert [p.label for p in choose([*two, *turns]).kept if p.kind == kind] == ["far"]
+
+
+def test_the_guess_among_the_hazards_is_the_one_the_scorer_writes() -> None:
+    from longrun.core.scorers.hazards import SEVERITY_BY_CODE
+
+    assert CULVERT in SEVERITY_BY_CODE
+    # A ford somebody has tagged is no guess, and keeps its place.
+    ford = CoursePoint("hazard", 5000.0, "confirmed_ford")
+    turns = [CoursePoint("turn", i * 100.0, "Main", None, "left") for i in range(300)]
+    assert ford in choose([ford, *turns]).kept
 
 
 def test_a_split_that_cannot_be_made_says_why() -> None:

@@ -40,11 +40,36 @@ DEVICE_COURSE_POINT_MAX = 200
 #: which the plan counts on being told (ADR 0002). Each is needed at the moment it is reached.
 NEVER_DROP: frozenset[CourseKind] = frozenset({"hazard", "gate", "crossing"})
 
-#: What a runner's safety rests on. These come next, and share the room between them.
-SAFETY: tuple[CourseKind, ...] = ("water", "toilet", "bailout", "medical")
+#: The one hazard that is a guess: a stream meets the line on one map and the other has no bridge
+#: there, so it "may be culverted" (`scorers/hazards.py`). It gives way to every turn (ADR 0142).
+CULVERT = "possible_water_crossing"
 
-#: What gives way first, and the only kinds a split course may still leave out.
+#: What comes next, one of a kind at a spot. Water is thinned only when it does not fit by itself.
+PLACES: tuple[CourseKind, ...] = ("water", "toilet", "medical")
+
+#: Places of a kind this near along the line are one spot: three taps at a park's gate, five
+#: toilets in a stadium. One alert says so.
+SPOT_M = 50.0
+
+#: What a place's detail says when the one beside it is more use: hours nobody recorded, a cafe's
+#: toilet, a children's hospital.
+_LESS_USE = ("may be shut", "for customers", "in an emergency)")
+
+#: In a city there is a bus stop every 300 m. One this often is a way out.
+BAILOUT_EVERY_M = 3000.0
+
+#: What gives way first.
 OPTIONAL: tuple[CourseKind, ...] = ("food", "crew")
+
+#: What the parts of a split course may still leave out, for the three places that say so.
+SPARED = (
+    "a second tap, toilet or clinic at one spot, bailouts less than "
+    f"{BAILOUT_EVERY_M / 1000:.0f} km apart, streams that may be in a culvert, food and "
+    "meeting points"
+)
+
+#: More distances than this in a line are read by nobody. Boston's 100 km had 179.
+_LISTED_MAX = 12
 
 #: Short prefixes for a course point's name. Keyed on *kind* rather than on the target
 #: format's type, which is what lets a kind that degrades to a generic type keep its identity
@@ -78,6 +103,8 @@ class CoursePoint:
     detail: str | None = None
     #: Which way, for a turn - `Cue.manoeuvre`'s word, never a router's number.
     manoeuvre: str | None = None
+    #: How far off the line the place is, which is what chooses between two at one spot.
+    offset_m: float | None = None
 
     def name(self, ordinal: int, limit: int) -> str:
         """What the watch shows, within `limit` characters."""
@@ -117,7 +144,9 @@ _NOT_A_TURN = frozenset({"straight", "arrive", "arrive at via point"})
 
 def course_points(waypoints: Sequence[PlanWaypoint], cues: Sequence[Cue] = ()) -> list[CoursePoint]:
     """Everything a course should announce, in the order it is reached."""
-    points = [CoursePoint(w.kind, w.cum_dist_m, w.label, w.detail) for w in waypoints]
+    points = [
+        CoursePoint(w.kind, w.cum_dist_m, w.label, w.detail, offset_m=w.offset_m) for w in waypoints
+    ]
     points += [
         CoursePoint(
             "turn", c.cum_dist_m, c.text or c.manoeuvre, c.street_name or c.way, c.manoeuvre
@@ -207,83 +236,155 @@ class Selection[Point: (PlanWaypoint, CoursePoint)]:
 
     def lines(self) -> list[str]:
         """What is missing, in terms a runner can act on. Empty when nothing is."""
+        kept, dropped = _by_group(self.kept), _by_group(self.dropped)
         out = []
-        missing = [p for p in self.dropped if p.kind in SAFETY]
-        for kind in SAFETY:
-            at = [f"{p.cum_dist_m / 1000:.1f}" for p in missing if p.kind == kind]
-            if at:
-                out.append(f"{len(at)} {kind}, at km {', '.join(at)}")
+        doubled = []
+        for kind in PLACES:
+            gone = dropped.get(kind, [])
+            missing = [p for p in gone if not _at_a_spot_of(p, kept.get(kind, []))]
+            if missing:
+                out.append(f"{len(missing)} {kind}, {_where(missing)}")
+            if len(gone) > len(missing):
+                doubled.append(f"{len(gone) - len(missing)} {kind}")
+        if doubled:
+            out.append(f"{', '.join(doubled)} within {SPOT_M:.0f} m of one that is there")
         stop = self.turns_until_m
         if stop is not None:
-            turns = sum(p.kind == "turn" for p in self.dropped)
-            # Food, water and a way out come first, and on a long run can take every place.
-            some = any(p.kind == "turn" for p in self.kept)
+            # Dangers and water come first, and on a long run can take every place.
             out.append(
-                f"every turn from {stop / 1000:.1f} km on ({turns}); before that none is missing"
-                if some
-                else f"every turn ({turns})"
+                f"every turn from {stop / 1000:.1f} km on ({len(dropped['turn'])}); "
+                "before that none is missing"
+                if "turn" in kept
+                else f"every turn ({len(dropped['turn'])})"
             )
-        markers = sum(p.kind == "marker" for p in self.dropped)
-        if markers:
-            left = [p.label for p in self.kept if p.kind == "marker"]
+        if markers := dropped.get("marker"):
+            left = [p.label for p in kept.get("marker", [])]
             out.append(
-                f"{markers} distance marker(s)"
+                f"{len(markers)} distance marker(s)"
                 + (f"; the ones left are at {', '.join(left)}" if left else ", which is all")
             )
-        for kind in OPTIONAL:
-            count = sum(p.kind == kind for p in self.dropped)
-            if count:
-                out.append(f"{count} {kind}")
+        if bailouts := dropped.get("bailout"):
+            some = kept.get("bailout", [])
+            out.append(
+                f"{len(bailouts)} of {len(bailouts) + len(some)} bailouts; the {len(some)} left "
+                f"are {_where(some)}"
+                if some
+                else f"every bailout ({len(bailouts)})"
+            )
+        if culverts := dropped.get(CULVERT):
+            out.append(f"{len(culverts)} place(s) where a stream may cross, or be in a culvert")
+        out += [f"{len(dropped[kind])} {kind}" for kind in OPTIONAL if kind in dropped]
         return out
 
 
 def choose[Point: (PlanWaypoint, CoursePoint)](
     points: Sequence[Point], limit: int = DEVICE_COURSE_POINT_MAX
 ) -> Selection[Point]:
-    """At most `limit` course points, chosen so a runner can say what is not there.
+    """At most `limit` course points, chosen so a runner can say what is not there (ADR 0142).
 
-    Hazards, gates and signals to cross at always; then water, toilets, bailouts and urgent
-    care; then turns and distance markers; then food and meeting points. Places are thinned by
-    spacing, so what is left spans the route. Turns are not: a turn missing here and there is
-    an alert nobody knows not to expect, so they are complete up to a distance and stop. Markers
-    keep every second or every tenth, so the ones left are still at round distances.
+    Hazards, gates and signals to cross at always; then water, toilets and urgent care, one of a
+    kind at a spot; then turns, with a tenth of the room held for distance markers; then a
+    bailout every few kilometres; then streams that may be in a culvert; then food and meeting
+    points. Places are thinned by spacing, so what is left spans the route. Turns are not: a turn
+    missing here and there is an alert nobody knows not to expect, so they are complete up to a
+    distance and stop. Markers keep every second or every tenth, so the ones left are still at
+    round distances.
     """
     ordered = sorted(points, key=lambda p: (p.cum_dist_m, p.kind, p.label))
     if len(ordered) <= limit:
         return Selection(ordered, [], limit)
 
-    of: dict[str, list[Point]] = {}
-    for point in ordered:
-        of.setdefault(point.kind, []).append(point)
+    of = _by_group(ordered)
     kept: list[Point] = [p for kind in sorted(NEVER_DROP) for p in of.get(kind, [])]
+
+    def add(places: list[Point], most: int | None = None) -> None:
+        room = max(limit - len(kept), 0)
+        kept.extend(_spread(places, room if most is None else min(room, most)))
+
+    spots: dict[str, list[Point]] = {kind: _one_a_spot(of.get(kind, [])) for kind in PLACES}
+    add(spots["water"])
+    # The scarcer first, so a town full of toilets cannot take the only hospital's place.
+    scarce, plenty = sorted((spots["toilet"], spots["medical"]), key=len)
+    add(scarce, max(limit - len(kept), 0) // 2)
+    add(plenty)
+
     room = max(limit - len(kept), 0)
-
-    # The scarcest first, so a town full of taps cannot take the only toilet's place.
-    safety = sorted((of.get(kind, []) for kind in SAFETY), key=len)
-    for index, places in enumerate(safety):
-        chosen = _spread(places, room // (len(safety) - index))
-        kept += chosen
-        room -= len(chosen)
-
     turns: list[Point] = of.get("turn", [])
     markers: list[Point] = of.get("marker", [])
     if markers and len(turns) + len(markers) > room:
         most = max(room // 10, room - len(turns))
         every = ceil(len(markers) / most) if most else len(markers) + 1
         markers = markers[every - 1 :: every]
-    turns = turns[: room - len(markers)]
-    kept += markers + turns
-    room -= len(markers) + len(turns)
+    kept += markers + turns[: room - len(markers)]
 
-    for kind in OPTIONAL:
-        chosen = _spread(of.get(kind, []), room)
-        kept += chosen
-        room -= len(chosen)
+    bailouts: list[Point] = of.get("bailout", [])
+    add(_apart(bailouts, BAILOUT_EVERY_M))
+    for kind in (CULVERT, *OPTIONAL):
+        add(of.get(kind, []))
+    held = {id(p) for p in kept}
+    # The other bus stops, where nothing else wants the place.
+    add([p for p in bailouts if id(p) not in held])
 
     held = {id(p) for p in kept}
     return Selection(
         [p for p in ordered if id(p) in held], [p for p in ordered if id(p) not in held], limit
     )
+
+
+def needed(points: Sequence[CoursePoint]) -> int:
+    """How many places a course needs to leave out nothing but what `SPARED` names."""
+    of = _by_group(points)
+    always = sum(len(of.get(kind, [])) for kind in (*NEVER_DROP, "turn", "marker"))
+    places = sum(len(_one_a_spot(of.get(kind, []))) for kind in PLACES)
+    return always + places + len(_apart(of.get("bailout", []), BAILOUT_EVERY_M))
+
+
+def _by_group[Point: (PlanWaypoint, CoursePoint)](
+    points: Sequence[Point],
+) -> dict[str, list[Point]]:
+    """The points by kind, with the hazard that is a guess apart from those that are not."""
+    of: dict[str, list[Point]] = {}
+    for point in points:
+        guess = point.kind == "hazard" and point.label == CULVERT
+        of.setdefault(CULVERT if guess else point.kind, []).append(point)
+    return of
+
+
+def _one_a_spot[Point: (PlanWaypoint, CoursePoint)](places: list[Point]) -> list[Point]:
+    """One of the places at each spot: one with nothing against it, and then the nearest."""
+
+    def use(place: Point) -> tuple[int, float]:
+        against = sum(words in (place.detail or "") for words in _LESS_USE)
+        return against, place.offset_m or 0.0
+
+    spots: list[list[Point]] = []
+    for place in places:
+        if spots and place.cum_dist_m - spots[-1][0].cum_dist_m <= SPOT_M:
+            spots[-1].append(place)
+        else:
+            spots.append([place])
+    return [min(spot, key=use) for spot in spots]
+
+
+def _at_a_spot_of[Point: (PlanWaypoint, CoursePoint)](place: Point, others: list[Point]) -> bool:
+    return any(abs(place.cum_dist_m - other.cum_dist_m) <= SPOT_M for other in others)
+
+
+def _where[Point: (PlanWaypoint, CoursePoint)](places: list[Point]) -> str:
+    """Each distance, or the first and the last where a line of them would not be read."""
+    at = [f"{p.cum_dist_m / 1000:.1f}" for p in places]
+    if len(at) > _LISTED_MAX:
+        return f"between km {at[0]} and {at[-1]}"
+    return f"at km {', '.join(at)}"
+
+
+def _apart[Point: (PlanWaypoint, CoursePoint)](places: list[Point], metres: float) -> list[Point]:
+    """The first, and each one at least `metres` past the last one taken."""
+    out: list[Point] = []
+    for place in places:
+        if not out or place.cum_dist_m - out[-1].cum_dist_m >= metres:
+            out.append(place)
+    return out
 
 
 def _spread[Point: (PlanWaypoint, CoursePoint)](places: list[Point], most: int) -> list[Point]:
@@ -296,19 +397,11 @@ def _spread[Point: (PlanWaypoint, CoursePoint)](places: list[Point], most: int) 
         return places
     if most <= 0:
         return []
-
-    def apart(metres: float) -> list[Point]:
-        out: list[Point] = []
-        for place in places:
-            if not out or place.cum_dist_m - out[-1].cum_dist_m >= metres:
-                out.append(place)
-        return out
-
     low, high = 0.0, places[-1].cum_dist_m - places[0].cum_dist_m + 1.0
     while high - low > 1.0:
         middle = (low + high) / 2
-        low, high = (middle, high) if len(apart(middle)) > most else (low, middle)
-    return apart(high)
+        low, high = (middle, high) if len(_apart(places, middle)) > most else (low, middle)
+    return _apart(places, high)
 
 
 def select_for_device[Point: (PlanWaypoint, CoursePoint)](
@@ -347,11 +440,14 @@ def require_etas(route: Route, etas: Sequence[datetime]) -> None:
 
 
 __all__ = [
+    "BAILOUT_EVERY_M",
+    "CULVERT",
     "DEVICE_COURSE_POINT_MAX",
     "NAME_PREFIX",
     "NEVER_DROP",
     "OPTIONAL",
-    "SAFETY",
+    "PLACES",
+    "SPARED",
     "CourseKind",
     "CoursePoint",
     "ExportError",
@@ -360,6 +456,7 @@ __all__ = [
     "choose",
     "course_points",
     "in_utc",
+    "needed",
     "require_etas",
     "select_for_device",
     "short_name",
