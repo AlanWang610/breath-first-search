@@ -465,8 +465,12 @@ def check_10_locks_intact(
         # A spur off the middle of a lock leaves every locked point where it was, and is
         # not the line that was locked. One that leaves at either end is outside it.
         offenders.extend(
-            f"locked range {lock.start_m:.0f}-{lock.end_m:.0f} m has {new.length_m:.0f} m added "
-            f"at {new.start_m:.0f} m"
+            f"locked range {lock.start_m:.0f}-{lock.end_m:.0f} m has {new.length_m:.0f} m "
+            + (
+                f"of another way in place of {new.start_m:.0f}-{new.end_m:.0f} m"
+                if new.replaces
+                else f"added at {new.start_m:.0f} m"
+            )
             for new in diff.added
             if new.start_m < lock.end_m - SAME_LINE_M and new.end_m > lock.start_m + SAME_LINE_M
         )

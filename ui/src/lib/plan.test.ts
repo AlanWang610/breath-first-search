@@ -36,6 +36,7 @@ import {
   unmeasuredMetres,
   unsaidRouteFlags,
   versionText,
+  whatDiffers,
   worstLast,
 } from "./plan";
 
@@ -185,6 +186,27 @@ describe("worstLast", () => {
     const order = worstLast(segments, flagsBySegment(flagged)).map((each) => each.index);
     expect(order).toEqual([2, 1, 3, 4, 0]);
     expect(segments.map((each) => each.index), "the plan's own order is left").toEqual([0, 1, 2, 3, 4]);
+  });
+});
+
+describe("whatDiffers", () => {
+  const diff = { spans: [], length_delta_m: 0, same_line: true, order: "same" as const };
+  const span = { start_m: 0, end_m: 1, b_start_m: 0, b_end_m: 1, length_delta_m: 0, scores: [] };
+
+  it("does not call a lap more or a loop turned round the same line", () => {
+    expect(whatDiffers(diff)).toBe("The same line.");
+    expect(whatDiffers({ ...diff, same_line: false, order: "other way" })).toBe(
+      "The same streets, run the other way, +0 m.",
+    );
+    expect(whatDiffers({ ...diff, same_line: false, order: "mixed", length_delta_m: 2000 })).toBe(
+      "The same streets, +2000 m.",
+    );
+  });
+
+  it("counts the places", () => {
+    const other = { ...diff, same_line: false, length_delta_m: -35.4 };
+    expect(whatDiffers({ ...other, spans: [span] })).toBe("1 place differs, -35 m.");
+    expect(whatDiffers({ ...other, spans: [span, span] })).toBe("2 places differ, -35 m.");
   });
 });
 

@@ -249,6 +249,7 @@ def test_versions_are_listed_and_compared(client: Any) -> None:
     found = client.get("/api/plans/p1/diff").json()
     assert (found["a"], found["b"]) == (1, 2)
     assert found["length_delta_m"] < 0 and len(found["spans"]) == 1
+    assert (found["same_line"], found["order"]) == (False, "same")
     assert any("segment_hostility" in line for line in found["scorers"])
     assert client.get("/api/plans/p1/diff?a=9").status_code == 404
 
@@ -263,7 +264,7 @@ def test_a_version_says_the_hour_it_starts(client: Any, path: Path) -> None:
 def test_two_plans_are_compared_by_id(client: Any, path: Path) -> None:
     store_plan(_plan(hard=0), path.parents[1] / "p2" / "plan.json")
     found = client.get("/api/plans/p1/diff?other=p2").json()
-    assert found["spans"] == []
+    assert found["spans"] == [] and found["same_line"]
     # An empty list is "No flag differs" on the page, and p2 measured nothing at all.
     (said,) = found["scorers"]
     assert "not scored the second time, so its 1 flag(s) may still be there" in said

@@ -479,7 +479,9 @@ def _diff(first: Path, second: Path, a: int | None, b: int | None) -> dict[str, 
             }
             for span in found.spans
         ],
-        "elsewhere": delta_lines(found.elsewhere),
+        "elsewhere": found.rest(),
+        "same_line": found.geometry.same_line,
+        "order": found.geometry.order,
         "scorers": [*(delta.line() for delta in found.results.moved), *found.results.apart()],
     }
 

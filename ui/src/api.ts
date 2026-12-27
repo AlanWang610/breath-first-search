@@ -441,6 +441,10 @@ export interface PlanDiff {
   lines: string[];
   length_delta_m: number;
   shared_fraction: number;
+  /** One run, and not only the same streets: a lap more or a loop turned round is not. */
+  same_line: boolean;
+  /** Whether the ground both run is run in one order. */
+  order: "same" | "other way" | "mixed";
   spans: {
     start_m: number;
     end_m: number;

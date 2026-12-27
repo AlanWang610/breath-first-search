@@ -9,7 +9,7 @@
 import { useEffect, useState } from "react";
 import { api, EXPORT_FORMATS } from "../api";
 import type { ExportFormat, Plan, PlanDiff, PlanSummary, PlanVersion } from "../api";
-import { versionText } from "../lib/plan";
+import { versionText, whatDiffers } from "../lib/plan";
 
 interface Props {
   summaries: PlanSummary[];
@@ -213,12 +213,7 @@ function Compare({
       )}
       {diff && (
         <div className="diff small" aria-label="Comparison">
-          <p>
-            {diff.spans.length === 0
-              ? "The same line."
-              : `${diff.spans.length} ${diff.spans.length > 1 ? "places differ" : "place differs"}, ` +
-                `${diff.length_delta_m >= 0 ? "+" : ""}${diff.length_delta_m.toFixed(0)} m.`}
-          </p>
+          <p>{whatDiffers(diff)}</p>
           <ul>
             {diff.spans.map((span) => {
               const [from, to] = onMap(span);

@@ -35,7 +35,14 @@ def diff(
             f"(up to {span.max_offset_m:.0f} m apart)"
         )
     for new in geometry.added:
-        typer.echo(f"{new.length_m / 1000:.2f} km added at {new.start_m / 1000:.2f} km")
+        at = f"{new.start_m / 1000:.2f}"
+        if new.replaces:
+            typer.echo(
+                f"{at}-{new.end_m / 1000:.2f} km: {new.length_m / 1000:.2f} km another way "
+                f"({new.length_delta_m:+.0f} m)"
+            )
+        else:
+            typer.echo(f"{new.length_m / 1000:.2f} km added at {at} km")
     typer.echo("no scores compared: that needs a plan.json on both sides", err=True)
 
 

@@ -286,10 +286,9 @@ def register(server: Any, settings: ToolSettings) -> None:
 
 
 def _same_line(line: Route, other: Route) -> bool:
-    from longrun.core.plan.diff import SAME_LINE_M, route_diff
+    from longrun.core.plan.diff import route_diff
 
-    apart = route_diff(line, other)
-    return not apart.spans and not apart.added and abs(apart.length_delta_m) <= SAME_LINE_M
+    return route_diff(line, other).same_line
 
 
 def _along(

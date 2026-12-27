@@ -24,6 +24,7 @@ import {
   TIER,
   type Flag,
   type Plan,
+  type PlanDiff,
   type PlanVersion,
   type RoutePoint,
   type Segment,
@@ -304,4 +305,17 @@ export function polygonFromVertices(vertices: Vertex[]): Record<string, unknown>
 export function lineFromVertices(vertices: Vertex[]): string[] | null {
   if (vertices.length < 2) return null;
   return vertices.map((vertex) => `${vertex.lat},${vertex.lng}`);
+}
+
+/** The first line of a comparison: how many places differ, and which way round it is run. */
+export function whatDiffers(
+  diff: Pick<PlanDiff, "spans" | "length_delta_m" | "same_line" | "order">,
+): string {
+  if (diff.same_line) return "The same line.";
+  const places = diff.spans.length;
+  const where =
+    places === 0 ? "The same streets" : `${places} ${places > 1 ? "places differ" : "place differs"}`;
+  const round = diff.order === "other way" ? ", run the other way" : "";
+  const metres = diff.length_delta_m.toFixed(0);
+  return `${where}${round}, ${diff.length_delta_m >= 0 ? "+" : ""}${metres} m.`;
 }
