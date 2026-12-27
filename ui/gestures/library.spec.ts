@@ -41,6 +41,30 @@ test("with no key the pane says so, and explains a flag all the same", async ({ 
   await expect(chat(app)).toContainText(`“this” is ${named}`);
 });
 
+test("a street to avoid is kept on a line of the runner's own, and the repair follows it", async ({ app }) => {
+  const { page } = app;
+  await app.open();
+  // The repair needs a router and is the API tests'. What stands in for it is another job on the plan.
+  let repairs = 0;
+  await page.route(`**/api/plans/${app.planId}/repair`, async (route) => {
+    repairs += 1;
+    const response = await route.fetch({
+      url: new URL(`/api/plans/${app.planId}/unlock`, page.url()).href,
+      postData: JSON.stringify({ start_m: 0, end_m: 100 }),
+    });
+    await route.fulfill({ response });
+  });
+  await say(app, "avoid Hard Crossing Ave");
+  await expect(chat(app).locator(".proposal")).toContainText("the next repair takes it off that ground");
+  expect((await app.stored()).request.avoid_names).toEqual([]);
+
+  const answered = page.waitForResponse((response) => response.url().endsWith("/repair"));
+  await app.write(() => chat(app).getByRole("button", { name: "Avoid it" }).click());
+  await answered;
+  expect((await app.stored()).request.avoid_names).toEqual(["Hard Crossing Ave"]);
+  expect(repairs).toBe(1);
+});
+
 test("a message changes nothing until its button is pressed", async ({ app }) => {
   await app.open();
   await say(app, "lock segment 9");

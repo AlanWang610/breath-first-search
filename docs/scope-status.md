@@ -139,7 +139,7 @@ Respected: no navigation, lodging, training plan, sharing, watch app or push to 
 | 4.4 PostGIS, Overture through DuckDB | met | rows for all six regions, 6.2 million buildings |
 | 4.4 Rasters as COGs, windowed | met | terrain and canopy staged for the six regions (ADR 0089). LIVE: every plan has heights and check 4 passes in all twelve |
 | 4.4 Region build as idempotent steps with a manifest | met | `build-region` from a bare polygon, run to the end on Columbia, Missouri |
-| 4.4 Plans as jobs with progress | met | API: two jobs at once, events as they went. Changes to one plan take turns: `test_api_turns.py` |
+| 4.4 Plans as jobs with progress | met | API: two jobs at once, events as they went. Changes to one plan take turns: `test_api_turns.py`. The command and the MCP tools wait for their plan and are no jobs. All three run one function and say the same lines: each stage, and each try as it begins. The command prints them. MCP `plan`, `repair`, `edit_plan` and `refresh_plan` send them as progress to a client that gives a token (ADR 0151, `test_mcp_progress.py`) |
 | 4.4 Results cached by tool, arguments and date | met | in `~/.longrun/cache`, with nothing to set (until 27 December only where a cache was named): the same 5 km plan in Kansas City made 39 calls and then none, two MCP calls 41 and none. An answer about today or later is asked again after 3 hours, and one is dropped after 30 days. `--cache` or `LONGRUN_CACHE_DIR` names another place, or `none`. A file that is locked, damaged or full costs the calls and not the plan (ADR 0145, `test_default_cache.py`) |
 | 4.4 The scratchpad and manifest are the stored plan | met | `plan.json`, which `refresh`, `diff`, `edit` and `export` read |
 
@@ -321,7 +321,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 10.1 `export plan.json --fit` | met | EDIT; a course needs `--out` |
 | 10.1 Goldens run through the CLI | met | SUITE |
 | 10.2 "use B for segment 14" | met | `longrun chat`: "replaces km 0.44 to 0.87 (+88 m), locks it", and the score differences where the map is showing the line or the planner passed over it: a line asked of the router there and then is said to be unscored until it is used; "2B" names a line the planner passed over, as the sheet and the page do |
-| 10.2 "avoid Foothill Expressway" | met | the same with "Longfellow Bridge" and `--yes` drew 5.8 km without it |
+| 10.2 "avoid Foothill Expressway" | met | the same with "Longfellow Bridge" and `--yes` drew 5.8 km without it. On a line the runner brought the street is kept for the next repair, as a point to go by is, and the answer says that nothing has moved yet: "avoid Van Buren Street" on a 2.4 km line in Phoenix found 1.5 km along it, and the repair left none. A name that is no street there is refused, and a park is kept as its ground (ADR 0144, `test_doors.py`) |
 | 10.2 "I don't mind sun when it's cool" | met | in the chat; not through `profile say` without a model, see 6.3 above |
 | 10.2 From an MCP client | met | `read_reply`, `edit_plan`, `explain_plan`, `profile_say`. An argument a tool does not know is refused by name, with the one that was likely meant: `arive_by` made a plan with no limit, and `start_time` had `pacing_model` answer for 07:00 (new here, ADR 0138). The server finds the region files, the data and the terrain from whatever folder the client starts it in, and says where it looked when it does not: started in `/`, a Boston route went to the Bay Area's router and a San Francisco plan had no map (new here, ADR 0148; README has the client's settings). Other wordings need a model: person |
 | 10.3 Map, flags by tier, dashed alternatives, markers, overlays | met | GEST: `layers`, `choose`, `select`; `long` for a 55 km run at 1280 and 390 px |
@@ -332,6 +332,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 10.3 Chat beside the map | met | GEST: `library`; API answered "why is segment 123 flagged" |
 | 10.3 Plan list, refresh, diff, exports | met | GEST: `library` |
 | 10.3 Region status | met | GEST: `library`; API. Ages and the graph are worked out when asked, as `longrun region-status` does. It says "not built on this machine" where the manifest is another checkout's |
+| 10.3 FastAPI over the async job runner | met | the API's writes are jobs. The CLI and the MCP server do not use the runner, as the scope has it: they run the same `planning.run_plan` and wait for it (ADR 0151) |
 | 10.3 The plan schema is the contract | met | GEST: `contract`. A write with a field nobody knows is refused (new here: a misspelled `arrive_by` was dropped) |
 
 ## 11. Testing

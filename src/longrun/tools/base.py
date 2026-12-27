@@ -15,8 +15,9 @@ stack trace learns less than one reading `{"checked": false, "reason": ...}`.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from datetime import time as time_type
@@ -59,6 +60,43 @@ class ToolSettings:
             cache_path=Path(cache) if isinstance(cache, Path) else None,
             offline=offline_from_env(source),
         )
+
+
+#: The call that is being answered, which the server sets: how a tool says where it has got to.
+CALL: ContextVar[Any] = ContextVar("call", default=None)
+
+#: How long a client may take over one line of progress before it is told no more of them.
+TAKEN_WITHIN_S = 1.0
+
+
+def reporting(said: list[str]) -> Callable[[str], None]:
+    """A `report` that keeps each line in `said` and sends it on as MCP progress (scope 4.4).
+
+    For a tool that takes minutes. It stays synchronous (`tools.server`), so the line goes from
+    its thread to the loop. `mcp` sends nothing to a client that gave no token. One that has gone
+    away, or does not read, is told no more, and the plan goes on: it is written where it was
+    asked for, whoever still listens.
+    """
+    import anyio
+    from anyio import from_thread
+
+    call = CALL.get()
+
+    async def send(line: str) -> None:
+        with anyio.fail_after(TAKEN_WITHIN_S):
+            await call.report_progress(len(said), message=line)
+
+    def report(line: str) -> None:
+        nonlocal call
+        said.append(line)
+        if call is None:
+            return
+        try:
+            from_thread.run(send, line)
+        except Exception:  # noqa: BLE001 - whatever is wrong is the listener's, not the plan's
+            call = None
+
+    return report
 
 
 def read_route(gpx_path: str) -> Route:
@@ -288,6 +326,7 @@ __all__ = [
     "Blocker",
     "ToolSettings",
     "read_route",
+    "reporting",
     "register_scorers",
     "score_with",
     "scoring_context",

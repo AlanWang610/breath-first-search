@@ -312,8 +312,15 @@ def test_what_cannot_be_done_is_refused_in_words(said: str, because: str) -> Non
 
 
 def test_a_repaired_plan_has_nothing_to_route_between_and_says_so_before_the_button() -> None:
-    reply = _read("avoid Ward Parkway", _plan(repair=True))
+    reply = _read("reroute", _plan(repair=True))
     assert reply.proposals == [] and "no start and end" in reply.text
+
+
+def test_a_street_to_avoid_on_a_repaired_plan_is_kept_for_the_repair_and_says_so() -> None:
+    (proposal,) = _read("avoid Ward Parkway", _plan(repair=True)).proposals
+    assert (proposal.operation, proposal.place) == ("avoid", "Ward Parkway")
+    assert "the next repair takes it off that ground" in proposal.summary
+    assert "draw the line again" not in proposal.summary
 
 
 def test_two_instructions_in_one_sentence_are_not_half_read() -> None:

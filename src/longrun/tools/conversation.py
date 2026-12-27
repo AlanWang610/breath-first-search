@@ -21,7 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from longrun.tools.base import ToolSettings, unavailable
+from longrun.tools.base import ToolSettings, reporting, unavailable
 
 #: What each operation of `edit_plan` reads beside the plan. Anything else given with one is
 #: refused: a `date` sent with a lock was dropped, and the plan stayed on its own day.
@@ -148,7 +148,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             proposal = Proposal.model_validate(
                 {"operation": operation, "summary": "", "line": line or None, **given}
             )
-            plan = apply(proposal, Path(plan_path), settings, said.append)
+            plan = apply(proposal, Path(plan_path), settings, reporting(said))
         except ValidationError as exc:
             return unavailable("edit_plan", "; ".join(e["msg"] for e in exc.errors()))
         except (CannotDo, NotAnEdit, OutOfTime, RoutingError, CacheMiss, ValueError) as exc:

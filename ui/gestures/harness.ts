@@ -72,6 +72,7 @@ export interface StoredPlan {
   request: {
     locked: { start_m: number; end_m: number; reason: string | null; source: string }[];
     via: { lat: number; lon: number }[];
+    avoid_names: string[];
     avoid_polygons: Record<string, unknown>[];
   };
   route: { points: { lat: number; lon: number; cum_dist_m: number; ele_m: number | null }[] };

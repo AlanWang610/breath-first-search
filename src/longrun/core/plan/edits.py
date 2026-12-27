@@ -678,12 +678,12 @@ def how_to_pass(request: PlanRequest, path: Path) -> str:
     )
 
 
-def how_to_stay_out(request: PlanRequest, path: Path) -> str:
-    """How the line comes to stay out of an area that was added to the plan at `path`."""
+def how_to_stay_out(request: PlanRequest, path: Path, what: str = "the area") -> str:
+    """How the line comes to stay off `what`, which was added to the plan at `path`."""
     if has_ends(request):
         return "re-route to honour it"
     return (
-        f"this plan is your own line, so the next repair takes it off the area, where there is a "
+        f"this plan is your own line, so the next repair takes it off {what}, where there is a "
         f"way round, and keeps the rest: {how_to_repair(path)}"
     )
 

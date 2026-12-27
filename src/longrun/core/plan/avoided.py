@@ -52,7 +52,7 @@ from longrun.core.routing.street_match import BESIDE_M, beside_m, own_rows
 from longrun.core.verify.checks import MAX_MISS_M, check_13_off_avoided_ground
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
     from longrun.core.data.base import LayerStore
     from longrun.core.models.context import ScorerContext
@@ -475,11 +475,13 @@ def with_avoided_check(
     layers: LayerStore | None,
     read: Mapping[str, str] | None = None,
     unread: Sequence[str] = (),
+    looked_for: Collection[str] = (),
 ) -> VerifyReport | None:
     """`report` with check 13: whether the line is off what the runner asked it to stay off.
 
     Of the line the plan ends with, drawn or supplied. `unread` is why a name closed nothing.
-    Without `layers` no street can be looked for, and what an earlier check found of them stands.
+    Without `layers` no street can be looked for, and what an earlier check found of them stands:
+    of those in `looked_for`, and no other name is passed by it.
     """
     if report is None:
         return None
@@ -495,11 +497,14 @@ def with_avoided_check(
             found.append(f"{sum(m for _, m in runs):.0f} m along {_shown(name, read)}")
         if request.avoid_names and not _has_ways(route, layers):
             unread.append("there is no map here to look for the streets to avoid on")
-    elif was is not None:
-        found += [each for each in was.offenders if not each.endswith(_IN_AN_AREA)]
-        unread += [was.detail] if was.status == "skipped" and was.detail else []
-    elif request.avoid_names:
-        unread.append("nobody has looked for the streets to avoid on this line")
+    else:
+        before = was.detail or "" if was is not None and was.status == "skipped" else ""
+        if was is not None:
+            found += [each for each in was.offenders if not each.endswith(_IN_AN_AREA)]
+        unread += [before] if before else []
+        new = [name for name in request.avoid_names if was is None or name not in looked_for]
+        said = [f"nobody has looked for {name} on this line" for name in new]
+        unread += [each for each in said if each not in before]
     if runs := _within(route, request.avoid_polygons):
         found.append(f"{max(1.0, sum(m for _, m in runs)):.0f} m{_IN_AN_AREA}")
     made = check_13_off_avoided_ground(found, "; ".join(dict.fromkeys(unread)) or None)
@@ -509,6 +514,13 @@ def with_avoided_check(
 
 
 _IN_AN_AREA = " in an area to avoid"
+
+
+def names_noted(names: Sequence[str], said: Iterable[str]) -> set[str]:
+    """Which of `names` a plan's notes and warnings, `said`, have an answer for. Each name that is
+    looked up leaves one (`polygons_for_names`), so one without was added since."""
+    told = [each[:1].lower() + each[1:] for each in said]
+    return {name for name in names if any(t.startswith(f"{AVOID_SAID}{name!r}") for t in told)}
 
 
 def _has_ways(route: Route, layers: LayerStore) -> bool:
@@ -699,6 +711,7 @@ __all__ = [
     "cost_of_avoiding",
     "draw_staying_off",
     "metres_along",
+    "names_noted",
     "on_the_line",
     "open_if_shut",
     "policy_for",

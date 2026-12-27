@@ -207,6 +207,54 @@ def reroute(
     return rescore_into(path, stored, line, settings, report, only=only, policy=pad.policy)
 
 
+def stay_off(path: Path, name: str, settings: ToolSettings, report: Report) -> Plan:
+    """Keep a street to avoid on a line of the runner's own, for its next repair (ADR 0144).
+
+    The line does not move. The name is looked up now, as `reroute` does, so that one that is
+    not there is refused and not stored, and the line is held to it: a plan may not say it is
+    clear of a street nobody looked for. A place is kept as the ground it covers, which is what a
+    repair takes a line off; by its name it would look for a street.
+    """
+    from longrun.core.models.context import Budget
+    from longrun.core.plan.avoided import along_avoided, policy_for, readings
+    from longrun.core.plan.edits import how_to_stay_out, told_of
+    from longrun.core.plan.refresh import with_names
+    from longrun.core.routing.avoid import not_honoured
+    from longrun.planning import map_for_names
+    from longrun.runtime import runners_cache
+
+    stored = load_plan(path)
+    names = list(dict.fromkeys([*stored.request.avoid_names, name]))
+    asked, budget = with_request(stored, avoid_names=names), Budget()
+    with (
+        runners_cache(settings.cache_path, offline=settings.offline, root=settings.root) as cache,
+        map_for_names(
+            asked, root=settings.root, cache=cache, budget=budget, offline=settings.offline
+        ) as ctx,
+    ):
+        assert ctx is not None
+        policy = policy_for(asked.request, None, ctx, stored.route)
+        if text := not_honoured(name, policy):
+            raise NotAnEdit(f"{text}; the plan was left as it was")
+        still = f"The line has not moved: {how_to_stay_out(asked.request, path, name)}"
+        found = [(area, area.get("properties") or {}) for area in policy.avoid_polygons]
+        closed = [(area, of) for area, of in found if of.get("asked") == name]
+        if any("street" in of for _, of in closed):
+            on = along_avoided(stored.route, [name], ctx.layers, readings(policy))
+            where = on[0] if on else f"This route does not run along {name}."
+            edited = with_names(asked, policy, ctx.layers, drawn=False)
+            note = f"staying off {name} from the next repair. {where} {still}"
+        else:
+            areas = list(stored.request.avoid_polygons)
+            kept = [area.get("geometry", area) for area in areas]
+            for area, _ in closed:
+                if area["geometry"] not in kept:
+                    areas.append({**area, "id": f"avoid-{len(areas)}"})
+            edited = with_request(stored, avoid_polygons=areas)
+            note = f"{name} is a place and not a street, so it is kept as an area to avoid. {still}"
+    return edit_request(path, lambda _: (told_of(edited, budget.looked_up), note), report)
+
+
 def repair(
     path: Path,
     settings: ToolSettings,
@@ -428,6 +476,7 @@ __all__ = [
     "repair",
     "reroute",
     "rescore_into",
+    "stay_off",
     "todays_profile",
     "with_request",
 ]
