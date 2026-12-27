@@ -973,6 +973,8 @@ def test_every_tool_refuses_an_argument_it_does_not_know() -> None:
         ("heat_stress", "start_time", "start"),
         ("edit_plan", "start", "start_time"),
         ("transit_at", "start_time", "time"),
+        # `plan` hands this path back too, and every tool but two takes the plan's.
+        ("export", "scratchpad_path", "plan_path"),
         # An hour is not a distance, however alike the two are spelled.
         ("lock_segment", "start_time", None),
         ("plan", "nonsense", None),

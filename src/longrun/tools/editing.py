@@ -16,6 +16,7 @@ from typing import Any, Literal, cast
 from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Plan
 from longrun.core.plan.versions import store_plan
+from longrun.core.plan.whole import unwritable
 from longrun.tools.base import ToolSettings, read_route, scoring_context, start_of, unavailable
 
 
@@ -25,19 +26,35 @@ def _plan_or_route(path: str) -> Plan | Route:
     return read_route(path)
 
 
-def _stored_plan(path: str) -> Plan | None:
-    """The plan at `path`, or `None` when the file is a scratchpad."""
-    import json
+def _stored_plan(path: str) -> tuple[Plan, Path]:
+    """The plan to change and the file it is in: for a scratchpad, the plan.json it is of.
 
-    raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    return None if "job_id" in raw else Plan.model_validate(raw)
+    A `ValueError` says why there is none, and what to give instead.
+    """
+    from longrun.core.plan.scratchpad import plan_beside
+
+    where = Path(path)
+    if (found := plan_beside(where)) is not None:
+        beside, said = found
+        if beside is None:
+            raise ValueError(said)
+        where = beside
+    try:
+        return Plan.model_validate_json(where.read_text(encoding="utf-8")), where
+    except OSError as exc:
+        raise ValueError(f"could not read {where}: {exc.strerror}") from exc
+    except ValueError as exc:
+        raise ValueError(
+            f"{where} is not a stored plan. Give the plan.json that `plan` or `repair` wrote; for "
+            "a GPX, give `repair` the `locks` and `via` points with it"
+        ) from exc
 
 
-def _store(plan: Plan, path: str, **request: Any) -> None:
+def _store(plan: Plan, path: Path, **request: Any) -> None:
     from longrun.core.plan.refresh import checked_for_request
 
     edited = plan.model_copy(update={"request": plan.request.model_copy(update=request)})
-    store_plan(checked_for_request(edited), Path(path))
+    store_plan(checked_for_request(edited), path)
 
 
 def _route_of(source: Plan | Route) -> Route:
@@ -55,11 +72,17 @@ def register(server: Any, settings: ToolSettings) -> None:
             "name": route.name,
         }
 
-    @server.tool(name="lock_segment", description="Scope 7.8: exclude a range from rerouting.")
+    @server.tool(
+        name="lock_segment",
+        description=(
+            "Scope 7.8: exclude a range of a stored plan.json from rerouting, in metres from the "
+            "start. `written` is the file it is in."
+        ),
+    )
     def lock_segment(
-        scratchpad_path: str, start_m: float, end_m: float, reason: str | None = None
+        plan_path: str, start_m: float, end_m: float, reason: str | None = None
     ) -> dict[str, Any]:
-        """Writes to a stored plan.json, or to the scratchpad beside it.
+        """Writes to the stored plan, also when it is given the scratchpad beside it (ADR 0149).
 
         `repair` on the plan is the round that honours it.
 
@@ -67,21 +90,20 @@ def register(server: Any, settings: ToolSettings) -> None:
         round and a later edit cannot know about - and scope 6.4 makes locks a property of the
         plan, not of the conversation.
         """
-        from longrun.core.plan.edits import NotAnEdit, lock_range, on_line
-        from longrun.core.plan.scratchpad import Scratchpad
+        from longrun.core.plan.edits import lock_range, on_line
 
-        if (plan := _stored_plan(scratchpad_path)) is not None:
-            try:
-                start_m, end_m = on_line(plan.route, start_m, end_m)
-            except NotAnEdit as exc:
-                return unavailable("lock_segment", str(exc))
-            locked = lock_range(plan.request.locked, start_m, end_m, reason)
-            _store(plan, scratchpad_path, locked=locked)
-            return {"locked": [r.model_dump(mode="json") for r in locked]}
-        pad = Scratchpad.load(scratchpad_path)
-        pad.lock(start_m, end_m, reason=reason)
-        pad.save(scratchpad_path)
-        return {"locked": [r.model_dump(mode="json") for r in pad.locked]}
+        try:
+            plan, path = _stored_plan(plan_path)
+            start_m, end_m = on_line(plan.route, start_m, end_m)
+        except ValueError as exc:
+            return unavailable("lock_segment", str(exc))
+        locked = lock_range(plan.request.locked, start_m, end_m, reason)
+        _store(plan, path, locked=locked)
+        return {
+            "checked": True,
+            "written": str(path),
+            "locked": [r.model_dump(mode="json") for r in locked],
+        }
 
     @server.tool(
         name="route_diff",
@@ -233,6 +255,8 @@ def register(server: Any, settings: ToolSettings) -> None:
             return unavailable("export", f"{format!r} is not one of {', '.join(FORMATS)}")
         if course_points < 1:
             return unavailable("export", "course_points must be at least 1")
+        if why := unwritable(Path(destination)):
+            return unavailable("export", why)
         fmt = cast(ExportFormat, format)
         try:
             plan = Plan.model_validate_json(Path(plan_path).read_text(encoding="utf-8"))
@@ -381,17 +405,20 @@ def register(server: Any, settings: ToolSettings) -> None:
             return unavailable("plan_alternatives", f"{type(exc).__name__}: {exc}")
         return {"name": "plan_alternatives", "checked": True, **found.model_dump(mode="json")}
 
-    @server.tool(name="pin_waypoint", description="Scope 7.8: add a via point to a plan.")
+    @server.tool(
+        name="pin_waypoint",
+        description=(
+            "Scope 7.8: add a via point to a stored plan.json. `written` is the file it is in, "
+            "and `reason` how the line comes to go through it."
+        ),
+    )
     def pin_waypoint(
-        scratchpad_path: str, lat: float, lon: float, at_m: float | None = None
+        plan_path: str, lat: float, lon: float, at_m: float | None = None
     ) -> dict[str, Any]:
-        """Writes to a stored plan.json or a scratchpad, as `lock_segment` does.
+        """Writes to the stored plan's request, as `lock_segment` does.
 
-        This refused until M11 because "a via point is a property of the request, and
-        editing a stored request in place has no owner yet". `Scratchpad.add_via` is that
-        owner, and the reason it is the right one is the other half of the old refusal:
-        the loop takes its waypoints from `PlanRequest`, so a via anywhere else is a via
-        no round will route through.
+        The loop takes its waypoints from `PlanRequest`, so a via anywhere else is a via no
+        round will route through.
 
         **Adding a via does not redraw the line**, and the result says so rather than
         implying otherwise. Drawing it is a routing call against the plan's own frozen
@@ -402,25 +429,20 @@ def register(server: Any, settings: ToolSettings) -> None:
         """
         from longrun.core.models.geometry import LatLon
         from longrun.core.plan.edits import how_to_pass, insert_via
-        from longrun.core.plan.scratchpad import Scratchpad
 
-        point = LatLon(lat=lat, lon=lon)
-        if (plan := _stored_plan(scratchpad_path)) is not None:
-            via, index = insert_via(plan.request.via, point, plan.route, at_m)
-            _store(plan, scratchpad_path, via=via)
-            request = plan.request
-        else:
-            pad = Scratchpad.load(scratchpad_path)
-            index = pad.add_via(point, at_m=at_m)
-            pad.save(scratchpad_path)
-            via, request = pad.request.via, pad.request
+        try:
+            plan, path = _stored_plan(plan_path)
+        except ValueError as exc:
+            return unavailable("pin_waypoint", str(exc))
+        via, index = insert_via(plan.request.via, LatLon(lat=lat, lon=lon), plan.route, at_m)
+        _store(plan, path, via=via)
         return {
             "checked": True,
+            "written": str(path),
             "via": [p.model_dump(mode="json") for p in via],
             "inserted_at": index,
             "routed": False,
-            "reason": "the stored line still runs where it did; "
-            + how_to_pass(request, Path(scratchpad_path)),
+            "reason": "the stored line still runs where it did; " + how_to_pass(plan.request, path),
         }
 
     @server.tool(

@@ -75,6 +75,11 @@ def on_line(route: Route, start_m: float, end_m: float) -> tuple[float, float]:
 
     A lock on ground past the finish holds nothing and says it does.
     """
+    if not 0 <= start_m < end_m:
+        raise NotAnEdit(
+            f"a range runs from its start on to its end, in metres from the start of the line, "
+            f"and not from {start_m:.0f} to {end_m:.0f}"
+        )
     length_m = route.length_m
     if start_m >= length_m:
         raise NotAnEdit(

@@ -4,8 +4,7 @@ Scope 10.2 has a runner answer in ordinary words - "use B for segment 14", "avoi
 Expressway", "I don't mind sun when it's cool" - and those become locks, constraints and
 confirmed profile entries. A chat client brings its own model, so it needs two things the
 other groups do not give it: a plan's facts by segment id, and the edits themselves as calls
-on a **stored plan**. `lock_segment` and `pin_waypoint` work on a scratchpad, which is what
-the loop resumes; a finished plan is not one.
+on a **stored plan**.
 
 `read_reply` is the same reader the web pane uses, for a client that would rather hand the
 sentence over. `edit_plan` does one thing it proposed, or one thing the client worked out.

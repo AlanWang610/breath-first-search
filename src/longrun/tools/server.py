@@ -16,6 +16,7 @@ break in production.
 from __future__ import annotations
 
 from difflib import get_close_matches
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from longrun.tools import (
@@ -31,7 +32,7 @@ from longrun.tools import (
     routing,
     runnability,
 )
-from longrun.tools.base import ToolSettings
+from longrun.tools.base import ToolSettings, unavailable
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Collection, Sequence
@@ -62,7 +63,12 @@ OTHER_NAMES = {
     "from": ("start",),
     "to": ("end",),
     "out": ("out_dir", "destination"),
+    "scratchpad_path": ("plan_path",),
 }
+
+#: These two called their `plan_path` a `scratchpad_path` until ADR 0149, and still take it.
+#: Given a scratchpad they change the plan beside it, where every other tool names that plan.
+ON_THE_PLAN_BESIDE = ("lock_segment", "pin_waypoint")
 
 #: How alike two names are before one is offered for the other, of 1.
 ALIKE = 0.7
@@ -87,6 +93,21 @@ def unknown_arguments(tool: str, given: Collection[str], known: Collection[str])
     return f"{tool} does not know {', '.join(said)}, and nothing was done. It takes {takes}."
 
 
+def scratchpads(given: Collection[Any]) -> str | None:
+    """What to say of a scratchpad among the files a tool was given, or `None` with none there.
+
+    `plan` hands back its path beside the plan's. No tool reads one, and each said so in its
+    own way: a missing field `id`, a stack of validation errors, a list of its versions.
+    """
+    from longrun.core.plan.scratchpad import plan_beside
+
+    for each in given:
+        if isinstance(each, str) and each.lower().endswith(".json"):
+            if found := plan_beside(Path(each)):
+                return found[1]
+    return None
+
+
 def build_server(settings: ToolSettings | None = None, modules: Sequence[Any] | None = None) -> Any:
     """Assemble the server without running it, so a test can list its tools.
 
@@ -108,11 +129,18 @@ def build_server(settings: ToolSettings | None = None, modules: Sequence[Any] | 
             return listed
 
         async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+            if name in ON_THE_PLAN_BESIDE and "plan_path" not in arguments:
+                arguments = {
+                    "plan_path" if key == "scratchpad_path" else key: value
+                    for key, value in arguments.items()
+                }
             tool = self._tool_manager.get_tool(name)
             if tool is not None:
                 known = tool.parameters.get("properties", {})
                 if refusal := unknown_arguments(name, arguments, known):
                     raise ToolError(refusal)
+                if name not in ON_THE_PLAN_BESIDE and (said := scratchpads(arguments.values())):
+                    return tool.fn_metadata.convert_result(unavailable(name, said))
             # A client that fills in every argument sends null for "not given".
             given = {key: value for key, value in arguments.items() if value is not None}
             try:
