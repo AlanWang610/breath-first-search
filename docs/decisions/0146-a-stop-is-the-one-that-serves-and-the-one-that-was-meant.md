@@ -67,7 +67,8 @@ says so. A route has dozens of the first, and each would be a request.
    "Quincy Center", "Metro Castro Station/Downtown", "Gateway/NE 99th Ave TC". Of those, a station first.
    Either half of a name in two parts counts; of one with a street in it, only the first, and only where it
    is called a station: "Buckeye/Central Ave" is at two streets. A word that every city has ("Airport",
-   "Downtown", "University") is no place's own name but where it is all of it.
+   "Downtown", "University") is no place's own name but where it is all of it. "St", "Ave" and
+   "Blvd" are read as Street, Avenue and Boulevard.
    Whose station it is ("Caltrain", "MBTA") is read from what the feeds are loaded as, not listed here.
 2. A station before a stop: rail, a tram or a boat calls there, its feed gives it a `parent_station`, or
    it is called one. TriMet's bus stations have no `parent_station`, so the name has to do for those.
