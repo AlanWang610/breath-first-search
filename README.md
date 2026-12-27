@@ -143,6 +143,35 @@ uv run longrun ingest-history export.zip --save      # pace, habits, known roads
   ten half-metre aerial photos of segments the map leaves open, and prints what it says as
   advice (ADR 0083). It is tested on a stand-in: how well a model reads a photo is unmeasured.
 
+## Use it from a chat client
+
+`longrun serve` is an MCP server that speaks stdio, so the client starts it. Set the environment up once
+in the checkout with `uv sync --all-extras`, and give the client this, with your own path in it:
+
+```json
+{
+  "mcpServers": {
+    "longrun": {
+      "command": "uv",
+      "args": ["run", "--directory", "/home/you/breath-first-search", "--no-sync", "longrun", "serve"],
+      "env": {
+        "LONGRUN_DATA_DIR": "/home/you/breath-first-search/data",
+        "LONGRUN_REGIONS_DIR": "/home/you/breath-first-search/deploy/regions"
+      }
+    }
+  }
+}
+```
+
+A client passes the server little of your shell, so what it is to know goes in `env`. The two above are
+what it would find by itself, and are for when they are somewhere else. Where the client does not find
+`uv`, give `command` its full path. The database and the routers are the ones a command uses, and have to
+be running. `region_status` says which regions the server found; where it found none, that answer, a route
+it could not draw and a plan with no map each say which folder it looked in and what to set.
+
+Then ask for a run. `plan` writes to the `out_dir` it is given; one that is not a full path is under the
+folder after `--directory`.
+
 ## Layout
 
 ```
@@ -169,10 +198,16 @@ ui/            React + MapLibre client (scope 10.3)
 deploy/        GraphHopper and PostGIS containers, per-region config
 tests/         unit, golden routes, adapter contract, human-judged eval set (scope 11)
 docs/          scope, architecture decisions
-data/          region builds; gitignored. Looked for where a command is started
-               (`--fixtures` names another place), and where the MCP server is
-               (LONGRUN_DATA_DIR does for it)
+data/          region builds; gitignored
 ```
+
+The region files in `deploy/regions` and what is under `data/` are found from any folder, by every
+command, the MCP server and the API alike: in the folder it is started in if they are there, else in
+the checkout it is installed from. `LONGRUN_REGIONS_DIR` and `LONGRUN_DATA_DIR` name another place, and
+`LONGRUN_TERRAIN_DIR` one for `data/terrain` alone; `--fixtures` names a folder of frozen layers for one
+command (ADR 0148). What is written goes where it is told, or under the folder it is started in: a plan,
+and everything `build-region` and the other region commands make, which are run from the top of the
+repository.
 
 ## Ground rules these boundaries enforce
 

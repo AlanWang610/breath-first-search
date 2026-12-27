@@ -28,7 +28,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-SPECS_DIR = Path("deploy/regions")
+from longrun.core.data.where import regions_dir, terrain_dir
 
 #: What one cell or one row of each layer resolves. The rasters are national and are read at
 #: plan time rather than loaded (ADR 0007), so no build step can report them.
@@ -190,11 +190,12 @@ class RegionStatus(BaseModel):
 
 
 def region_statuses(
-    specs: Path = SPECS_DIR, *, probe: Callable[[str], bool] | None = None
+    specs: Path | None = None, *, probe: Callable[[str], bool] | None = None
 ) -> list[RegionStatus]:
     """Every region with a spec, built or not. `probe` asks a router URL whether it answers."""
     from longrun.regions.routers import load_registry
 
+    specs = regions_dir(specs)
     registry_path = specs / "routers.yaml"
     routers = load_registry(registry_path) if registry_path.is_file() else {}
     out = []
@@ -217,8 +218,10 @@ def region_now(connection: Any, spec_path: Path) -> RegionNow:
     from longrun.regions.state import CURRENT, NO_INGEST, UNKNOWN, graph_state
 
     spec = RegionSpec.load(spec_path)
-    known = ages(connection, spec)
-    graph, why = graph_state(spec, connection)
+    # The checkout the spec is of, which need not be the folder this is asked from.
+    root, terrain = spec_path.parent.parent.parent, terrain_dir()
+    known = ages(connection, spec, terrain=terrain)
+    graph, why = graph_state(spec, connection, root=root, terrain=terrain)
     late = any(age.state != CURRENT for age in known)
     # A build leaves a graph alone that does not say what it is of (ADR 0088).
     only = " --only graph --force" if graph == UNKNOWN else ""
@@ -242,11 +245,17 @@ def region_now(connection: Any, spec_path: Path) -> RegionNow:
         warnings=[f"warning: {gap}" for gap in feed_gaps(connection, spec.name)],
         behind=behind,
         renew=(
-            f"uv run longrun build-region {spec_path}{' --refresh stale' if late else only}"
+            f"{_run_in(root)} build-region {spec_path.relative_to(root)}"
+            + (" --refresh stale" if late else only)
             if renewable
             else None
         ),
     )
+
+
+def _run_in(root: Path) -> str:
+    """`longrun` as it is run to build something, which is from the top of the checkout."""
+    return "uv run longrun" if root == Path() else f"uv run --directory {root} longrun"
 
 
 def region_statuses_now(
@@ -260,7 +269,7 @@ def region_statuses_now(
     from longrun.core.data.postgis import dsn_from_env, why_not_connected
     from longrun.runtime import NO_DATABASE
 
-    where = SPECS_DIR if specs is None else specs
+    where = regions_dir(specs)
     found = [s for s in region_statuses(where, probe=router_answers) if region in (None, s.name)]
     target = dsn or dsn_from_env()
     if target == NO_DATABASE:

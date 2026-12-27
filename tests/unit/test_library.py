@@ -479,13 +479,13 @@ def month_later(regions: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     age = freshness.Age("osm", date(2026, 12, 17), 32, 7, ("2026-12-17",))
     monkeypatch.delenv("LONGRUN_POSTGIS_DSN", raising=False)
-    monkeypatch.setattr(status, "SPECS_DIR", regions)
+    monkeypatch.setenv("LONGRUN_REGIONS_DIR", str(regions))
     monkeypatch.setattr(status, "router_answers", lambda url: False)
     monkeypatch.setattr(
         build.RegionSpec, "load", classmethod(lambda cls, path: SimpleNamespace(name=path.stem))
     )
-    monkeypatch.setattr(freshness, "ages", lambda connection, spec: [age])
-    monkeypatch.setattr(state, "graph_state", lambda spec, connection: (state.STALE, "behind"))
+    monkeypatch.setattr(freshness, "ages", lambda connection, spec, **_: [age])
+    monkeypatch.setattr(state, "graph_state", lambda spec, connection, **_: (state.STALE, "behind"))
     monkeypatch.setattr(gtfs, "feed_gaps", lambda connection, region: ["gtfs x has no stop"])
     monkeypatch.setattr(
         psycopg, "connect", lambda *_, **__: nullcontext(SimpleNamespace(closed=False))
@@ -522,7 +522,7 @@ def test_a_region_nobody_can_ask_about_today_says_why(
 
     from longrun.regions import freshness
 
-    def one_table_gone(connection: Any, spec: Any) -> list[Any]:
+    def one_table_gone(connection: Any, spec: Any, **_: Any) -> list[Any]:
         if spec.name == "built":
             raise psycopg.errors.UndefinedTable("no such table\nLINE 1: SELECT")
         return []
@@ -568,8 +568,8 @@ def test_the_command_says_what_loaded_and_then_how_old_it_is(
     monkeypatch.setattr(
         build.RegionSpec, "load", classmethod(lambda cls, path: SimpleNamespace(name=path.stem))
     )
-    monkeypatch.setattr(freshness, "ages", lambda connection, spec: [age])
-    monkeypatch.setattr(state, "graph_state", lambda spec, connection: graph)
+    monkeypatch.setattr(freshness, "ages", lambda connection, spec, **_: [age])
+    monkeypatch.setattr(state, "graph_state", lambda spec, connection, **_: graph)
     monkeypatch.setattr(gtfs, "feed_gaps", lambda connection, region: [])
     monkeypatch.setattr(region, "_connect", lambda dsn: nullcontext())
 
@@ -579,7 +579,7 @@ def test_the_command_says_what_loaded_and_then_how_old_it_is(
     assert "1 day(s) old, refresh" not in run.output.replace("200 day", ""), "the build's own age"
     assert "--refresh stale" in run.output
     # A package this machine lacks is not something a build renews.
-    monkeypatch.setattr(freshness, "ages", lambda connection, spec: [])
+    monkeypatch.setattr(freshness, "ages", lambda connection, spec, **_: [])
     run = CliRunner().invoke(app, ["region-status", "built"])
     assert run.exit_code == 1 and "graph: unknown" in run.output and "renew" not in run.output
 

@@ -279,6 +279,7 @@ STOPPED_SAID = "stopped scoring after "
 #: Notes about one scoring, which the next one makes again or has no need to.
 _OF_THIS_PASS = (
     "no map",
+    "no terrain",
     "a start at ",
     "what you said after earlier runs",
     "not to be compared",
@@ -357,6 +358,7 @@ _NOBODY = "Nobody checked "
 _SKIPPED_FOR = {
     STOPPED_SAID: (5, 8, 12),
     "no map": (2, 5, 8),
+    "no terrain": (4,),
     f"{_NOBODY}{_ASKED['closures']}": (6,),
 }
 

@@ -19,8 +19,8 @@ def transit_at(
     date: str = typer.Option(..., "--date", help="Local date, YYYY-MM-DD."),
     time: str = typer.Option("07:00", "--time", help="Local time you leave the point, HH:MM."),
     radius_m: float = typer.Option(1000.0, "--radius-m", help="How far to look for stations."),
-    fixtures: Path = typer.Option(
-        Path("data"), "--fixtures", help="Directory of frozen layers; a built region otherwise."
+    fixtures: Path | None = typer.Option(
+        None, "--fixtures", help="Directory of frozen layers; a built region otherwise."
     ),
 ) -> None:
     """What leaves the stations near a point, at the time you would walk to each.
@@ -34,7 +34,9 @@ def transit_at(
     from longrun.tools.base import ToolSettings, start_of
     from longrun.tools.logistics import boards_at
 
-    settings = replace(ToolSettings.from_env(), root=fixtures)
+    settings = ToolSettings.from_env()
+    if fixtures is not None:
+        settings = replace(settings, root=fixtures)
     try:
         found, vintage = boards_at(settings, lat, lon, start_of(date, time), radius_m)
     except LookupError as exc:

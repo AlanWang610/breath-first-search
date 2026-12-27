@@ -28,13 +28,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.where import REGIONS, no_regions, regions_dir
+
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.geometry import LatLon, Route
+    from longrun.core.routing.base import RoutingError
     from longrun.core.routing.cached import CachedRouter
 
-#: The committed registry. Relative to the repository root, like every other deploy file.
-REGISTRY_PATH = Path("deploy/regions/routers.yaml")
+REGISTRY = "routers.yaml"
+
+#: The committed registry, relative to the repository root like every other deploy file. What
+#: builds a region reads and writes this one; a plan's is found by `where.regions_dir`.
+REGISTRY_PATH = REGIONS / REGISTRY
 
 DEFAULT_HOST = "localhost"
 DEFAULT_PORT = 8989
@@ -79,7 +85,7 @@ class RouterEntry:
 
 
 def load_registry(path: Path | None = None) -> dict[str, RouterEntry]:
-    """Read `deploy/regions/routers.yaml`.
+    """Read `routers.yaml`, from beside the region specs unless it is given.
 
     Returns `{}` when the file is absent rather than raising: a checkout with no deploy tree
     should still be able to plan against `LONGRUN_GRAPHHOPPER_URL`, which is what every setup
@@ -87,7 +93,7 @@ def load_registry(path: Path | None = None) -> dict[str, RouterEntry]:
     """
     import yaml
 
-    target = path or REGISTRY_PATH
+    target = path or regions_dir() / REGISTRY
     if not target.exists():
         return {}
     raw = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
@@ -159,6 +165,8 @@ def region_for(points: list[LatLon], specs: dict[str, Any]) -> RegionMatch:
 
     if not points:
         return RegionMatch(None, [], "no waypoints to place")
+    if not specs:
+        return RegionMatch(None, [], f"no region file was read ({no_regions()})")
 
     containing: list[str] = []
     for name, spec in sorted(specs.items()):
@@ -224,26 +232,23 @@ def resolve(
     one-region setup, and silently picking a region would produce the plausible-but-wrong
     route this module exists to prevent.
     """
-    registry = load_registry()
+    folder = regions_dir(specs_dir)
+    registry = load_registry(folder / REGISTRY)
     if explicit:
         return Resolved(explicit.rstrip("/"), region, f"router given explicitly: {explicit}")
 
     if region:
         return Resolved(
-            router_url(region, env=env, registry=registry), region, f"region given: {region}"
+            router_url(region, env=env, registry=registry),
+            region,
+            f"region given: {region}",
+            hint=None if registry else no_regions(folder),
         )
 
-    specs = _load_specs(specs_dir, registry)
+    specs = _load_specs(folder, registry)
     if not specs:
         url = router_url(None, env=env, registry=registry)
-        root = (specs_dir or Path("deploy/regions")).absolute()
-        return Resolved(
-            url,
-            None,
-            f"no region specs available; using {url}",
-            hint=f"regions are read from {root}, and there are none there; run longrun from the "
-            "top of its repository",
-        )
+        return Resolved(url, None, f"no region file was read; using {url}", hint=no_regions(folder))
 
     match = region_for(points, specs)
     if match.region is not None:
@@ -259,6 +264,13 @@ def resolve(
         outside=outside,
         hint=_outside_hint(match, outside),
     )
+
+
+def explain(error: RoutingError, chosen: Resolved) -> None:
+    """Say on a refusal what would get the route a router of its own. Here and not where it is
+    raised, because a refusal is also kept, and this is only so of the folder it was made in."""
+    if chosen.hint and chosen.hint[1:] not in str(error):
+        error.args = (f"{error}. {chosen.hint[0].upper()}{chosen.hint[1:]}",)
 
 
 def _holds(shape: Any, point: LatLon) -> bool:
@@ -348,17 +360,17 @@ class RegionRouters:
 
 def region_specs(specs_dir: Path | None = None) -> dict[str, Any]:
     """Every region with a router entry and a spec that parses - what `region_for` is asked."""
-    return _load_specs(specs_dir, load_registry())
+    folder = regions_dir(specs_dir)
+    return _load_specs(folder, load_registry(folder / REGISTRY))
 
 
-def _load_specs(specs_dir: Path | None, registry: dict[str, RouterEntry]) -> dict[str, Any]:
+def _load_specs(folder: Path, registry: dict[str, RouterEntry]) -> dict[str, Any]:
     """Region specs for every registry entry whose spec and graph config both exist."""
     from longrun.regions.build import RegionSpec
 
-    root = specs_dir or Path("deploy/regions")
     specs: dict[str, Any] = {}
     for name in registry:
-        path = root / f"{name}.yaml"
+        path = folder / f"{name}.yaml"
         if not path.exists():
             continue
         try:
@@ -529,6 +541,7 @@ __all__ = [
     "RegionMatch",
     "Resolved",
     "RouterEntry",
+    "explain",
     "load_registry",
     "region_for",
     "render_config",

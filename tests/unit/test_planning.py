@@ -1666,7 +1666,7 @@ def test_a_run_the_clocks_change_on_says_so(
     )
     assert result.exit_code == 0, result.output
     plan = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
-    said = [line for line in plan.warnings if "clocks" in line]
+    said = [line for line in plan.warnings if line.startswith("The clocks go")]
     assert (len(said) == 1 and says in said[0]) if says else said == []
 
 
@@ -1744,7 +1744,7 @@ def test_away_from_the_repository_a_built_city_is_not_said_to_need_building(
     monkeypatch.chdir(tmp_path)
     _, said = _plan(tmp_path, "--from", "42.36,-71.06", "--to", "42.35,-71.07", code=4)
 
-    assert "regions are read from" in said and "build-region" not in said
+    assert "regions are read from" in said.lower() and "build-region" not in said
 
 
 def test_an_alternative_keeps_a_dead_end_the_runner_asked_for() -> None:

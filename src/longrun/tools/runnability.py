@@ -15,11 +15,13 @@ from longrun.tools.base import (
     ToolSettings,
     ends_of,
     read_route,
+    refusal,
     register_scorers,
     router_for,
     scoring_context,
     start_of,
     unavailable,
+    what_helps,
 )
 
 #: Scope 7 tool name -> the scorer that answers it.
@@ -87,16 +89,19 @@ def register(server: Any, settings: ToolSettings) -> None:
             except (RouterUnavailable, NoRouteError) as exc:
                 # No `blocked_on`: the tool exists now, so this is a fact about the call
                 # rather than a gap in the build.
-                return unavailable("cue_sheet", f"{type(exc).__name__}: {exc}")
+                return refusal("cue_sheet", exc, settings, waypoints)
 
         if any(cue.street_name is None and cue.way is None for cue in sheet.cues):
             start = start_of(today_at(route.points[0]).isoformat())
             with scoring_context(settings, route, start) as ctx:
                 sheet = describe_ways(route, sheet, ctx.layers)
+        why = [sheet.reason] if sheet.reason else []
+        if not sheet.checked:
+            why += what_helps(settings, ends_of(route))
         return {
             "name": "cue_sheet",
             "checked": sheet.checked,
-            "reason": sheet.reason,
+            "reason": sheet.reason if sheet.checked else ". ".join(why),
             "route_id": route.id,
             "length_m": round(route.length_m, 1),
             "turn_count": sheet.turn_count,

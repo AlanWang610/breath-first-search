@@ -339,7 +339,9 @@ def create_app(
         fixtures and no model are three different degraded states and the UI renders them
         differently. Scope 3.6 at the API boundary.
         """
+        from longrun.core.data.where import no_regions, no_terrain, regions_dir
         from longrun.core.routing.graphhopper import url_from_env
+        from longrun.regions.routers import region_specs
         from longrun.tools.base import ToolSettings
 
         settings = ToolSettings.from_env()
@@ -348,6 +350,10 @@ def create_app(
             "version": _version(),
             "fixtures": str(settings.root),
             "fixtures_present": settings.root.is_dir(),
+            #: Where the regions are read from, and what is wrong where none or no terrain is.
+            "regions": str(regions_dir()),
+            "regions_missing": None if region_specs() else no_regions(),
+            "terrain_missing": no_terrain(),
             #: Where a route outside every region goes; inside one it is that region's own.
             "router": url_from_env(),
             "offline": settings.offline,

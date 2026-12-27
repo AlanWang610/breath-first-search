@@ -394,12 +394,16 @@ def region_status(
     Exits 1 unless everything was looked for, found, and is within its cadence, so a scheduled
     job can act on it. What is missing, or cannot be told, is not current.
     """
-    from longrun.regions.status import SPECS_DIR, region_now, region_statuses, router_answers
+    from longrun.core.data.where import no_regions, regions_dir
+    from longrun.regions.status import region_now, region_statuses, router_answers
 
+    specs = regions_dir()
     found = [s for s in region_statuses(probe=router_answers) if region in (None, s.name)]
     if not found:
         typer.echo(
-            f"error: no such region spec: {SPECS_DIR / f'{region}.yaml'}" if region else "no specs",
+            f"error: no such region spec: {specs / f'{region}.yaml'}"
+            if any(specs.glob("*.yaml"))
+            else f"error: no region file was read: {no_regions()}",
             err=True,
         )
         raise typer.Exit(code=2)
@@ -414,7 +418,7 @@ def region_status(
     # After what the build recorded, which is worth reading on a machine with no database.
     with _connect(dsn) as connection:
         for status in found:
-            now = region_now(connection, SPECS_DIR / f"{status.name}.yaml")
+            now = region_now(connection, specs / f"{status.name}.yaml")
             typer.echo(f"{status.name}, by source:")
             for line in now.lines():
                 # A feed's gap the build found too is in the lines above.
@@ -446,9 +450,9 @@ def region_config(
     `--check` is what CI runs.
     """
     from longrun.regions.build import RegionSpec
-    from longrun.regions.routers import load_registry, render_config
+    from longrun.regions.routers import REGISTRY_PATH, load_registry, render_config
 
-    registry = load_registry()
+    registry = load_registry(REGISTRY_PATH)
     if not registry:
         typer.echo("error: no router registry at deploy/regions/routers.yaml", err=True)
         raise typer.Exit(code=2)
@@ -810,10 +814,10 @@ def nps_units(
 
 def _router_entry(region: str) -> Any:
     from longrun.regions.graphhopper import LaunchError, resolve_entry
-    from longrun.regions.routers import load_registry
+    from longrun.regions.routers import REGISTRY_PATH, load_registry
 
     try:
-        return resolve_entry(region, load_registry())
+        return resolve_entry(region, load_registry(REGISTRY_PATH))
     except LaunchError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
@@ -1039,7 +1043,7 @@ def region_init(
         typer.echo(f"error: {name!r} is not a region name (lower case, digits, dashes)", err=True)
         raise typer.Exit(code=2)
     spec_path = Path(f"deploy/regions/{name}.yaml")
-    registry = load_registry()
+    registry = load_registry(REGISTRY_PATH)
     if (spec_path.exists() or name in registry) and not force:
         typer.echo(f"error: region {name!r} exists; --force to overwrite its spec", err=True)
         raise typer.Exit(code=2)
@@ -1141,7 +1145,7 @@ def region_init(
     if name not in registry:
         with REGISTRY_PATH.open("a", encoding="utf-8") as out:
             out.write(f"\n{derive.quoted(name)}:\n  port: {port}\n  xmx: {xmx}\n")
-    entry = load_registry()[name]
+    entry = load_registry(REGISTRY_PATH)[name]
     entry.config_path.write_text(render_config(entry, spec_path), encoding="utf-8")
 
     typer.echo(f"wrote {spec_path}, {polygon_target}, {entry.config_path}")

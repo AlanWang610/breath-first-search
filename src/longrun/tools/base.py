@@ -23,6 +23,7 @@ from datetime import time as time_type
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from longrun.core.data.where import data_dir
 from longrun.core.models.plan import SnapshotPins
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -30,16 +31,14 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import LatLon, Route, RoutePoint, Segment
     from longrun.core.models.measurement import ScorerResult
     from longrun.core.models.request import TimeWindow
-
-#: Where a tool server looks for layers and rasters when nothing says otherwise.
-FIXTURES_ENV_VAR = "LONGRUN_FIXTURES"
+    from longrun.regions.routers import Resolved
 
 
 @dataclass(frozen=True)
 class ToolSettings:
     """One per server process, read at start-up from the environment."""
 
-    root: Path = Path("data")
+    root: Path = field(default_factory=data_dir)
     cache_path: Path | None = None
     offline: bool = False
     snapshot: SnapshotPins = field(default_factory=SnapshotPins)
@@ -54,10 +53,9 @@ class ToolSettings:
         from longrun.core.data.cache import cache_path_from_env, offline_from_env
 
         source = os.environ if env is None else env
-        root = source.get(FIXTURES_ENV_VAR, "").strip() or source.get("LONGRUN_DATA_DIR", "")
         cache = cache_path_from_env(source)
         return cls(
-            root=Path(root) if root else Path("data"),
+            root=data_dir(env=source),
             cache_path=Path(cache) if isinstance(cache, Path) else None,
             offline=offline_from_env(source),
         )
@@ -78,12 +76,35 @@ def ends_of(line: Route) -> list[RoutePoint]:
 
 def router_for(settings: ToolSettings, points: Sequence[LatLon | RoutePoint]) -> Any:
     """The router whose graph these points are on, found the way a plan finds it."""
-    from longrun.core.models.geometry import LatLon
     from longrun.core.routing.graphhopper import GraphHopperRouter
+
+    return GraphHopperRouter(_chosen(settings, points).url)
+
+
+def refusal(
+    name: str, exc: Exception, settings: ToolSettings, points: Sequence[LatLon | RoutePoint]
+) -> dict[str, Any]:
+    """A routing failure as a tool's reason, with what a plan is told would help."""
+    from longrun.core.routing.base import RoutingError
+    from longrun.regions.routers import explain
+
+    if isinstance(exc, RoutingError):
+        explain(exc, _chosen(settings, points))
+    return unavailable(name, f"{type(exc).__name__}: {exc}")
+
+
+def what_helps(settings: ToolSettings, points: Sequence[LatLon | RoutePoint]) -> list[str]:
+    """What would get this ground a router of its own, for an answer that lacks one."""
+    hint = _chosen(settings, points).hint
+    return [hint[0].upper() + hint[1:]] if hint else []
+
+
+def _chosen(settings: ToolSettings, points: Sequence[LatLon | RoutePoint]) -> Resolved:
+    from longrun.core.models.geometry import LatLon
     from longrun.regions.routers import resolve
 
     asked = [LatLon(lat=p.lat, lon=p.lon) for p in points]
-    return GraphHopperRouter(resolve(asked, explicit=settings.router_url).url)
+    return resolve(asked, explicit=settings.router_url)
 
 
 def start_of(date: str, start: str | None = None) -> datetime:
@@ -181,7 +202,12 @@ def score_with(
         "worst": worst_of(result, scored.segments),
         **result.model_dump(mode="json"),
     }
-    return {**answer, "unverified": doubts} if doubts else answer
+    if doubts:
+        answer["unverified"] = doubts
+    if notes := ctx.budget.degradation:
+        # Why there is no map to have measured by, which no reason above can say.
+        answer["notes"] = list(notes)
+    return answer
 
 
 def worst_of(result: ScorerResult, segments: Sequence[Segment]) -> list[dict[str, Any]]:
@@ -259,7 +285,6 @@ def unavailable(name: str, reason: str, *, blocked_on: Blocker | None = None) ->
 
 
 __all__ = [
-    "FIXTURES_ENV_VAR",
     "Blocker",
     "ToolSettings",
     "read_route",

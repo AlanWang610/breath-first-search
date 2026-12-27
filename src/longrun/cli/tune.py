@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import typer
 
+from longrun.core.data.where import data_dir
 from longrun.core.labels.pairs_io import dump_pairs, read_pairs
 from longrun.core.routing.custom_model import describe
 from longrun.core.routing.tuning import fit
@@ -87,7 +88,7 @@ def tune(
         "--edit",
         help="Record a pair from a route you edited: ORIGINAL.gpx EDITED.gpx.",
     ),
-    fixtures: Path = typer.Option(Path("data"), "--fixtures", help="Layer store root, for --edit."),
+    fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer store root, for --edit."),
     snapshot_path: Path | None = typer.Option(None, "--snapshot", help="Snapshot pins."),
     labeler: str | None = typer.Option(
         None, "--labeler", help="Fit one runner's pairs only (ADR 0021: never globally)."
@@ -143,7 +144,9 @@ def tune(
         summaries = []
         for candidate in (original, edited):
             try:
-                summaries.append(_summarise_gpx(candidate, candidate.stem, fixtures, snapshot_path))
+                summaries.append(
+                    _summarise_gpx(candidate, candidate.stem, data_dir(fixtures), snapshot_path)
+                )
             except GpxError as exc:
                 typer.echo(f"error: {candidate}: {exc}", err=True)
                 raise typer.Exit(code=2) from exc

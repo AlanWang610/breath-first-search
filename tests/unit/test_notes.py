@@ -91,6 +91,12 @@ SIDES: dict[str, tuple[str, str]] = {
         "no map layers: no built region contains this route, so nothing that reads OSM, parks, "
         "transit or water was scored",
     ),
+    "no terrain: {}. Climbs and the shade of hills were not worked out": (
+        WARNING,
+        "no terrain: no region's terrain is in /data/terrain; LONGRUN_TERRAIN_DIR names another "
+        "folder, or LONGRUN_DATA_DIR the one it is in. Climbs and the shade of hills were not "
+        "worked out",
+    ),
     "{}, so whatever had not been read by then of OSM, parks, transit or water was not scored": (
         WARNING,
         "the region database for kcmetro stopped answering, so whatever had not been read by then "

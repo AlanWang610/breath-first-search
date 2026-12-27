@@ -17,9 +17,11 @@ from longrun.tools.base import (
     ToolSettings,
     ends_of,
     read_route,
+    refusal,
     router_for,
     start_of,
     unavailable,
+    what_helps,
 )
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -132,7 +134,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             path = where_asked(router.paths, body, waypoints)[0]
             drawn = path_to_route(path, route_id="generated")
         except (RouterUnavailable, NoRouteError) as exc:
-            return unavailable("route", f"{type(exc).__name__}: {exc}")
+            return refusal("route", exc, settings, waypoints)
         return {"drawn_with": text} | _line(settings, drawn, destination, encoded_along(path))
 
     @server.tool(name="alternatives", description="Scope 7.1: candidates to score.")
@@ -176,7 +178,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         try:
             router, model, vector = _vector(neutral, router_for(settings, ends_of(line)))
         except RouterUnavailable as exc:
-            return unavailable("alternatives", str(exc))
+            return refusal("alternatives", exc, settings, ends_of(line))
 
         def others(areas: list[dict[str, Any]] | None) -> list[Route]:
             if around is None:
@@ -206,7 +208,12 @@ def register(server: Any, settings: ToolSettings) -> None:
         if not found:
             part = "" if around is None else f" for km {around[0] / 1000:g} to {around[1] / 1000:g}"
             kept = " that stays off what it is to avoid" if policy.avoid_polygons else ""
-            reason = f"the router has no other line{part}{kept}"
+            reason = ". ".join(
+                [
+                    f"the router has no other line{part}{kept}",
+                    *what_helps(settings, ends_of(line)),
+                ]
+            )
         return {
             "count": len(found),
             "around_m": around,
@@ -231,11 +238,13 @@ def register(server: Any, settings: ToolSettings) -> None:
         matched, way_ids = router_for(settings, ends_of(track)).map_match(track)
         known = sum(1 for w in way_ids if w is not None)
         if not known:
-            return unavailable("map_match", "no router here could match the track to its graph")
+            why = ["no router here could match the track to its graph"]
+            return unavailable("map_match", ". ".join(why + what_helps(settings, ends_of(track))))
         return {"way_ids_known": known} | _line(settings, matched, destination)
 
     @server.tool(name="elevation_profile", description="Scope 7.1: gain, loss and climbs.")
     def elevation_profile(gpx_path: str, date: str, start: str | None = None) -> dict[str, Any]:
+        from longrun.core.data.where import no_terrain
         from longrun.core.geo.dem import elevation_profile as profile_of
         from longrun.core.geo.dem import sample_elevation
         from longrun.tools.base import scoring_context
@@ -245,7 +254,9 @@ def register(server: Any, settings: ToolSettings) -> None:
             elevations = sample_elevation(route, ctx.rasters)
         if all(each is None for each in elevations):
             # A gain of 0 m is what a flat route has.
-            return unavailable("elevation_profile", "no terrain model here covers this route")
+            lacking = no_terrain()
+            why = "no terrain model here covers this route" + (f": {lacking}" if lacking else "")
+            return unavailable("elevation_profile", why)
         return profile_of(route, elevations).model_dump(mode="json")
 
     @server.tool(name="pacing_model", description="Scope 7.3: ETAs along the route.")
