@@ -291,8 +291,7 @@ def _judged_again(
 
 def _cues(stored: Plan, line: Route, router: object | None, ctx: ScorerContext) -> CueSheet:
     """The stored turns while they are still about this line, and new ones when they are not."""
-    moved = route_diff(stored.route, line)
-    if not moved.spans and not moved.added:
+    if route_diff(stored.route, line).same_line:
         return stored.cues
     if router is None:
         return CueSheet(reason=REROUTED)
