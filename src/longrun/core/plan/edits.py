@@ -25,6 +25,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from datetime import datetime, time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.geo.follow import Track
@@ -287,7 +288,7 @@ def redraw_waypoints(request: PlanRequest, line: Route | None) -> list[LatLon]:
 
 def _marks(request: PlanRequest, line: Route) -> list[tuple[float, LatLon]]:
     """The vias and the pins of every lock, each at its distance along `line`, in order."""
-    marks = _via_marks(line, request.via)
+    marks = via_marks(line, request.via)
     for lock in request.locked:
         inside = [p for p in line.points if lock.covers(p.cum_dist_m)]
         due = lock.start_m
@@ -322,7 +323,7 @@ def _hold_locks(
         if any(drawn_ground(area).intersects(ground) for area in areas):
             continue
         marks = _marks(request, before)
-        reached = _via_marks(drawn, [point for _, point in marks])
+        reached = via_marks(drawn, [point for _, point in marks])
         pins = [
             now
             for (was, _), (now, _) in zip(marks, reached, strict=True)
@@ -386,7 +387,7 @@ def _around(
     return max(comes, default=first_m), min(leaves, default=last_m)
 
 
-def _via_marks(line: Route, vias: Sequence[LatLon]) -> list[tuple[float, LatLon]]:
+def via_marks(line: Route, vias: Sequence[LatLon]) -> list[tuple[float, LatLon]]:
     """Each via at the pass of the line that visits it, given that they are visited in order.
 
     The nearest place alone puts a via on the way home of an out-and-back at the same street on
@@ -558,11 +559,14 @@ def has_ends(request: PlanRequest) -> bool:
     return request.start is not None and request.end is not None
 
 
-def how_to_pass(request: PlanRequest) -> str:
-    """How the line comes to go through a point that was added to `request`."""
+def how_to_pass(request: PlanRequest, path: Path) -> str:
+    """How the line comes to go through a point that was added to the plan at `path`."""
     if has_ends(request):
         return "re-route to draw through it"
-    return f"{OWN_LINE}, so replace the stretch beside the point with a line that goes there"
+    return (
+        f"this plan is your own line, so the next repair takes it by the point, where there is a "
+        f"way, and keeps the rest: longrun repair {path} --out DIR"
+    )
 
 
 def how_to_stay_out(request: PlanRequest) -> str:
@@ -893,6 +897,7 @@ __all__ = [
     "scored_at",
     "splice",
     "unlock_range",
+    "via_marks",
     "with_chosen",
     "with_points_at",
 ]

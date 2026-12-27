@@ -26,14 +26,12 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import shapely
 
-from longrun.core.data.cache import CacheMiss
-from longrun.core.geo.gpx import haversine_m, off_line_m
+from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
 from longrun.core.models.plan import TOO_SMALL_TO_SAY, Attempt
+from longrun.core.plan.by_point import drawn_by
 from longrun.core.routing.avoid import drawn_ground
-from longrun.core.routing.base import NoRouteError, RouterUnavailable
-from longrun.core.routing.spurs import without_spurs
 from longrun.core.scorers.resupply_schedule import (
     GAP_CODES,
     Limits,
@@ -327,33 +325,12 @@ def drawn_through(
     costing: CostingModel | None,
     ctx: ScorerContext,
 ) -> list[Route]:
-    """The router's way from one end of `between` to the other by the stop, or none.
+    """The router's way from one end of `between` to the other by the stop, or none (`drawn_by`).
 
-    A dead end up to the stop is the point of it and stays. None where the way ends further from
-    the place than the scorer counts, which is what a tap inside a fence looks like.
+    None where the way ends further from the place than the scorer counts, which is what a tap
+    inside a fence looks like.
     """
-    first, last = between.points[0], between.points[-1]
-    ends = [LatLon(lat=p.lat, lon=p.lon) for p in (first, last)]
-    try:
-        way = router.route(
-            [ends[0], stop.position, ends[1]], avoid_polygons=areas or None, custom_model=costing
-        )
-    except (NoRouteError, RouterUnavailable):
-        return []
-    except CacheMiss:
-        # Offline on the runner's own cache a plan is followed or fails (ADR 0116). A recording
-        # from before there was such a question has no answer to it, and is no worse for that.
-        if ctx.from_own_cache:
-            raise
-        return []
-    near = min(way.points, key=lambda p: haversine_m(p.lat, p.lon, *_at(stop)))
-    if off_line_m(way.points, *_at(stop)) > DEFAULT_BUFFER_M:
-        return []
-    return [without_spurs(way, keep=[LatLon(lat=near.lat, lon=near.lon)])]
-
-
-def _at(stop: Stop) -> tuple[float, float]:
-    return stop.place.lat, stop.place.lon
+    return drawn_by(router, between, stop.position, areas, costing, ctx, DEFAULT_BUFFER_M)
 
 
 # --- what the sheet says -----------------------------------------------------

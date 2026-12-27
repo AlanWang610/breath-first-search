@@ -158,9 +158,9 @@ def via_command(
 ) -> None:
     """Add a via point to the request (scope 7.8's `pin_waypoint`, scope 10.3's drag).
 
-    The line is left alone. Drawing one through the new point is a routing call - see
-    `longrun edit reroute` - and until it happens `gpx_verify` is what reports that the
-    stored route does not visit it.
+    The line is left alone. Drawing one through the new point is a routing call - `longrun edit
+    reroute`, or `longrun repair` of a line you brought (ADR 0140) - and until it happens
+    `gpx_verify` is what reports that the stored route does not visit it.
     """
     plan = _load(plan_path)
     via, index = insert_via(plan.request.via, _point(at), plan.route, at_m)
@@ -169,8 +169,7 @@ def via_command(
     if has_ends(plan.request):
         typer.echo(f"re-route to draw through it: longrun edit reroute {plan_path}")
     else:
-        typer.echo(how_to_pass(plan.request))
-        typer.echo(f"   {_CHOOSE.format(plan=plan_path)}")
+        typer.echo(how_to_pass(plan.request, plan_path))
     _write(edited, plan_path)
 
 

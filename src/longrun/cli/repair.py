@@ -36,6 +36,7 @@ from longrun.core.routing.avoid import area_from_polygon
 from longrun.planning import (
     DEFAULT_START,
     BadRequest,
+    Places,
     Where,
     already_there,
     budget_for,
@@ -86,6 +87,12 @@ def repair(
     ),
     lock: list[str] = typer.Option(
         [], "--lock", help="Stretch never to reroute, START-END in metres. Repeatable."
+    ),
+    via: list[str] = typer.Option(
+        [],
+        "--via",
+        help="A point to go by, as for `plan`: the stretch nearest it is replaced by one that "
+        "goes there. Repeatable.",
     ),
     avoid_name: list[str] = typer.Option(
         [],
@@ -151,31 +158,15 @@ def repair(
     # caller who went to the trouble of exporting it.
     offline = offline or offline_from_env()
     rounds = 0 if score_only else rounds
+
+    def report(line: str) -> None:
+        # With no --out the sheet is what stdout is for.
+        typer.echo(line, err=out is None)
+
     try:
         budget = budget_for(minutes)
         route, stored, loose = read_line(gpx_path, budget)
         profile = (load_profile if no_standing else profile_in_use)(profile_path)
-        asked = build_request(
-            {
-                "date": date,
-                "start": start,
-                "start_window": start_window,
-                "earliest_start": earliest_start,
-                "arrive_by": arrive_by,
-                "total_budget": total_budget,
-                "target_km": target_km,
-                "tolerance_pct": tolerance_pct,
-                "avoid_names": avoid_name,
-                "avoid_polygons": avoid_areas(avoid_polygon),
-                "overrides": parse_overrides(overrides),
-                "locked": lock,
-                "utc_offset_hours": utc_offset,
-            },
-            route=route,
-            stored=stored,
-            forget=forget,
-            curves=profile.pacing.value,
-        )
         where = Where(
             root=fixtures or Path("data"),
             offline=offline,
@@ -190,6 +181,29 @@ def repair(
 
     with runners_cache(cache_path, offline=offline, root=fixtures or Path("data")) as cache:
         try:
+            asked = build_request(
+                {
+                    "date": date,
+                    "start": start,
+                    "start_window": start_window,
+                    "earliest_start": earliest_start,
+                    "arrive_by": arrive_by,
+                    "total_budget": total_budget,
+                    "target_km": target_km,
+                    "tolerance_pct": tolerance_pct,
+                    "via": via,
+                    "avoid_names": avoid_name,
+                    "avoid_polygons": avoid_areas(avoid_polygon),
+                    "overrides": parse_overrides(overrides),
+                    "locked": lock,
+                    "utc_offset_hours": utc_offset,
+                },
+                place=Places(where, cache, budget, report),
+                route=route,
+                stored=stored,
+                forget=forget,
+                curves=profile.pacing.value,
+            )
             ran = run_plan(
                 asked,
                 where,
@@ -202,9 +216,11 @@ def repair(
                 rounds=rounds,
                 neutral=neutral,
                 standing=standing_for(profile_path, leave_out=no_standing),
-                # With no --out the sheet is what stdout is for.
-                report=lambda line: typer.echo(line, err=out is None),
+                report=report,
             )
+        except BadRequest as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=2) from exc
         except CacheMiss as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=5) from exc

@@ -194,7 +194,7 @@ def test_what_to_do_after_a_point_or_an_area_is_something_that_works_on_that_pla
     point = _run("via", str(plan_file), "--at", at).output  # type: ignore[attr-defined]
     shut = _run("avoid", str(plan_file), "--polygon", area).output  # type: ignore[attr-defined]
     assert "reroute" not in point + shut and "re-route" not in point + shut
-    assert f"longrun edit choose {plan_file} " in point
+    assert f"longrun repair {plan_file} --out DIR" in point
     assert f"longrun edit alternatives {plan_file} " in shut
 
     refused = runner.invoke(app, ["edit", "reroute", str(plan_file)])
@@ -211,7 +211,8 @@ def test_what_to_do_after_a_point_or_an_area_is_something_that_works_on_that_pla
 def test_a_point_the_line_misses_is_told_what_will_put_it_on(
     plan_file: Path, tmp_path: Path
 ) -> None:
-    """Check 11 sent a supplied line to `edit reroute`, which refuses every one (ADR 0134)."""
+    """Check 11 sent a supplied line to `edit reroute`, which refuses every one (ADR 0134). A
+    repair takes it there (`test_via_in_repair.py`), and so does a line put in by hand."""
     lat = BASE_LAT + 0.002
 
     def passes() -> Any:
@@ -222,9 +223,9 @@ def test_a_point_the_line_misses_is_told_what_will_put_it_on(
 
     _run("via", str(plan_file), "--at", f"{lat},{BASE_LON + 5 * STEP_DEG}")
     assert passes().status == "failed"
-    assert "longrun edit choose" in passes().detail and "edit reroute" not in passes().detail
+    assert "`longrun repair` of this plan" in passes().detail
+    assert "edit reroute" not in passes().detail
 
-    # And that does it: a line from the run, by the point and back to the run.
     points = _plan(plan_file).route.points
     a, b = points[3], points[7]
     way = [(a.lat, a.lon, None), (lat, BASE_LON + 5 * STEP_DEG, None), (b.lat, b.lon, None)]
