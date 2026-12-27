@@ -46,7 +46,9 @@ from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.plan.attempts import CUT_SHORT_SAID
 from longrun.core.plan.unverified import Unverified, unverified_in
 from longrun.core.plan.warnings import offenders_said
+from longrun.core.preferences.floors import WBGT_HARD_C
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+from longrun.core.scorers.heat import WBGT_SOFT_C
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.coverage import CoverageEntry
@@ -603,7 +605,11 @@ def _facts(plan: Plan) -> str:
         items.append(("Shade", f"{float(sun['shaded_fraction']):.0%}", str(sun.get("surface", ""))))
     heat = _summary_values(_by_scorer(plan).get("heat_stress") or _empty())
     if heat.get("max_wbgt_c") is not None:
-        items.append(("Peak WBGT", f"{float(heat['max_wbgt_c']):.1f} °C", "soft 26 / hard 30"))
+        # What it was flagged by, which is the runner's own where they raised the floor.
+        soft = float(heat.get("soft_threshold_c", WBGT_SOFT_C))
+        hard = float(heat.get("hard_floor_c", WBGT_HARD_C))
+        limits = f"soft {soft:g} / hard {hard:g}"
+        items.append(("Peak WBGT", f"{float(heat['max_wbgt_c']):.1f} °C", limits))
     resupply = _summary_values(_by_scorer(plan).get("resupply_schedule") or _empty())
     if resupply.get("max_dry_gap_min") is not None:
         items.append(

@@ -11,6 +11,9 @@ hard heat, then time without water past its limit, then a gate or a park that is
 heat, then darkness and services, then the runner's own sign on sun. The planner never asks (ADR
 0067), so the hour is taken and the sheet says which and why.
 
+Hard heat is past the runner's own floor where they raised it (scope 6.3), and soft heat starts no
+higher than that.
+
 A shut gate is in the comfort tier and yet before soft heat: it is there because the clock can open
 it (ADR 0013), and here is where the clock is chosen (ADR 0152).
 
@@ -60,12 +63,14 @@ def choose_start(
     window: TimeWindow | None = None,
     place: LatLon | None = None,
     warned: Sequence[tuple[datetime | None, datetime | None]] = (),
+    floor_c: float = WBGT_HARD_C,
 ) -> StartChoice | None:
     """The best start in the sweep, or `None` when there was nothing to choose between.
 
     `window` is the one that was swept, which says whether a row's hour is after midnight, and
     `place` is where the clock hangs, for a night it changes. `warned` is when each weather
     warning on the line is in force: an hour under one is chosen only when all of them are.
+    `floor_c` is where heat is dangerous for this runner (`heat_floor`).
     """
     if not rows or not etas:
         return None
@@ -94,7 +99,7 @@ def choose_start(
 
         def key_of(row: dict[str, Any]) -> tuple[float, ...]:
             at = moment_of(row, etas[0], window)
-            return (late(row), *_key(row, at, profile, remarks, unforecast, shut, dry))
+            return (late(row), *_key(row, at, profile, remarks, unforecast, shut, dry, floor_c))
 
         best = min(alike, key=key_of)
         return key_of(best), best, unforecast
@@ -116,7 +121,7 @@ def choose_start(
             f"{thirstier['start']} has {_over(thirstier)}"
         )
     if any(map(_meets_shut, every)):
-        reason += _about_shut(best, every, unwarned, settle(shut=False)[1], late)
+        reason += _about_shut(best, every, unwarned, settle(shut=False)[1], late, floor_c)
     if best is not (beaten := settle(remarks=False)[1]):
         reason += _settled_by_remarks(best, beaten, profile)
     return StartChoice(start=start, reason=reason, considered=considered)
@@ -189,8 +194,20 @@ def _meets_shut(row: dict[str, Any]) -> bool:
     return any(_unsafe(row)) or bool(row.get("shut_severity"))
 
 
-def in_hard_heat(row: Mapping[str, Any]) -> bool:
-    return float(row.get("peak_wbgt_c") or 0.0) > WBGT_HARD_C
+def heat_floor(results: Sequence[ScorerResult]) -> float:
+    """Where heat is dangerous for this runner: the floor `heat_stress` flagged by, which is their
+    own where they raised it (scope 6.3). Read off its result, so that other hours are judged as
+    the hour of the plan was, whatever the floor is by the time a stored plan is read again."""
+    for result in results:
+        if result.name == "heat_stress":
+            for m in result.measurements:
+                if (floor := m.values.get("hard_floor_c")) is not None:
+                    return float(floor)
+    return WBGT_HARD_C
+
+
+def in_hard_heat(row: Mapping[str, Any], floor_c: float) -> bool:
+    return float(row.get("peak_wbgt_c") or 0.0) > floor_c
 
 
 def _dry_steps(row: Mapping[str, Any]) -> int:
@@ -214,6 +231,7 @@ def _key(
     unforecast: bool = False,
     shut: bool = True,
     dry: bool = True,
+    floor_c: float = WBGT_HARD_C,
 ) -> tuple[float, ...]:
     """Lower is better, among hours that are as safe as each other. An axis with no data ties, so
     it cannot decide."""
@@ -224,13 +242,13 @@ def _key(
     sunlit = float(row.get("sunlit_fraction") or 0.0)
     sun = round(-_sun_sign(row, profile) * sunlit, 2)
     return (
-        in_hard_heat(row),
+        in_hard_heat(row, floor_c),
         # Minutes and not how many stretches: one of six hours is not better than two of three.
         _dry_steps(row) if dry else 0,
         # Weighed by how sure its hours are: a rule somebody read off a page is half a gate.
         float(row.get("shut_severity") or 0.0) if shut else 0.0,
         # Half a degree and five minutes are the resolution of the inputs, not of the sort.
-        round(max(0.0, heat - WBGT_SOFT_C) * 2) / 2,
+        round(max(0.0, heat - min(WBGT_SOFT_C, floor_c)) * 2) / 2,
         round(dark / 5.0),
         # Ten minutes, for the same reason. Heat outranks the last train, so its stand-in does.
         _high_sun(row) if unforecast else 0.0,
@@ -252,6 +270,7 @@ def _about_shut(
     unwarned: Sequence[dict[str, Any]],
     otherwise: dict[str, Any],
     late: Callable[[dict[str, Any]], int],
+    floor_c: float,
 ) -> str:
     """What gates, tides and closures had to do with it, where any start in the window meets one.
 
@@ -273,9 +292,9 @@ def _about_shut(
         why = "is out in the weather warning"
     elif min(map(late, open_to)) > late(best):
         why = "breaks a time limit" + (" by more" if late(best) else "")
-    elif not in_hard_heat(best) and all(map(in_hard_heat, open_to)):
+    elif not in_hard_heat(best, floor_c) and all(in_hard_heat(row, floor_c) for row in open_to):
         why = "is in dangerous heat"
-    elif all(in_hard_heat(row) or _dry_steps(row) > _dry_steps(best) for row in open_to):
+    elif all(in_hard_heat(row, floor_c) or _dry_steps(row) > _dry_steps(best) for row in open_to):
         why = "is in dangerous heat or goes longer past the safe time without water"
     else:
         why = "has less known of it"
@@ -372,4 +391,11 @@ def _why(
     return ", ".join(parts)
 
 
-__all__ = ["candidate_rows", "choose_start", "in_hard_heat", "is_warned", "moment_of"]
+__all__ = [
+    "candidate_rows",
+    "choose_start",
+    "heat_floor",
+    "in_hard_heat",
+    "is_warned",
+    "moment_of",
+]

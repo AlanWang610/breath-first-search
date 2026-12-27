@@ -2292,7 +2292,7 @@ def _choose_start(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute) ->
     if request.start_window is None:
         return None
     from longrun.core.plan.constraints import start_of
-    from longrun.core.plan.start_time import candidate_rows, choose_start
+    from longrun.core.plan.start_time import candidate_rows, choose_start, heat_floor
     from longrun.core.scorers.hazards import WARNING_CODES
 
     hazards = pad.result("hazards")
@@ -2306,6 +2306,7 @@ def _choose_start(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute) ->
         window=request.start_window,
         place=start_of(scored.route),
         warned=[f.holds for f in flags if f.holds and f.reason_code in WARNING_CODES],
+        floor_c=heat_floor(pad.results),
     )
 
 
