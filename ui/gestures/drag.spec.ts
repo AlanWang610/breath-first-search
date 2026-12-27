@@ -2,14 +2,15 @@
  * Bending the line, moving the hour, and doing both without a mouse (scope 10.3).
  *
  * Dragging the route adds a via; dragging anything else pans. The seeded plan is a repaired
- * one with nothing to route between, so what is asserted is the edit, and that the re-route
- * which follows it on a routed plan is not sent for this one.
+ * one, so what follows the via is a repair, and on a routed plan it is a re-route. Neither has a
+ * router here: the test answers for it.
  */
 import { expect, test } from "./harness";
 import { seedArriveBy } from "./seed";
 
 test("dragging the line adds a via where it was let go, and does not move the map", async ({ app }) => {
   await app.open();
+  await app.withoutRepair();
   const at = await app.midOf(9);
   // `pixelOnRoute` leaves the pointer hovering, popup open, as a person's would be.
   const elsewhere = await app.cursorPixel(await app.midOf(14));
@@ -86,6 +87,54 @@ test("on a routed plan the re-route follows the via, and the switch stops it", a
   await app.write(add);
   expect((await app.stored()).request.via).toHaveLength(2);
   expect(sent).toEqual(["reroute"]);
+});
+
+test("on a repaired plan a point is dragged, Repair is pressed, and the line runs by it", async ({ app }) => {
+  const { page } = app;
+  await app.open();
+  await app.withoutRepair();
+  const sent: unknown[] = [];
+  // The repair needs a router and is the API tests' (`test_repair_in_place.py`). What stands in
+  // for it here is a real job on the same plan, which puts the way by the point in.
+  await page.route(`**/api/plans/${app.planId}/repair`, async (route) => {
+    sent.push(route.request().postDataJSON());
+    const plan = await app.stored();
+    const [via] = plan.request.via;
+    const [from, to] = [plan.segments[8], plan.segments[11]];
+    const at = (metres: number) => plan.route.points.find((point) => point.cum_dist_m >= metres)!;
+    const [leaves, joins] = [at(from.cum_start_m), at(to.cum_start_m)];
+    const response = await route.fetch({
+      url: new URL(`/api/plans/${app.planId}/choose`, page.url()).href,
+      postData: JSON.stringify({
+        start_m: leaves.cum_dist_m,
+        end_m: joins.cum_dist_m,
+        alternative: [leaves, via, joins].map((point) => `${point.lat},${point.lon}`),
+      }),
+    });
+    await route.fulfill({ response });
+  });
+
+  const pixel = await app.pixelOnRoute(app.midOf(9));
+  const point = { x: pixel.x + 10, y: pixel.y - 30 };
+  await page.mouse.move(pixel.x, pixel.y);
+  await page.mouse.down();
+  await page.mouse.move(point.x, point.y, { steps: 4 });
+  await app.write(() => page.mouse.up());
+  expect(sent).toEqual([]);
+  expect(await app.probe(point, /^s\d{5}:/, 0), "the line is not there yet").toBeNull();
+
+  await page.getByLabel("Minutes for the repair").fill("6");
+  await app.write(() => page.getByRole("button", { name: "Repair", exact: true }).click());
+  expect(sent).toEqual([{ minutes: 6 }]);
+  expect(await app.probe(point, /^s\d{5}:/, 6), "the line drawn on the map runs by the point").not.toBeNull();
+
+  // With the switch on, the repair follows a point by itself.
+  await page.getByRole("checkbox", { name: "Repair straight after a via or an area" }).check();
+  await page.getByRole("button", { name: "Add a via", exact: true }).click();
+  const typed = (await app.stored()).route.points[60];
+  await page.getByLabel("Or type it, lat,lon").fill(`${typed.lat},${typed.lon}`);
+  await page.getByRole("button", { name: "Use it" }).click();
+  await expect.poll(() => sent.length).toBe(2);
 });
 
 test("the slider says which hours would break a limit, before one is used", async ({ app }) => {
@@ -258,6 +307,7 @@ test.describe("on a phone", () => {
     await page.waitForTimeout(500);
     expect((await app.stored()).request.via).toHaveLength(0);
 
+    await app.withoutRepair();
     const second = await onLine();
     await touch("touchStart", second);
     await expect(hint).toBeVisible();

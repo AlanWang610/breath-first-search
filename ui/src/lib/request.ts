@@ -71,6 +71,14 @@ export function lines(text: string): string[] {
     .filter((line) => line !== "");
 }
 
+/** A box for minutes as the server takes it, or nothing where the box was left empty. */
+export function minutesOf(typed: string): { minutes?: number | string } {
+  const text = typed.trim();
+  if (text === "") return {};
+  // What is not a number goes as typed, for the server to refuse by name.
+  return { minutes: Number.isFinite(Number(text)) ? Number(text) : text };
+}
+
 export function requestBody(form: RequestForm): RequestBody {
   const body: RequestBody = planBody(form);
   if (form.loop) {
@@ -95,9 +103,7 @@ export function requestBody(form: RequestForm): RequestBody {
   if (form.arriveBy) body.arrive_by = form.arriveBy;
   if (form.earliestStart) body.earliest_start = form.earliestStart;
   if (form.totalTime.trim()) body.total_budget = form.totalTime.trim();
-  const minutes = form.minutes.trim();
-  // What is not a number goes as typed, for the server to refuse by name.
-  if (minutes !== "") body.minutes = Number.isFinite(Number(minutes)) ? Number(minutes) : minutes;
+  Object.assign(body, minutesOf(form.minutes));
   if (Object.keys(form.overrides).length > 0) body.overrides = form.overrides;
   return body;
 }

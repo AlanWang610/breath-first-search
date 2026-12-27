@@ -82,8 +82,11 @@ different ground after one (ADR 0032). Then:
   An area over the cap comes back refused with its size, which is something you can act on
   by drawing a smaller one.
 - **Re-route**: draw the whole line again through the request as it now stands — the
-  gesture that makes a via and an avoid area count (M32, below). On a plan that can be
-  routed it follows either one by itself, unless the box beside it is cleared.
+  gesture that makes a via and an avoid area count (M32, below). It follows either one by
+  itself, unless the box beside it is cleared.
+- **Repair**: the same button on a line you brought (ADR 0144). The line is taken by the
+  points and off the areas where there is a way, improved where it is flagged, and kept
+  everywhere else. "Minutes for the repair" gives a long run more than the usual three.
 - **Start at HH:MM**: move the plan's start to the slider's hour. Only what reads the clock is
   scored again; a lock, a via or an area re-scores nothing, and a moved line re-scores
   everything (ADR 0084).
@@ -102,8 +105,8 @@ whatever fit has been saved since (ADR 0051) — and re-scores it in the same jo
 `longrun edit reroute` does from a shell. It routes on the API's own router
 (`LONGRUN_GRAPHHOPPER_URL`, else the region the points fall in); the body names no URL,
 because a browser that could point the server at one would not be making a gesture. A
-repaired plan has no start and end to draw between, so the button is off and the page says
-why.
+repaired plan has no start and end to draw between, and drawing it again would replace your
+own line, so there the button is **Repair**: `longrun repair plan.json`, on the stored plan.
 
 ## Ask or change: the chat pane (ADR 0086)
 
@@ -246,7 +249,7 @@ scores for itself from `tests/golden/routes/` (ADR 0041 — nothing is committed
 | **choose** | a drawn line spliced in, auto-locked as the runner's, re-scored offline against the golden's fixtures, its heights read from the golden's terrain model |
 | **timeline scrub** | the distance named, the cursor drawn, the map marker walking the route, and all of it cleared on leaving the strip |
 | **draw with** | the vector choice the form offers with and without a saved fit (written to the suite's own profile), and the two flags each choice sends — read off an intercepted `POST /api/plans`; a plan with no recorded vector says so |
-| **drag for a via** | a press on the line and a drop off it store one via there, the map does not pan, Escape undoes it; a finger has to hold first, and moving at once pans; the re-route after it is sent on a routable plan and not when switched off |
+| **drag for a via** | a press on the line and a drop off it store one via there, the map does not pan, Escape undoes it; a finger has to hold first, and moving at once pans; the re-route after it is sent on a routable plan, and the repair on a repaired one, and neither when switched off |
 | **overlays, places, alternatives** | each is off or on as its switch says, read back through the hover off the rendered frame; an option seeded beside the plan is labelled, used, locked, and gone once the line has moved; a line passed over comes out as long as its card says |
 | **a slow basemap, small screens** | the plan is drawn while tiles are still coming, and every key and tick beside the strip can be read at 1280 and 390 px |
 | **the strip** | every series read out at the cursor against the plan's own measurements; a drag selects; the same with the keyboard alone, through to a lock |
@@ -256,7 +259,7 @@ scores for itself from `tests/golden/routes/` (ADR 0041 — nothing is committed
 | **preferences for one run** | a change on the form goes out as an override and the saved profile is untouched; a surface goes with how strongly |
 | **a long run** | a 55 km line at 1280 and 390 px: unbroken, red above the rest, a 48 m hard crossing visible, places as dots; the frame follows the map's size until the map is moved |
 | **a phone** | 390 px wide: map first, nothing off the side, a tap selects |
-| **re-route** | on a repaired plan the button is off and the reason is on the page; the redraw itself is the API tests' (stubbed router) and the contract tier's (a live one) |
+| **re-route, repair** | a repaired plan has Repair and no Re-route; a point is dragged, Repair is pressed and the line on the map runs by it, with a job of the server's standing in for the router; the redraw and the repair themselves are the API tests' (stubbed router), and the contract tier has the redraw on a live one |
 | **chat** | a message changes nothing until its button is pressed; a preference is saved only by its own button; "this" is the selection; the no-key notice |
 | **preferences** | an edit saved as `stated`; how strongly a surface is wanted, and how much another entry counts, with none offered where it takes none; a floor refused in the server's words; the plan re-scored against the saved profile |
 | **plan list** | an edit leaves a version and the two compare; each export button downloads its file |

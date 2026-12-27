@@ -614,9 +614,9 @@ def plan_route(
     # Said once the last stretch has been tried. The checks go on where the rounds left off, so
     # what the rounds counted was one or two short of the sheet's own list.
     if (why := search.spent or search.out_of_time) is not None:
-        on_page: str | None = "under More"
+        on_page: str | None = '"Minutes to search" under More'
         if pad.request.mode == "repair":
-            on_page = None if has_ends(pad.request) else "beside Repair"
+            on_page = None if has_ends(pad.request) else '"Minutes for the repair"'
         why += longer(ctx.budget, on_page=on_page)
         ctx.budget.note(stopped_improving(pad.attempts, why))
     request = pad.request

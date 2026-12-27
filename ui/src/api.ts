@@ -234,7 +234,7 @@ export interface Plan {
   };
   /**
    * Only the part of `PlanRequest` the page reads: whether there is anything to re-route
-   * between. A repaired plan has neither end - its line is the runner's own.
+   * between. A repaired plan has neither end - its line is the runner's own, and is repaired.
    */
   request?: {
     date?: string;
@@ -249,7 +249,7 @@ export interface Plan {
       /** ISO 8601, as `PT5H45M`. */
       total_budget?: string | null;
     };
-    /** What the person asked for on the map, drawn back on it until a re-route obeys it. */
+    /** What the person asked for on the map, drawn back on it until the line obeys it. */
     via?: { lat: number; lon: number }[];
     avoid_polygons?: { type: "Feature"; geometry: unknown }[];
     locked?: { start_m: number; end_m: number; reason?: string | null; source?: string }[];
@@ -710,7 +710,7 @@ export const api = {
       }),
   },
   /**
-   * The six gestures (scope 10.3), each one a POST to a plan **id**.
+   * The gestures (scope 10.3), each one a POST to a plan **id**.
    *
    * No path, ever: `tools/` is file-path-parameterised throughout and the same convention
    * with write semantics over HTTP is a different thing entirely (ADR 0036). So `choose`
@@ -739,6 +739,8 @@ export const api = {
     ) => write(id, "refresh", body),
     /** Draw the line again through the stored request - what makes a via and an avoid count. */
     reroute: (id: string, body: { only?: string[] } = {}) => write(id, "reroute", body),
+    /** The same for a line the runner brought, which is kept wherever it need not move. */
+    repair: (id: string, body: { minutes?: number | string } = {}) => write(id, "repair", body),
     /** The slider's hour, on the plan's own date: only what reads the clock is re-scored. */
     start: (id: string, body: { at: string }) => write(id, "start", body),
   },

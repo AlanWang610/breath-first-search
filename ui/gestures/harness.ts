@@ -263,6 +263,14 @@ export class App {
     return found.id;
   }
 
+  /**
+   * Leave a via or an area at what it stores. The seeded plan is a repaired one, so a repair
+   * follows each by itself, and that needs a router, which this suite does not have.
+   */
+  async withoutRepair(): Promise<void> {
+    await this.page.getByRole("checkbox", { name: "Repair straight after a via or an area" }).uncheck();
+  }
+
   /** Click a segment, and wait for the panel to say which stretch is now selected. */
   async selectSegment(index: number): Promise<string> {
     const id = await this.segmentId(index);
