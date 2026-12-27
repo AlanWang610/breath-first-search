@@ -56,6 +56,7 @@ from longrun.core.routing.graphhopper import (
     FOOT_PROFILE,
     NO_FERRY,
     TIMEOUT_S,
+    WALK_DETAILS,
     WAY_ID_DETAIL,
     DriveLeg,
     cue_sheet_of,
@@ -67,6 +68,9 @@ from longrun.core.routing.graphhopper import (
     route_body,
     summaries_of,
     summary_details,
+    walk_body,
+    walk_points,
+    walks_of,
     where_asked,
 )
 
@@ -254,6 +258,11 @@ class CachedRouter:
     def drive_legs(self, waypoints: list[LatLon]) -> list[DriveLeg]:
         body = drive_body(waypoints)
         return legs_of(self._paths(body, waypoints)[0])
+
+    def walks_m(self, here: LatLon, places: list[LatLon], *, back: bool = False) -> list[float]:
+        points = walk_points(here, places)
+        paths = self._answered(walk_body(here, places), points, wait_s=TIMEOUT_S)
+        return walks_of(paths[0], here, places, back=back)
 
     def alternatives(
         self,
@@ -448,7 +457,7 @@ class CachedRouter:
     ) -> list[dict[str, Any]]:
         args = route_args(body, waypoints, self.graph)
         if (
-            "snap_preventions" in args
+            ("snap_preventions" in args or args.get("details") == list(WALK_DETAILS))
             and getattr(self.cache, "offline", False)
             and peek(self.cache, ROUTE_TOOL, args, STATIC_DAY) is None
         ):

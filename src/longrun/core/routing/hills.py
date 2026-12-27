@@ -31,7 +31,7 @@ SAME_M = 1.0
 
 #: What a caller looks for on a router before it asks. A wrapper that hid one would leave the
 #: turns or the crew's driving times off the sheet, and call the router unable.
-NOT_EVERY_ROUTER_CAN = ("match_cues", "drive_legs", "encoded_values")
+NOT_EVERY_ROUTER_CAN = ("match_cues", "drive_legs", "walks_m", "encoded_values")
 
 
 class CheckedHills:

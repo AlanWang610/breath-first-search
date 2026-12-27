@@ -100,7 +100,7 @@ def _plan(*, unread: bool = False) -> Plan:
 def test_the_markdown_sheet_says_when_the_next_train_leaves_the_finish() -> None:
     sheet = render_markdown(_plan())
 
-    assert "**At the finish:** Embarcadero, reached ~18:09 on foot." in sheet
+    assert "**At the finish:** Embarcadero, reached ~18:09 at the soonest." in sheet
     assert "- Blue-S to Daly City: 18:12, 18:32; last tonight 00:57" in sheet
     assert "outside the window gtfs-t@72 declares" in sheet
 
@@ -109,7 +109,7 @@ def test_the_markdown_sheet_lists_every_bailout_with_its_time_and_walk() -> None
     """At the stop = the waypoint's ETA plus the walk: 240 m at 1.2 m/s is 3 min 20 s."""
     sheet = render_markdown(_plan())
 
-    assert "| km | at the stop | station | walk | next departures |" in sheet
+    assert "| km | at the stop | station | straight line | next departures |" in sheet
     assert "| 1.2 | 17:53 | Embarcadero | 240 m | Blue-S to Daly City 17:55, 18:12 |" in sheet
 
 

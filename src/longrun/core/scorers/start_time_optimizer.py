@@ -74,9 +74,9 @@ from longrun.core.scorers.heat import WEATHER, segment_altitude, segment_means, 
 from longrun.core.scorers.services import find_services, open_when
 from longrun.core.scorers.sun import irradiance
 from longrun.core.scorers.transit import (
-    ENDPOINT_REACH_M,
     SEARCH_BUFFER_M,
     STOPS_LAYER,
+    WALK_REACH_M,
     StopsInReach,
     walk_to,
 )
@@ -459,7 +459,7 @@ def _finish_stops(
     except (LayerNotFound, FileNotFoundError):
         return None
     finish = route.points[-1]
-    until = last + walk_to(ENDPOINT_REACH_M) + timedelta(minutes=HORIZON_MIN)
+    until = last + walk_to(WALK_REACH_M) + timedelta(minutes=HORIZON_MIN)
     return StopsInReach(ctx, frame, route, finish.lat, finish.lon, first, until)
 
 

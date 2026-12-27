@@ -36,8 +36,10 @@ from longrun.core.data.gtfs import (
 )
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
-from longrun.core.models.geometry import Route, RoutePoint
+from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.profile import PreferenceProfile
+from longrun.core.routing.base import NoRouteError, RouterUnavailable
+from longrun.core.routing.cached import CachedRouter
 from longrun.core.scorers import bailouts as bailouts_mod
 from longrun.core.scorers import transit as transit_mod
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
@@ -1365,10 +1367,14 @@ def test_a_finish_before_the_feeds_calendar_is_not_known_and_says_why(tmp_path: 
 @pytest.mark.parametrize(
     ("begins", "said"),
     [
-        (date(2026, 12, 21), "nothing leaves the nearest stop, McDowell Rd (0 m), then"),
+        (
+            date(2026, 12, 21),
+            "the nearest stop, McDowell Rd (0 m in a straight line), has nothing leaving then",
+        ),
         (
             date(2027, 1, 3),
-            "whether anything leaves the nearest stop, McDowell Rd (0 m), then is not known: "
+            "whether anything leaves the nearest stop, McDowell Rd (0 m in a straight line), then "
+            "is not known: "
             "gtfs-v's calendar runs 2027-01-03 to 2027-04-25, and 2026-12-25 is outside it",
         ),
     ],
@@ -1466,7 +1472,132 @@ def test_a_stop_whose_departures_are_all_cancelled_is_passed_by() -> None:
     assert _summary(result)["finish_served"] is True
     [board] = result.departures
     assert board.stop_key == "w:FAR"
-    assert board.others == "what leaves the nearest stop, McDowell Rd (0 m), then is cancelled"
+    near = "the nearest stop, McDowell Rd (0 m in a straight line)"
+    assert board.others == f"what leaves {near}, then is cancelled"
+
+
+# --- how far a stop is on foot (ADR 0146) ------------------------------------------------
+
+
+class _Feet:
+    """A router by how far each stop is on foot, which `None` has no way to."""
+
+    def __init__(self, **metres: float | None) -> None:
+        self.metres, self.asked = metres, 0
+
+    def walks_m(self, here: LatLon, places: list[LatLon], *, back: bool = False) -> list[float]:
+        self.asked += 1
+        by_step = {"near": 0.0, "far": 0.002}
+        found = [
+            self.metres[min(by_step, key=lambda name: abs(place.lon - here.lon - by_step[name]))]
+            for place in places
+        ]
+        if None in found:
+            raise NoRouteError(here, places[0], detail="no way there")
+        return found  # type: ignore[return-value]
+
+
+def _finish_with(router: Any, tmp_path: Path, when: datetime) -> Any:
+    route = _route()
+    ctx = _ctx_with(_Layers(transit_stops=_near_and_far(route)), _christmas(tmp_path))
+    ctx.router = router
+    return transit_mod.transit(route, _segments(route), ctx, [when] * len(route.points))
+
+
+CHRISTMAS = datetime(2026, 12, 25, 17, 0)
+
+
+def test_a_stop_up_a_bluff_does_not_serve_the_finish_below_it(tmp_path: Path) -> None:
+    """Swan Island at 00:38: "365 m away, reached ~00:43 on foot", and it is four kilometres."""
+    result = _finish_with(_Feet(near=120.0, far=4011.0), tmp_path, CHRISTMAS)
+    values = _summary(result)
+    assert values["finish_served"] is False
+    assert (values["finish_stop_m"], values["finish_stop_walked"]) == (120.0, True)
+    (flag,) = [f for f in result.flags if f.reason_code == "finish_after_last_departure"]
+    assert "McDowell Rd (Line 1) is 120 m on foot from the finish but" in (flag.detail or "")
+    far = "The Other, 176 m off in a straight line, is 4.0 km on foot"
+    assert (flag.detail or "").endswith(f", and {far}")
+    assert result.departures[0].notes()[0] == far
+
+
+def test_the_board_is_read_for_the_walk_there_is(tmp_path: Path) -> None:
+    result = _finish_with(_Feet(near=120.0, far=600.0), tmp_path, CHRISTMAS)
+    [board] = result.departures
+    assert _summary(result)["finish_stop_m"] == 600.0 and board.station == "The Other"
+    assert board.arrive_at == CHRISTMAS + timedelta(seconds=500)
+    assert board.notes()[0] == (
+        "the nearest stop, McDowell Rd (120 m on foot), has nothing leaving then"
+    )
+
+
+def test_the_nearest_is_the_nearest_on_foot(tmp_path: Path) -> None:
+    ordinary = datetime(2026, 12, 28, 17, 0)
+    feet = _Feet(near=900.0, far=200.0)
+    result = _finish_with(feet, tmp_path, ordinary)
+    assert _summary(result)["finish_stop_m"] == 200.0
+    # Both ends of the line, and every stop of an end in one request.
+    assert feet.asked == 2
+
+
+def test_a_finish_no_stop_can_be_walked_from_is_unserved_and_says_how_far(tmp_path: Path) -> None:
+    result = _finish_with(_Feet(near=3200.0, far=2900.0), tmp_path, CHRISTMAS)
+    (flag,) = [f for f in result.flags if f.reason_code == "finish_unserved"]
+    assert (flag.detail or "").endswith("is The Other (Line 1), 2.9 km on foot")
+    assert _summary(result)["finish_served"] is False
+
+
+def test_one_stop_with_no_way_to_it_does_not_hide_the_walk_to_the_other(tmp_path: Path) -> None:
+    result = _finish_with(_Feet(near=None, far=300.0), tmp_path, CHRISTMAS)
+    assert _summary(result)["finish_stop_m"] == 300.0
+    assert _summary(result)["finish_served"] is True
+
+
+class _Down:
+    def walks_m(self, *_: Any, **__: Any) -> list[float]:
+        raise RouterUnavailable("gone")
+
+
+@pytest.mark.parametrize("router", [_Down(), _Feet(near=None, far=None), object(), None])
+def test_with_no_walk_to_go_by_it_is_the_straight_line_and_says_so(
+    tmp_path: Path, router: Any
+) -> None:
+    result = _finish_with(router, tmp_path, CHRISTMAS)
+    values = _summary(result)
+    assert values["finish_served"] is True and "finish_stop_walked" not in values
+    assert values["finish_stop_m"] == pytest.approx(176.0, abs=3.0)
+    assert "(0 m in a straight line)" in result.departures[0].notes()[0]
+
+
+def test_every_walk_is_asked_in_one_request_and_an_older_recording_has_none() -> None:
+    """Out and back to each, so that a start is walked to and a finish from. The router's own
+    distance from a point to its nearest way is walked too."""
+    here = LatLon(lat=LAT, lon=LON)
+    places = [LatLon(lat=LAT, lon=LON + 0.001), LatLon(lat=LAT, lon=LON + 0.002)]
+
+    class _Inner:
+        asked = 0
+
+        def paths(self, body: dict[str, Any], waypoints: Any) -> list[dict[str, Any]]:
+            _Inner.asked += 1
+            there = [list(point) for point in body["points"]]
+            there[1][1] += 0.0001  # 11 m from its way
+            legs = [100.0, 110.0, 200.0, 220.0]
+            return [
+                {
+                    "points": {"coordinates": body["points"]},
+                    "snapped_waypoints": {"coordinates": there},
+                    "details": {"leg_distance": [[i, i + 1, m] for i, m in enumerate(legs)]},
+                }
+            ]
+
+    cache = SqliteCache()
+    router = CachedRouter(_Inner(), cache, Budget(), graph="g")  # type: ignore[arg-type]
+    assert router.walks_m(here, places) == pytest.approx([111.1, 200.0], abs=0.1)
+    assert router.walks_m(here, places, back=True) == pytest.approx([121.1, 220.0], abs=0.1)
+    assert _Inner.asked == 1
+    offline = CachedRouter(_Inner(), SqliteCache(offline=True), Budget(), graph="g")  # type: ignore[arg-type]
+    with pytest.raises(RouterUnavailable):
+        offline.walks_m(here, places)
 
 
 def test_a_start_is_served_by_any_stop_in_reach_in_time_to_walk_from_it(tmp_path: Path) -> None:

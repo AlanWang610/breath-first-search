@@ -18,6 +18,7 @@ name by name, and no answer depends on the order the points were given in:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -32,13 +33,16 @@ WHOLE, START, PART = 0, 1, 2
 
 
 def fit(wanted: str, full: str) -> int | None:
-    """How well `full` fits, or `None` where it does not."""
+    """How well `full` fits, or `None` where it does not. A word is matched from where it begins:
+    "SFO" is no part of "Salesforce"."""
     want, have = " ".join(wanted.lower().split()), " ".join(full.lower().split())
     if not want or want not in have:
         return None
     if have == want:
         return WHOLE
-    return START if have.startswith(want) else PART
+    if have.startswith(want):
+        return START
+    return PART if re.search(rf"(?<!\w){re.escape(want)}", have) else None
 
 
 @dataclass(frozen=True)

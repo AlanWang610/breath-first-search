@@ -34,6 +34,7 @@ from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short
 from longrun.core.plan.lengths import SHUT_SCORERS
 from longrun.core.plan.unverified import sentences, unverified
 from longrun.core.scorers.closures import closed_on_line
+from longrun.core.scorers.transit import away_said
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
@@ -1023,11 +1024,11 @@ def _no_board(results: Sequence[ScorerResult]) -> list[str]:
 
 def _walk(result: ScorerResult) -> str:
     """How far from the finish the stop is that its board is of."""
-    found = (m.values.get("finish_stop_m") for m in result.measurements)
-    metres = next((float(each) for each in found if isinstance(each, (int, float))), None)
-    if metres is None:
-        return ""
-    return f", {metres:.0f} m away" if metres < 1000.0 else f", {metres / 1000.0:.1f} km away"
+    for each in result.measurements:
+        if isinstance(metres := each.values.get("finish_stop_m"), (int, float)):
+            walked = bool(each.values.get("finish_stop_walked"))
+            return f", {away_said(float(metres), walked=walked)}"
+    return ""
 
 
 def _said_to_be_shut(results: Sequence[ScorerResult]) -> list[str]:

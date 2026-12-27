@@ -1351,15 +1351,17 @@ def _departures_lines(plan: Plan) -> list[str]:
     """
     from longrun.core.export.departures import bailout_rows, finish_board, unread
     from longrun.core.models.transit import bound_for, last_said, line_times
+    from longrun.core.scorers.transit import away_said
 
     out: list[str] = []
     board = finish_board(plan)
     if board is not None:
-        away = (_summary_of(plan, "transit") or {}).get("finish_stop_m")
-        walk = f"{away:.0f} m away, " if isinstance(away, int | float) else ""
+        found = _summary_of(plan, "transit") or {}
+        away, walked = found.get("finish_stop_m"), bool(found.get("finish_stop_walked"))
+        walk = f"{away_said(away, walked=walked)}, " if isinstance(away, int | float) else ""
         out.append(
             f"**At the finish:** {board.station or board.stop_key}, "
-            f"{walk}reached ~{board.arrive_at:%H:%M} on foot."
+            f"{walk}reached ~{board.arrive_at:%H:%M}{'' if walked else ' at the soonest'}."
         )
         if board.lines:
             for line in board.lines:
@@ -1373,7 +1375,7 @@ def _departures_lines(plan: Plan) -> list[str]:
     rows = bailout_rows(plan)
     if rows:
         out += [
-            "| km | at the stop | station | walk | next departures |",
+            "| km | at the stop | station | straight line | next departures |",
             "|---:|---|---|---:|---|",
         ]
         for row in rows:

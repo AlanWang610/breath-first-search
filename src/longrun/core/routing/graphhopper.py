@@ -571,6 +571,11 @@ class GraphHopperRouter:
         """The drive between each two consecutive points, on the car profile (scope 7.7)."""
         return legs_of(where_asked(self.paths, drive_body(waypoints), waypoints)[0])
 
+    def walks_m(self, here: LatLon, places: list[LatLon], *, back: bool = False) -> list[float]:
+        """The walk to each place, or `back` from it, in metres (scope 7.7, ADR 0146)."""
+        paths = self.paths(walk_body(here, places), walk_points(here, places))
+        return walks_of(paths[0], here, places, back=back)
+
     def alternatives(
         self,
         gpx: Route,
@@ -899,6 +904,32 @@ def _is_close_set(track: Route) -> bool:
 def drive_body(waypoints: Sequence[LatLon]) -> dict[str, Any]:
     """One request for every leg, rather than one per leg."""
     return route_body(waypoints, CAR_PROFILE, details=LEG_DETAILS)
+
+
+#: What tells one walk from the next. Of its own, so that no answer to another question has it.
+WALK_DETAILS = ("leg_distance",)
+
+
+def walk_points(here: LatLon, places: Sequence[LatLon]) -> list[LatLon]:
+    """Out to each place and back again: every walk in one request and not one each."""
+    return [here, *(point for place in places for point in (place, here))]
+
+
+def walk_body(here: LatLon, places: Sequence[LatLon]) -> dict[str, Any]:
+    return route_body(walk_points(here, places), FOOT_PROFILE, details=WALK_DETAILS)
+
+
+def walks_of(
+    path: dict[str, Any], here: LatLon, places: Sequence[LatLon], *, back: bool = False
+) -> list[float]:
+    """The walk from `here` to each of `places`, or `back` from each, off a path that was asked for
+    with `walk_body`. What the router moved a point by to reach a way is walked too."""
+    points = walk_points(here, places)
+    legs = [float(m) for _, _, m in (path.get("details") or {}).get("leg_distance") or []]
+    if len(legs) != len(points) - 1:
+        raise RouterUnavailable("the router's answer has no length for each walk")
+    moved = _moved_m([path], points) or [0.0] * len(points)
+    return [legs[2 * n + back] + moved[0] + moved[2 * n + 1] for n in range(len(places))]
 
 
 def legs_of(path: dict[str, Any]) -> list[DriveLeg]:

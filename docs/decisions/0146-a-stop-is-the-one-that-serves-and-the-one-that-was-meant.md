@@ -42,6 +42,23 @@ At a start, something called there in the two hours before the walk from it.
 1 km is what a finish was held to already. A stop farther off is reported for its distance, and does not
 serve the finish.
 
+**"Within 1 km" is a straight line, and the walk is the router's.** Looking further out than the nearest
+stop, the first version of this took a stop 365 m from a finish on Swan Island at 00:38 and said that its
+last buses could be caught. It is up a bluff, four kilometres on foot (review #282). So:
+
+* **The walk to each stop is asked of the router the plan has**, or of the one that knows its line, and
+  one over 1.5 km is not in reach. Streets make about 1.3 km of a kilometre, so what that leaves out is
+  a stop over a river, up a bluff or round a railway yard. Twenty stops are asked in one request.
+* **Nearest is nearest on foot**, and the board, the flag and the start-time table go by the hour the
+  runner is there. The sheet gives the distance "on foot".
+* **Where nothing leaves any stop in reach, the sheet names the one that is near on a map** and says how
+  far it is on foot, since the runner may see it there and set off.
+* **With no router, or none that answers, it is the straight line and is called that**, with the time as
+  "at the soonest". A plan recorded before this is made again so.
+
+The stops along the way (`bailouts`) and `transit_at` still go by the straight line. The sheet's table
+says so. A route has dozens of the first, and each would be a request.
+
 ## Decision: the stop a name means
 
 **What a feed knows of a place ranks it, and distance comes last** (`regions/stops.py`):
@@ -51,13 +68,16 @@ serve the finish.
    it is called one. TriMet's bus stations have no `parent_station`, so the name has to do for those.
 3. A stop before a street corner, or a street of that name.
 4. A name that begins with the words before one that has them further on.
-5. Of stations, those with more than half as many lines as the busiest. This is what tells Tempe's
-   transportation centre from its shopping centre.
+5. Of stations within 10 km of each other, those with more than half as many lines as the busiest. This
+   is what tells Tempe's transportation centre from its shopping centre. Farther apart it says nothing:
+   Portland's airport has one line, and an airfield 28 km from it is on two (review #282).
 6. The one whose name says it is the middle, then one not called after a crossing, then the nearest to
    the run's other points.
 
 Stations within 150 m of each other are one place, as on a board: a railway's and the bus station beside
 it are two in the feeds. The same order compares the best of one region with the best of another.
+
+A name is matched from where a word begins, so SFO is not the Salesforce Transit Center.
 
 **The plan says what each `stop:` was taken for**, start, end or via, as it says it of an address: the
 stop, its coordinates, up to three others of as good a name, and how far it is from the line if that is
@@ -73,7 +93,8 @@ would have lost every plan kept before.
 
 ## Cost
 
-One or two more questions of the database where the nearest stop is silent, and none where it is not. The
+One or two more questions of the database where the nearest stop is silent, and none where it is not. One
+request of the router for each end, answered in 0.2 s, and up to eight where no stop is in reach. The
 transit scorer and the table's column took no longer than before, within what the machine varies.
 
 An offline replay of a plan made before this comes out with the new board where that is all that differs.

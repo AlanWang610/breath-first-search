@@ -9,7 +9,7 @@ places they are, and the places are ranked by what the feeds know of them:
 2. A station before a stop at a corner: rail or a boat calls there, or the feed gives it a
    station of its own (`parent_station`), or its name says that it is one.
 3. A name that begins with the words before one that has them further on.
-4. Of stations, those with more than half as many lines as the one with most.
+4. Of stations in one town, those with more than half as many lines as the one with most.
 5. The middle of the place, where the name says so, and one that is not called after a crossing.
 6. The nearest to the run's other points.
 """
@@ -54,6 +54,10 @@ _MIDDLE = re.compile(r"\b(center|centre|central|downtown|tc)\b", re.I)
 #: How many of the others are named, and how near one is not worth naming: the light rail's
 #: platform at the railway's station.
 _NAMED, _SAME_PLACE_M = 3, 500.0
+
+#: Farther apart than this, two stations are in different towns, and how many lines one has says
+#: nothing of the other: Portland's airport has one line, and an airfield 28 km from it is on two.
+_ONE_TOWN_M = 10_000.0
 
 #: Nearer to the line than this, a stop is beside it and there is no walk to tell of.
 _BESIDE_M = 10.0
@@ -120,7 +124,7 @@ class StopPlace:
     lines: set[str] = field(default_factory=set)
     #: How many stops of the feeds have the name here: two sides of a street are one place.
     held: int = 0
-    #: Fewer than half the lines of the busiest that fits as well.
+    #: No more than half the lines of a busier one in its town that fits as well.
     lesser: bool = False
     at: LatLon = field(default_factory=lambda: LatLon(lat=0.0, lon=0.0))
     away_m: float = 0.0
@@ -185,13 +189,17 @@ def places_named(
         place.held += 1
         place.lines |= stop.lines
     found = _together(list(held.values()))
-    most: dict[int, int] = {}
-    for place in found:
-        most[place.standing] = max(most.get(place.standing, 0), len(place.lines))
     for place in found:
         nearest = min(place.stops, key=away)
         place.at, place.away_m = nearest.at, away(nearest)[0]
-        place.lesser = place.is_station and 2 * len(place.lines) <= most[place.standing]
+    for place in found:
+        place.lesser = place.is_station and any(
+            2 * len(place.lines) <= len(other.lines)
+            and other.standing == place.standing
+            and other is not place
+            and _apart_m(place, other) <= _ONE_TOWN_M
+            for other in found
+        )
     return sorted(found, key=lambda place: place.rank)
 
 

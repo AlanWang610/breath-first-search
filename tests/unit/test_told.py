@@ -846,10 +846,11 @@ def test_a_finish_whose_departures_nobody_could_read_is_a_warning() -> None:
         return [each for each in warnings if each.startswith(NO_BOARD_SAID)]
 
     assert said(board, 300.0) == [
-        "Departures at the finish could not be read for that day, from Main at 45th, 300 m away: "
+        "Departures at the finish could not be read for that day, from Main at 45th, 300 m in a "
+        "straight line: "
         "its services at this stop ended 2026-12-31, before 2027-01-04. Look them up if you mean "
         "to go home by bus or train."
     ]
     # The sheet has the board of the nearest stop however far it is, and so has this.
-    assert "from Main at 45th, 1.7 km away: " in said(board, 1685.6)[0]
+    assert "from Main at 45th, 1.7 km in a straight line: " in said(board, 1685.6)[0]
     assert said(board.model_copy(update={"checked": True}), 300.0) == []

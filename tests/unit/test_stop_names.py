@@ -110,6 +110,22 @@ def test_the_busier_of_two_stations_of_one_name_is_taken_and_the_other_named() -
     assert also_named(places_named("Palo Alto", BAY, [SF])) == ""
 
 
+def test_a_busier_station_in_another_town_says_nothing_of_this_one() -> None:
+    """`stop:Airport` from downtown Portland was an airfield 28 km from the airport."""
+    stops = [
+        _stop("Portland Int'l Airport MAX Station", 45.5876, -122.5931, "Red", "tram"),
+        _stop("Hillsboro Airport/Fairgrounds MAX Station", 45.5270, -122.9458, "Red,Blue", "tram"),
+    ]
+    for near in (PORTLAND, stops[0].at):
+        assert places_named("Airport", stops, [near])[0].label == stops[0].name
+
+
+def test_a_name_is_not_the_middle_of_a_word() -> None:
+    salesforce = [_stop("Salesforce Transit Center", 37.7897, -122.3966, "F,NL", "bus")]
+    assert not places_named("SFO", salesforce, [SF])
+    assert places_named("transit cen", salesforce, [SF])
+
+
 def test_stations_alike_go_by_which_is_nearer() -> None:
     pair = [
         _stop("Milton North", 37.1, -122.0, "1", "rail"),
