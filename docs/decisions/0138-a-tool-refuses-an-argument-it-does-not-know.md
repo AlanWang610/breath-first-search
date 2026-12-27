@@ -23,8 +23,8 @@ that is null is refused too, as an empty key in a request file is.
 **The hour keeps its two names.** It is `start_time` where `start` is a place (`plan`, `repair`) or
 could be read as a distance (`edit_plan`), and `start` in the tools that measure a line. One name would
 break every client that has the other, and in `plan` it would name two things. Taking both would put two
-arguments for one hour in some thirty schemas. The refusal names the right one, whatever the spelling says: `start_time` is spelled
-most like `start_m`.
+arguments for one hour in some thirty schemas. The refusal names the right one, whatever the spelling
+says: `start_time` is spelled most like `start_m`.
 
 **An argument that is known and would not be used is refused as well.** `edit_plan` took a date for every
 operation and used it for `refresh`. It now says which operation reads what it was given. `edit choose`
