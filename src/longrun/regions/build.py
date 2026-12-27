@@ -54,6 +54,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable
 
     from longrun.core.models.features import FeatureKind
+    from longrun.core.models.geometry import BBox
 
 WGS84 = 4326
 
@@ -442,13 +443,12 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     elif not ctx.spec.gtfs:
         blocked.append("gtfs (no feeds in the spec)")
 
-    from longrun.core.data.padus import load_padus
     from longrun.core.models.geometry import BBox
 
     west, south, east, north = ctx.spec.bounds()
     box = BBox(min_lon=west, min_lat=south, max_lon=east, max_lat=north)
     if ctx.wants("padus"):
-        load("padus_units", lambda: load_padus(ctx.connection, ctx.spec.name, box))
+        load("padus_units", lambda: _load_parks(ctx, box))
 
     # `duckdb` is in the `ingest` extra, and Overture is the one source only it can read.
     try:
@@ -502,6 +502,35 @@ def step_layers(ctx: BuildContext) -> StepRecord:
         ),
         counts=counts,
     )
+
+
+def _load_parks(ctx: BuildContext, box: BBox) -> int:
+    """PAD-US over a region, or the parks it has where the service is down.
+
+    A region with no parks yet has nothing to keep, and is not built without them: nothing would
+    say so of a run through one.
+    """
+    from longrun.core.data.padus import load_padus
+
+    try:
+        return load_padus(ctx.connection, ctx.spec.name, box)
+    except EmptyAnswer:
+        raise
+    except (RuntimeError, ValueError) as exc:
+        ctx.connection.rollback()
+        with ctx.connection.cursor() as cursor:
+            cursor.execute("SELECT to_regclass('padus.units') IS NOT NULL")
+            held = cursor.fetchone()[0]
+            if held:
+                cursor.execute(
+                    "SELECT EXISTS (SELECT 1 FROM padus.units"
+                    " WHERE geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326))",
+                    (box.min_lon, box.min_lat, box.max_lon, box.max_lat),
+                )
+                held = cursor.fetchone()[0]
+        if not held:
+            raise
+        raise EmptyAnswer(str(exc)) from exc
 
 
 def step_speed_surveys(ctx: BuildContext) -> StepRecord:
@@ -583,7 +612,10 @@ def step_hpms(ctx: BuildContext) -> StepRecord:
         return StepRecord(status="blocked", detail="no TIGER state loaded to ask HPMS by")
 
     def probe(url: str) -> dict[str, Any]:
-        return dict(httpx.get(url, timeout=60).json())
+        response = httpx.get(url, timeout=60)
+        if response.status_code >= 500:
+            response.raise_for_status()
+        return dict(response.json())
 
     def get(url: str, params: dict[str, str]) -> dict[str, Any]:
         from longrun.core.data.national import get_json
@@ -611,7 +643,8 @@ def step_hpms(ctx: BuildContext) -> StepRecord:
             )
             ctx.log(f"  hpms {usps} {year}: {len(found):,} section(s) with a volume")
             sections[usps] = (year, found)
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        # `RuntimeError` is `get_json`'s, once it has asked as often as it will.
         return StepRecord(status="failed", detail=f"HPMS did not answer: {exc}")
     if not sections:
         return StepRecord(

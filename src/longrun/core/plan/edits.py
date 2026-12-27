@@ -25,6 +25,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from datetime import datetime, time
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -90,7 +91,10 @@ _LEAST_LOCK_M = 1.0
 
 #: How finely the part of a lock that a new line leaves is told from the rest of it, and the
 #: shortest piece of the rest that is worth a lock of its own.
-_FINEST_M, _LEAST_PART_M = 60.0, 100.0
+_FINEST_M, _LEAST_PART_M = 20.0, 60.0
+
+#: How many of the places where a lock was lost are named.
+_NAMED = 4
 
 
 def unlock_range(
@@ -191,34 +195,30 @@ def relocate_locks(
     kept: list[LockedRange] = []
     lost: list[str] = []
     for lock in locked:
-        parts = [
-            part
-            for part in _parts_held(track, before, lock.start_m, lock.end_m, grew_m)
-            if part.now_m[1] - part.now_m[0] >= _LEAST_PART_M or part.was_m == _span(lock)
-        ]
+        parts = _parts_held(track, before, lock, grew_m)
         kept += [
             lock.model_copy(update={"start_m": part.now_m[0], "end_m": part.now_m[1]})
             for part in parts
         ]
+        which = f"the lock on {lock.start_m:.0f}-{lock.end_m:.0f} m could not be kept"
         if not parts:
-            lost.append(
-                f"the lock on {lock.start_m:.0f}-{lock.end_m:.0f} m could not be kept: "
-                "the new line does not run along that stretch"
-            )
+            lost.append(f"{which}: the new line does not keep to that stretch")
             continue
         marks = [lock.start_m, *(m for part in parts for m in part.was_m), lock.end_m]
-        gone = [(a, b) for a, b in zip(marks[::2], marks[1::2], strict=True) if b > a]
+        gone = [(a, b) for a, b in zip(marks[::2], marks[1::2], strict=True) if b - a > 1.0]
         if gone:
-            where = " and ".join(f"{a:.0f}-{b:.0f} m" for a, b in gone)
+            where = " and ".join(f"{a:.0f}-{b:.0f} m" for a, b in gone[:_NAMED])
+            if len(gone) > _NAMED:
+                where += f" and {len(gone) - _NAMED} more places"
             lost.append(
-                f"the lock on {lock.start_m:.0f}-{lock.end_m:.0f} m could not be kept on {where}: "
-                "the new line does not run along there. The rest is still locked"
+                f"{which} on {where}: the new line does not keep to it there. "
+                "The rest is still locked"
             )
         elif len(parts) > 1:
             where = " and ".join(f"{part.was_m[1]:.0f} m" for part in parts[:-1])
             lost.append(
-                f"the lock on {lock.start_m:.0f}-{lock.end_m:.0f} m could not be kept whole: "
-                f"the new line goes off it at {where} and comes back. Both sides are still locked"
+                f"{which} whole: the new line goes off it at {where} and comes back. "
+                "Both sides are still locked"
             )
     return kept, lost
 
@@ -230,30 +230,82 @@ class _Part(NamedTuple):
     now_m: tuple[float, float]
 
 
-def _span(lock: LockedRange) -> tuple[float, float]:
-    return lock.start_m, lock.end_m
+def _parts_held(track: Track, before: Route, lock: LockedRange, grew_m: float) -> list[_Part]:
+    """What the new line still runs of a lock, in the order both lines run it.
 
+    All of it, normally. If not, each piece is followed from where it begins to where the new
+    line leaves it, and the next one is looked for only further on: on laps a piece found on an
+    earlier one would lie under a lock that is there already.
+    """
+    from longrun.core.plan.diff import SAME_LINE_M
 
-def _parts_held(
-    track: Track, before: Route, start_m: float, end_m: float, grew_m: float
-) -> list[_Part]:
-    """What the new line still runs of `start_m`-`end_m`: all of it, or halves of it, and so on."""
-    held = _stretch_points(before, start_m, end_m)
+    held = _stretch_points(before, lock.start_m, lock.end_m)
     if not held:
         return []
     if (found := _held_again(track, held, grew_m)) is not None:
-        return [_Part((start_m, end_m), found)]
-    if end_m - start_m < _FINEST_M:
-        return []
-    middle_m = (start_m + end_m) / 2
-    first = _parts_held(track, before, start_m, middle_m, grew_m)
-    then = _parts_held(track, before, middle_m, end_m, grew_m)
-    if first and then:
-        a, b = first[-1], then[0]
-        if a.was_m[1] == b.was_m[0] and abs(a.now_m[1] - b.now_m[0]) <= 1.0:
-            joined = _Part((a.was_m[0], b.was_m[1]), (a.now_m[0], b.now_m[1]))
-            return [*first[:-1], joined, *then[1:]]
-    return [*first, *then]
+        return [_Part((lock.start_m, lock.end_m), found)]
+    held = _filled_in(held, _FINEST_M)
+    parts: list[_Part] = []
+    at = 0
+    while at < len(held) - 1:
+        was_m = held[at].cum_dist_m
+        runs = [
+            (begins, *_run_of(track, held, at, begins))
+            for begins in track.passes(held[at], SAME_LINE_M)
+            if not parts or begins >= parts[-1].now_m[1]
+        ]
+        runs = [run for run in runs if held[run[1]].cum_dist_m - was_m >= _LEAST_PART_M]
+        if not runs:
+            at += 1
+            continue
+        if parts:
+            begins, last, ends = runs[0]
+        else:
+            begins, last, ends = min(
+                runs, key=lambda run: min(abs(run[0] - was_m), abs(run[0] - was_m - grew_m))
+            )
+        parts.append(_Part((was_m, held[last].cum_dist_m), (begins, ends)))
+        at = last
+    return parts
+
+
+def _run_of(track: Track, held: Sequence[RoutePoint], at: int, begins: float) -> tuple[int, float]:
+    """How far the new line keeps to `held` from the point `at`, which it passes at `begins`: the
+    last point it does so for, and where that is on it."""
+    from longrun.core.plan.diff import SAME_LINE_M
+
+    slack_m = 2 * SAME_LINE_M
+    last, ends = at, begins
+    while last < len(held) - 1:
+        # A few at a time: what comes after the place where it leaves is not worth following.
+        some = held[last : last + 33]
+        for point, mark in zip(
+            some[1:], track.follow(some, ends, SAME_LINE_M, slack_m)[1:], strict=True
+        ):
+            if mark.at_m is None:
+                return last, ends
+            run_m = point.cum_dist_m - held[at].cum_dist_m
+            if abs(mark.at_m - begins - run_m) > max(slack_m, run_m * 0.1):
+                return last, ends
+            last, ends = last + 1, mark.at_m
+    return last, ends
+
+
+def _filled_in(points: Sequence[RoutePoint], every_m: float) -> list[RoutePoint]:
+    """`points` with more between any two that are further apart than `every_m`."""
+    out = [points[0]]
+    for a, b in pairwise(points):
+        steps = max(1, math.ceil((b.cum_dist_m - a.cum_dist_m) / every_m))
+        out += [
+            RoutePoint(
+                lat=a.lat + (b.lat - a.lat) * i / steps,
+                lon=a.lon + (b.lon - a.lon) * i / steps,
+                cum_dist_m=a.cum_dist_m + (b.cum_dist_m - a.cum_dist_m) * i / steps,
+            )
+            for i in range(1, steps)
+        ]
+        out.append(b)
+    return out
 
 
 def keep_locks(plan: Plan, pad: Scratchpad, line: Route) -> Plan:

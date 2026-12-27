@@ -239,6 +239,9 @@ def _result(payload: Any, url: str, kind: FeatureKind, spec: Spec = "wzdx") -> A
         if (features or version or feed_publisher(payload))
         else f"the feed returned no {name} envelope and no features"
     )
+    if reason is None and not isinstance(published, list):
+        # An envelope around nothing. A feed with no work zones sends an empty list.
+        reason = f"the feed returned a {name} envelope with no list of work zones in it"
     if not features and isinstance(published, list) and published:
         # Records that all failed to parse are not an empty feed (M18): it is the hole ADR
         # 0039 feared, a feed answering "checked, nothing here" while carrying every work

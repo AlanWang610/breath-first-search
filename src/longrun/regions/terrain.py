@@ -146,8 +146,10 @@ def find_lidar(bounds: Bounds, get: Callable[[str, dict[str, Any]], Any]) -> lis
                 "offset": len(items),
             },
         )
-        # Not `or []`: what has no list in it is no answer, and not ground nobody has flown.
-        batch = answer["items"]
+        batch = answer.get("items")
+        if not isinstance(batch, list) or (answer.get("errors") and not batch):
+            # No answer, and not ground nobody has flown.
+            raise ValueError(f"{TNM_PRODUCTS} gave no list of tiles: {str(answer)[:200]}")
         items.extend(batch)
         if not batch or len(items) >= int(answer.get("total") or 0):
             return lidar_tiles({"items": items})

@@ -330,3 +330,97 @@ def test_a_specs_paths_are_its_own_and_not_the_current_folders(
     spec = RegionSpec.load(Path("deploy/regions/kcmetro.yaml"))
     assert spec.osm_extract == at / "data/osm/kcmetro.osm.pbf"
     assert all(feed.path.is_relative_to(at) for feed in spec.gtfs.values())
+
+
+class _Holding:
+    """A connection to a database that has parks in the box, or none."""
+
+    def __init__(self, parks: bool) -> None:
+        self.parks, self.rolled = parks, 0
+
+    def rollback(self) -> None:
+        self.rolled += 1
+
+    def cursor(self) -> _Holding:
+        return self
+
+    def __enter__(self) -> _Holding:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def execute(self, *_: object) -> None:
+        return None
+
+    def fetchone(self) -> tuple[bool]:
+        return (self.parks,)
+
+
+def _ctx(connection: Any) -> BuildContext:
+    return BuildContext(
+        spec=_spec(),
+        connection=connection,
+        manifest=BuildManifest(region="here"),
+        manifest_path=Path("b.json"),
+        log=lambda _: None,
+    )
+
+
+def test_parks_are_kept_through_an_outage_and_never_built_without(
+    region: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.core.data import padus
+    from longrun.core.data.ddl import EmptyAnswer
+    from longrun.core.models.geometry import BBox
+    from longrun.regions import build
+
+    def down(*_: Any) -> int:
+        raise RuntimeError("could not query PAD-US in 3 attempts")
+
+    monkeypatch.setattr(padus, "load_padus", down)
+    box = BBox(min_lat=37.0, min_lon=-122.0, max_lat=37.1, max_lon=-121.9)
+    with pytest.raises(EmptyAnswer, match="in 3 attempts"):  # What `step_layers` keeps them for.
+        build._load_parks(_ctx(_Holding(True)), box)
+    with pytest.raises(RuntimeError) as none_held:
+        build._load_parks(_ctx(_Holding(False)), box)
+    assert not isinstance(none_held.value, EmptyAnswer)
+
+
+def test_volumes_that_do_not_answer_are_a_failed_step_and_not_the_end_of_the_build(
+    region: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    from longrun.core.data import national
+    from longrun.regions import build, hpms
+
+    def answer(url: str, **_: Any) -> httpx.Response:
+        return httpx.Response(
+            200, json={"type": "Feature Layer"}, request=httpx.Request("GET", url)
+        )
+
+    def down(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("could not query it in 3 attempts")
+
+    def pages(*_: Any, get: Any, **__: Any) -> Any:
+        return get("https://example.invalid/query", {})
+
+    monkeypatch.setattr(build, "_table_exists", lambda *_: True)
+    monkeypatch.setattr(build, "states_touching", lambda _: ["29"])
+    monkeypatch.setattr(httpx, "get", answer)
+    monkeypatch.setattr(national, "get_json", down)
+    monkeypatch.setattr(hpms, "cached_sections", pages)
+    record = build.step_hpms(_ctx(None))
+    assert record.status == "failed" and "in 3 attempts" in record.detail
+
+
+@pytest.mark.parametrize("answer", [{"message": "down"}, {"errors": ["x"], "items": []}])
+def test_a_tile_index_that_gives_no_list_is_not_ground_nobody_has_flown(
+    answer: dict[str, Any],
+) -> None:
+    from longrun.regions.terrain import find_lidar
+
+    with pytest.raises(ValueError, match="gave no list of tiles"):
+        find_lidar((-122.0, 37.0, -121.9, 37.1), lambda *_: answer)
+    assert find_lidar((-122.0, 37.0, -121.9, 37.1), lambda *_: {"items": [], "total": 0}) == []

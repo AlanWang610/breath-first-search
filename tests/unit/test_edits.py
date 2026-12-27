@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from datetime import date
+from itertools import pairwise
 
 import pytest
 from pydantic import ValidationError
@@ -628,6 +629,24 @@ def test_a_lock_keeps_what_the_new_line_still_runs_of_it() -> None:
     assert west - 70 < first.end_m <= west + 30 and east - 30 <= then.start_m - grew < east + 70
     assert {(part.source, part.reason) for part in (first, then)} == {("user", "mine")}
     assert "could not be kept on" in said and "The rest is still locked" in said
+
+
+def test_the_parts_of_a_lock_on_laps_are_in_order_and_apart() -> None:
+    """Three laps cut to two: pieces were found on laps already locked, and lay over each other."""
+    from longrun.core.geo.gpx import normalize
+    from longrun.core.plan.edits import relocate_locks
+
+    block = [(39.0, -94.6), (39.0, -94.59), (39.008, -94.59), (39.008, -94.6)]
+
+    def laps(count: int) -> Route:
+        around = [(a, b, None) for a, b in [*(block * count), block[0]]]
+        return Route(id="laps", points=normalize(around))
+
+    before, after = laps(3), laps(2)
+    kept, _ = relocate_locks([LockedRange(start_m=2000, end_m=6000)], before, after)
+    assert kept and all(part.end_m > part.start_m for part in kept)
+    assert all(a.end_m <= b.start_m for a, b in pairwise(kept))
+    assert kept[-1].end_m <= after.length_m
 
 
 def _there_and_back(steps: int = 20) -> Route:

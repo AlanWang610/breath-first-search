@@ -129,8 +129,10 @@ def fetch_units(bbox: BBox, *, timeout_s: float = 120.0) -> GeoDataFrame:
 
     for _ in range(MAX_PAGES):
         payload = get_json(PADUS_ROOT, query_params(bbox, offset), timeout_s=timeout_s)
-        # Not `or []`: what has no list of features in it is no answer, and not an empty region.
-        features = payload["features"]
+        features = payload.get("features")
+        if not isinstance(features, list):
+            # No answer, and not a region with no parks in it.
+            raise ValueError(f"{PADUS_ROOT} gave no list of parks: {str(payload)[:200]}")
         for feature in features:
             raw = feature.get("geometry")
             if not raw:

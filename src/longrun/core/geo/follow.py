@@ -59,13 +59,21 @@ class Track:
         xs, ys = self._project.transform([p.lon for p in points], [p.lat for p in points])
         return np.column_stack([xs, ys])
 
-    def _feet(self, xy: Any) -> tuple[Any, Any]:
-        """The nearest place on every edge: metres away, and metres along the line."""
+    def _feet(self, xy: Any, some: slice = slice(None)) -> tuple[Any, Any]:
+        """The nearest place on every edge, or on `some`: metres away, and metres along the line."""
         import numpy as np
 
-        part = np.clip(((xy - self._from) * self._step).sum(axis=1) / self._squared, 0.0, 1.0)
-        away = np.linalg.norm(self._from + self._step * part[:, None] - xy, axis=1)
-        return away, self._cum + self._run * part
+        first, step = self._from[some], self._step[some]
+        part = np.clip(((xy - first) * step).sum(axis=1) / self._squared[some], 0.0, 1.0)
+        away = np.linalg.norm(first + step * part[:, None] - xy, axis=1)
+        return away, self._cum[some] + self._run[some] * part
+
+    def _between(self, low_m: float, high_m: float) -> slice:
+        """The edges with any of that stretch of the line on them."""
+        import numpy as np
+
+        first = int(np.searchsorted(self._cum, low_m, side="left")) - 1
+        return slice(max(0, first), int(np.searchsorted(self._cum, high_m, side="right")))
 
     def passes(self, point: RoutePoint, tolerance_m: float) -> list[float]:
         """Every place the line comes by `point`, in order, as metres along it."""
@@ -95,12 +103,14 @@ class Track:
         out: list[Mark] = []
         last, since = begin_m, points[0].cum_dist_m
         for point, xy in zip(points, self._local(points), strict=True):
-            away, at = self._feet(xy)
             gone = point.cum_dist_m - since
+            # Only what `fits` could be true of: a long line has thousands of edges besides.
+            near = self._between(last - _BACKSTEP_M, last + 2 * gone + reach_m)
+            away, at = self._feet(xy, near)
             off = np.abs(at - (last + gone))
             fits = (away <= tolerance_m) & (at >= last - _BACKSTEP_M) & (off <= reach_m + gone)
             if not fits.any():
-                out.append(Mark(None, float(away.min())))
+                out.append(Mark(None, float(self._feet(xy)[0].min())))
                 continue
             best = int(np.argmin(np.where(fits, away + _ALONG_COST * off, np.inf)))
             last, since = max(last, float(at[best])), point.cum_dist_m

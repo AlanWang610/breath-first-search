@@ -149,7 +149,8 @@ def _pages(
             )
             data = page.get("data") if isinstance(page, dict) else None
             if not isinstance(data, list):
-                break
+                # Kept for the day, it would say that the park has no alerts.
+                raise ValueError(f"NPS answered for {code} without a list of records")
             records.extend(data)
             total = int(page.get("total") or 0)
             if not data or len(records) >= total:

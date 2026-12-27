@@ -366,3 +366,30 @@ def test_a_budget_that_starts_again_remembers_who_is_silent() -> None:
     assert budget.hung_until_s == 0.0 and budget.reserve_s == 0.0
     assert budget.degradation is notes and not notes, "the database still writes to this list"
     assert budget.silences == {"a": (2, "hung")} and budget.hung_s == 31.0
+
+
+def test_an_answer_without_its_list_is_not_nothing_closed() -> None:
+    """An envelope with no list in it read as a state with no work zones, checked."""
+    from longrun.adapters.wzdx.client import _result
+
+    envelope = {"feed_info": {"version": "4.2", "publisher": "A DOT"}, "type": "FeatureCollection"}
+    broken = _result(envelope, "https://example.invalid", "closures")
+    assert broken.features == [] and "no list of work zones" in str(broken.reason)
+    quiet = _result({**envelope, "features": []}, "https://example.invalid", "closures")
+    assert quiet.features == [] and quiet.reason is None
+
+
+def test_a_park_whose_answer_has_no_list_is_not_a_park_with_no_alerts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from longrun.adapters.portals import nps
+
+    def answers(url: str, **_: object) -> httpx.Response:
+        return httpx.Response(200, json={"error": "down"}, request=httpx.Request("GET", url))
+
+    monkeypatch.setenv("LONGRUN_NPS_API_KEY", "k")
+    monkeypatch.setattr(httpx, "get", answers)
+    with SqliteCache() as cache:
+        ctx = AdapterContext(cache=cache, budget=Budget())
+        found = nps.per_park("portal.nps", nps.URL, ["yose"], DAY, ctx)
+    assert not isinstance(found, list) and "without a list of records" in str(found.reason)
