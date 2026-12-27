@@ -46,20 +46,14 @@ from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraint
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
 from longrun.core.plan.edits import insert_via
 from longrun.core.plan.jumps import moved, now_at
-from longrun.core.plan.warnings import CORNER_SAID, TWO_STATIONS_SAID, closed_first, next_day
+from longrun.core.plan.warnings import closed_first, next_day, of_names
 from longrun.core.routing.base import NoRouteError, RouterUnavailable, RoutingError
 from longrun.core.routing.cached import ROUTE_TOOL, stood_in
 from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 from longrun.core.scorers.evidence import unanswered
 from longrun.regions.placing import Match, Named
-from longrun.regions.stops import (
-    NamedStop,
-    also_named,
-    as_likely,
-    places_named,
-    stop_taken,
-    with_walks,
-)
+from longrun.regions.stops import NamedStop, also_named, places_named, stop_taken, with_walks
+from longrun.regions.stops import doubt as stop_doubt
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import CallSites, LoopOutcome
@@ -383,9 +377,9 @@ def _standing(
 
 def read_line(
     path: Path, budget: Budget | None = None
-) -> tuple[Route, PlanRequest | None, list[LooseStretch]]:
-    """A line to improve: a GPX, or a stored `plan.json` with the request behind it and where a
-    chosen stretch jumps to its line.
+) -> tuple[Route, PlanRequest | None, list[LooseStretch], list[str]]:
+    """A line to improve: a GPX, or a stored `plan.json` with the request behind it, where a
+    chosen stretch jumps to its line, and what it warned of the names it was asked for by.
 
     A lock set on a stored plan (`edit lock`, `lock_segment`) had nothing to protect it from:
     no command ever ran the loop on that plan again. `repair plan.json` is that command.
@@ -402,7 +396,7 @@ def read_line(
 
     if path.suffix.lower() != ".json":
         try:
-            return gpx_read(path, route_id=path.stem), None, []
+            return gpx_read(path, route_id=path.stem), None, [], []
         except GpxError as exc:
             raise BadRequest(str(exc)) from exc
     try:
@@ -411,7 +405,7 @@ def read_line(
         raise BadRequest(f"{path} is not a stored plan: {exc}") from exc
     if budget is not None:
         budget.looked_up += lookups_in(plan.coverage)
-    return with_way_ids(plan).route, plan.request, plan.loose
+    return with_way_ids(plan).route, plan.request, plan.loose, of_names(plan.warnings)
 
 
 def read_point(text: str) -> LatLon:
@@ -764,16 +758,8 @@ class Places:
             )
             if doubt := choice.doubt(named[text], used):
                 self.doubts.append(doubt)
-            if best.at_a_corner:
-                self.doubts.append(
-                    f"{name!r}{CORNER_SAID}: it is part of a street's, and this run is at the "
-                    f"stop {best}. If you meant another place, give its lat,lon"
-                )
-            elif other := as_likely(ranked):
-                self.doubts.append(
-                    f"{name!r}{TWO_STATIONS_SAID}: this run is at {best}, and {other} is about as "
-                    "near. If you meant that one, give its lat,lon"
-                )
+            if guessed := stop_doubt(name, ranked):
+                self.doubts.append(guessed)
         return [placed[text] for text in texts]
 
     def _named_stop(self, name: str, regions: Sequence[str], specs: Mapping[str, Any]) -> Named:
@@ -927,7 +913,7 @@ def run_repair(
     """
     from longrun.runtime import runners_cache
 
-    route, stored, loose = read_line(line, budget)
+    route, stored, loose, told = read_line(line, budget)
     with runners_cache(cache_path, offline=where.offline, root=where.root) as cache:
         asked = build_request(
             fields,
@@ -937,6 +923,8 @@ def run_repair(
             forget=forget,
             curves=profile.pacing.value,
         )
+        # Its ends come as places now, and nobody would say again what they were taken for.
+        asked.read_as[:] = dict.fromkeys([*told, *asked.read_as])
         if start_at is not None:
             asked = replace(asked, start_at=start_at, hold_start=True)
         return run_plan(

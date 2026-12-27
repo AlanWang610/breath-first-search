@@ -15,10 +15,11 @@ import pytest
 from longrun.core.data.geocode import lookups_in, with_lookups
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
+from longrun.core.plan.warnings import GUESSED_SAID, TWO_STATIONS_SAID, runner_must_know
 from longrun.regions.stops import (
     NamedStop,
     also_named,
-    as_likely,
+    doubt,
     places_named,
     stop_taken,
     with_walks,
@@ -127,34 +128,58 @@ def test_a_busier_station_in_another_town_says_nothing_of_this_one() -> None:
         assert places_named("Airport", stops, [near])[0].label == stops[0].name
 
 
-def test_another_town_s_station_that_is_about_as_near_is_a_warning(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """From Beaverton either of two airports may be meant. The planner takes one and says so."""
-    from longrun.core.data.cache import SqliteCache
-    from longrun.core.models.context import Budget
-    from longrun.core.plan.warnings import runner_must_know
-    from longrun.planning import Places, Where, build_request
+def test_a_guess_is_said_to_be_one_and_a_station_s_own_name_is_not() -> None:
+    """No order gets every short name right: the one station with "Phoenix" in it is the zoo's."""
+    zoo = _stop("Phoenix Zoo", 33.4510, -111.9480, "56", "bus", "Phoenix Zoo")
+    said = doubt("Phoenix", places_named("Phoenix", [zoo], [PHOENIX])) or ""
+    assert said.startswith("'Phoenix' is not the whole name of a station here, and this run is at")
+    assert "Phoenix Zoo (33.45100,-111.94800)" in said and "part of these names" not in said
+    assert runner_must_know(said)
+    everything = BAY + BOSTON + WEST
+    for name, near in (
+        ("Palo Alto", SF),
+        ("Quincy", COMMON),
+        ("Harvard Station", COMMON),
+        ("Hollywood", PORTLAND),
+    ):
+        assert doubt(name, places_named(name, everything, [near])) is None
+    crossing = _stop("Metro/Airport Station", 37.3670, -121.9170, "Green", "tram")
+    for name, near in (("Mesa", PHOENIX), ("Airport", SAN_JOSE)):
+        found = places_named(name, [*everything, crossing], [near])
+        assert GUESSED_SAID in (doubt(name, found) or "")
 
+
+def test_a_station_of_the_name_is_before_one_that_only_begins_with_it() -> None:
+    """`stop:Castro` from San Francisco was Castro Valley, a run of 85 km."""
+    here = _stop("Metro Castro Station/Downtown", 37.7625, -122.4353, "K,L,M", "tram", "Castro")
+    here = here._replace(station="Metro Castro Station")
+    there = _stop("Castro Valley", 37.6907, -122.0756, "B", "subway", "Castro Valley")
+    found = places_named("Castro", [there, here], [SF])
+    assert found[0].label == "Metro Castro Station" and doubt("Castro", found) is None
+
+
+def test_two_towns_with_a_station_of_the_name_are_a_warning_where_either_may_be_meant() -> None:
+    stops = [
+        _stop("Civic Center / UN Plaza", 37.7794, -122.4138, "R,B,G,Y", "subway"),
+        _stop("Civic Center Station", 37.3520, -121.9024, "Blue,Green", "tram"),
+    ]
+    palo_alto = LatLon(lat=37.4419, lon=-122.1430)
+    said = doubt("Civic Center", places_named("Civic Center", stops, [palo_alto])) or ""
+    assert TWO_STATIONS_SAID in said and "is 66 km from it" in said and runner_must_know(said)
+    assert doubt("Civic Center", places_named("Civic Center", stops, [SF])) is None
+
+
+def test_the_airport_that_was_taken_is_said_and_the_other_named() -> None:
+    """From Beaverton either of two may be meant, and from further west it is the nearer."""
     stops = [
         _stop("Portland Int'l Airport MAX Station", 45.5876, -122.5931, "Red", "tram"),
         _stop("Hillsboro Airport/Fairgrounds MAX Station", 45.5270, -122.9458, "Red,Blue", "tram"),
     ]
-    beaverton = LatLon(lat=45.4871, lon=-122.8037)
-    found = places_named("Airport", stops, [beaverton])
-    assert found[0].label == stops[0].name and as_likely(found) is found[1]
-    assert as_likely(places_named("Airport", stops, [stops[0].at])) is None
-
-    monkeypatch.setattr(
-        "longrun.regions.routers.region_specs", lambda *a: _spec(-123.2, 45.2, -122.3, 45.8)
-    )
-    monkeypatch.setattr(Places, "_stops_near", lambda self, area: stops)
-    fields = {"from": "45.4871,-122.8037", "to": "stop:Airport", "date": "2026-12-29"}
-    with SqliteCache(offline=True) as cache:
-        asked = build_request(fields, place=Places(Where(), cache, Budget(), lambda line: None))
-    [doubt] = asked.read_as
-    assert doubt.startswith("'Airport' is the name of more than one station here: this run is at P")
-    assert "Hillsboro Airport" in doubt and runner_must_know(doubt)
+    for near, taken in (((45.4871, -122.8037), 0), ((45.4923, -122.8677), 1)):
+        found = places_named("Airport", stops, [LatLon(lat=near[0], lon=near[1])])
+        assert found[0].label == stops[taken].name
+        said = doubt("Airport", found) or ""
+        assert f"part of these names too: {stops[1 - taken].name}" in said
 
 
 def test_a_city_is_not_its_airport() -> None:
@@ -239,12 +264,12 @@ def test_the_walk_from_the_stop_to_the_line_is_said_where_there_is_one() -> None
     assert entry.looked_up["Off"] == "the stop 'Off' is Off B; 50 m from the line as it was drawn"
 
 
-def _spec(*around: float) -> Any:
+def _spec() -> Any:
     from shapely.geometry import box
 
     class _Region:
         def shape(self) -> Any:
-            return box(*(around or (-122.6, 37.2, -121.6, 38.0)))
+            return box(-122.6, 37.2, -121.6, 38.0)
 
     return {"bayarea": _Region()}
 
@@ -253,7 +278,7 @@ def test_every_stop_of_a_request_is_told(monkeypatch: pytest.MonkeyPatch) -> Non
     """Start, end and via, in the log and in what the plan will say; a corner is a warning too."""
     from longrun.core.data.cache import SqliteCache
     from longrun.core.models.context import Budget
-    from longrun.core.plan.warnings import runner_must_know, still_told
+    from longrun.core.plan.warnings import still_told
     from longrun.planning import Places, Where, build_request
 
     monkeypatch.setattr("longrun.regions.routers.region_specs", lambda *a: _spec())

@@ -13,6 +13,7 @@ from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.plan import Plan
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.versions import KEEP, find_version, list_versions, store_plan
+from longrun.core.plan.warnings import GUESSED_SAID
 
 
 def _plan(day: int = 1) -> Plan:
@@ -86,6 +87,23 @@ def test_repairing_into_a_directory_that_holds_a_plan_keeps_that_plan(tmp_path: 
 
     assert result.exit_code == 0, result.output
     assert [v.path.read_bytes() for v in list_versions(plan) if not v.current] == [before]
+
+
+def test_a_repair_still_says_what_a_name_was_taken_for(tmp_path: Path) -> None:
+    """The stored ends are places, so the names behind them are not read again."""
+    guessed = f"'Airport'{GUESSED_SAID}, and this run is at the likeliest that has it"
+    old = "nothing longer than 9.1 km was found"
+    path, out = tmp_path / "plan.json", tmp_path / "out"
+    store_plan(_plan().model_copy(update={"warnings": [guessed, old]}), path)
+
+    said = ["repair", str(path), "--date", "2026-09-20", "--offline", "--out", str(out)]
+    said += ["--fixtures", str(tmp_path / "none"), "--cache", str(tmp_path / "cache.sqlite")]
+    result = CliRunner().invoke(app, said)
+
+    assert result.exit_code == 0, result.output
+    warnings = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8")).warnings
+    assert warnings.count(guessed) == 1
+    assert old not in warnings, "what the old line was like is not said of the new one"
 
 
 def test_no_command_that_plans_writes_over_a_stored_plan_by_itself() -> None:

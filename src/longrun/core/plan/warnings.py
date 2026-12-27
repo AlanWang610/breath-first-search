@@ -261,6 +261,9 @@ SEVERAL_SAID = " is in more than one region, and nothing else asked for says whi
 #: How a stop that only has the name of a street is said (`planning.Places`), for as long.
 CORNER_SAID = " is the name of no station here"
 
+#: How a name is said that is only a part of the station's that was taken for it.
+GUESSED_SAID = " is not the whole name of a station here"
+
 #: How a name is said that stations of two towns have, and one was taken (`planning.Places`).
 TWO_STATIONS_SAID = " is the name of more than one station here"
 
@@ -305,10 +308,14 @@ def _of_the_request(note: str) -> bool:
         or _begins(note, ("avoid ",))
         and any(said in note for said in _NAME_NOT_KEPT)
         or "avoid-by-name lookups were made" in note
-        or SEVERAL_SAID in note
-        or CORNER_SAID in note
-        or TWO_STATIONS_SAID in note
+        or bool(of_names([note]))
     )
+
+
+def of_names(warnings: Iterable[str]) -> list[str]:
+    """Those that say what a name was taken for, which hold for as long as the run is there."""
+    said = (SEVERAL_SAID, CORNER_SAID, GUESSED_SAID, TWO_STATIONS_SAID)
+    return [each for each in warnings if any(words in each for words in said)]
 
 
 def _of_the_line(note: str) -> bool:
@@ -1143,7 +1150,9 @@ __all__ = [
     "PAST_SAID",
     "REFUSED_SAID",
     "SEVERAL_SAID",
+    "GUESSED_SAID",
     "TWO_STATIONS_SAID",
+    "of_names",
     "SHUT_SAID",
     "SKIPPED_SAID",
     "STOPPED_SAID",

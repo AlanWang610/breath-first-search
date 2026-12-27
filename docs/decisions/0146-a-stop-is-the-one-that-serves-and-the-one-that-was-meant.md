@@ -63,12 +63,15 @@ says so. A route has dozens of the first, and each would be a request.
 
 **What a feed knows of a place ranks it, and in one town distance comes last** (`regions/stops.py`):
 
-1. A stop or a station whose whole name it is.
+1. A stop or a station whose name it is, whole or but for the words that say it is a station or whose:
+   "Quincy Center", "Metro Castro Station/Downtown", "Gateway/NE 99th Ave TC". Of those, a station first.
+   "Airport" is no place's own name but where it is all of it.
 2. A station before a stop: rail, a tram or a boat calls there, its feed gives it a `parent_station`, or
    it is called one. TriMet's bus stations have no `parent_station`, so the name has to do for those.
 3. A stop before a street corner, or a street of that name.
 4. A name that begins with the words before one that has them further on.
 5. One that is no airport, where the words do not say airport. From Daly City, San Francisco was SFO.
+   An airport is no better than a station that has the words further on.
 6. The nearest to the run's other points, and any no more than 10 km further off. None of what follows is
    enough to go to another town for: `stop:Civic Center` from San Francisco was San Jose's, 66 km away,
    because the near one is "Civic Center / UN Plaza" (review #293). A station at a street of the name does
@@ -89,10 +92,13 @@ stop, its coordinates, up to three others of as good a name, and how far it is f
 10 m or more. It is a coverage entry of the stop layer, so it is on every sheet and page and in
 `plan.json`, and edits, repairs and refreshes carry it on.
 
-**Two towns' stations about as near are a warning.** No order gets every name right: from Beaverton either
-of Portland's two airports is "the airport". So where another station of as good a name is over 10 km from the
-one that was taken, and no more than twice as far from the run's other points, the plan says so at its top and
-how to have that one (review #296).
+**Whatever is not of the first kind is a guess, and the plan warns that it is one.** Six reviews of this list
+each found a short name it got wrong, and mending one broke another. The feeds have no Phoenix but the zoo, no
+Boston but the university, and from Beaverton either of Portland's two airports is "the airport". So the plan
+says at its top that the words are not a station's whole name, which one it took, up to three others that have
+them, and to give the place or more of the name (reviews #296, #297). A name that is a station's is taken
+without a word, but where another town has one as well, over 10 km from it and no more than twice as far from
+the run's other points. Then it names both.
 
 **A name that is only a street's is a warning too.** Olathe, Kansas has no stop with its name in the
 feeds, and Olathe Boulevard is 25 km from it. The stop there is taken, since the planner never asks

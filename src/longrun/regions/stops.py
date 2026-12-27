@@ -5,15 +5,20 @@ began with the words were alike, and the nearest to the run's other end won. A p
 the name of a town means its station. So the stops that hold a name are put together into the
 places they are, and the places are ranked by what the feeds know of them:
 
-1. One whose whole name it is.
+1. One whose name it is, whole or but for what says that it is a station ("Quincy Center"). Of
+   those, a station first.
 2. A station before a stop at a corner: rail or a boat calls there, or the feed gives it a
    station of its own (`parent_station`), or its name says that it is one.
 3. A name that begins with the words before one that has them further on.
 4. One that is no airport, where the words do not say airport: San Francisco is not SFO.
+   An airport is no more than one that has the words further on.
 5. The nearest to the run's other points, and what is no more than a town's width further off.
 6. Of stations in one town, those with more than half as many lines as the one with most.
 7. The middle of the place, where the name says so, and one that is not called after a crossing.
 8. The nearest to the run's other points.
+
+Below the first, whatever is taken is a guess, and the plan says that it is one (`doubt`). No order
+gets every short name right: the only station of the feeds with "Phoenix" in its name is the zoo's.
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ from longrun.core.data.timetable import CLUSTER_M
 from longrun.core.geo.gpx import haversine_m, off_line_m
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import LatLon, Route
+from longrun.core.plan.warnings import CORNER_SAID, GUESSED_SAID, TWO_STATIONS_SAID
 from longrun.core.scorers.transit import STOPS_LAYER
 from longrun.regions.placing import PART, WHOLE, fit
 
@@ -51,6 +57,16 @@ _STREET_WORD = (
 )
 _STREET = re.compile(rf"\s+{_STREET_WORD}\b", re.I)
 _A_STREET = re.compile(rf"\w\s+{_STREET_WORD}\b", re.I)
+
+#: What a name has besides the place's own, to say that it is a station and whose.
+_OF_A_STATION = frozenset(
+    "station stations sta stn terminal tc pnr transit transportation center centre central "
+    "downtown town platform northbound southbound eastbound westbound inbound outbound rail bus "
+    "light metro muni bart caltrain max wes amtrak".split()
+)
+
+#: Between the two names that one station can have.
+_TWO_NAMES = re.compile(r"[/(),-]")
 
 _AIRPORT = re.compile(r"\bairport\b", re.I)
 
@@ -129,6 +145,8 @@ class StopPlace:
     stops: list[NamedStop]
     #: As `is_corner`, and one of its names is a street's: it does not say where a town is.
     at_a_street: bool = False
+    #: The words are the station's name, but for what says that it is one.
+    is_named_so: bool = False
     #: Its name says that it is an airport, and the words asked for do not.
     an_airport: bool = False
     lines: set[str] = field(default_factory=set)
@@ -149,8 +167,10 @@ class StopPlace:
     @property
     def standing(self) -> int:
         """How sure a name is to mean this, the surest first, in one region or in several."""
-        if self.fit == WHOLE or self.is_station:
-            return self.fit
+        if self.fit == WHOLE or self.is_named_so:
+            return WHOLE
+        if self.is_station:
+            return PART if self.an_airport else self.fit
         return self.fit + (2 * PART if self.at_a_corner else PART)
 
     @property
@@ -159,6 +179,7 @@ class StopPlace:
             self.standing,
             self.an_airport,
             self.elsewhere,
+            not self.is_station,
             self.lesser,
             not (self.is_station and _MIDDLE.search(self.label)),
             self.is_corner,
@@ -200,6 +221,7 @@ def places_named(
             place = held[key] = StopPlace(named, how, station, crossing or street, [])
             # A station can have two names: "Civic Center / UN Plaza" is no crossing.
             place.at_a_street = street or (crossing and bool(_A_STREET.search(named)))
+            place.is_named_so = station and _is_name_of(wanted, named)
             place.an_airport = bool(_AIRPORT.search(named)) and not _AIRPORT.search(wanted)
         place.fit = min(place.fit, how)
         place.stops.append(stop)
@@ -230,6 +252,28 @@ def places_named(
 def _is_street(wanted: str, name: str) -> bool:
     words = r"\s+".join(map(re.escape, wanted.split()))
     return any(_STREET.match(name, each.end()) for each in re.finditer(words, name, re.I))
+
+
+def _is_name_of(wanted: str, name: str) -> bool:
+    """Whether a station's name, or one of its two, is these words and says no more of the place."""
+    want, parts = _words(wanted), (name, *_TWO_NAMES.split(name))
+    if want == ["airport"]:
+        return False  # There is one to every city, and "Metro/Airport" is a crossing.
+    if _A_STREET.search(name):
+        # "Gateway/NE 99th Ave TC" is Gateway's, and "Buckeye/Central Ave" is at two streets.
+        parts = parts[1:2] if _CALLED_ONE.search(name) else ()
+    for part in parts:
+        have = _words(part)
+        for at in range(len(have) - len(want) + 1):
+            if have[at : at + len(want)] == want:
+                rest = [*have[:at], *have[at + len(want) :]]
+                if all(word in _OF_A_STATION for word in rest):
+                    return True
+    return False
+
+
+def _words(name: str) -> list[str]:
+    return re.findall(r"[\w']+", name.lower())
 
 
 def _together(places: list[StopPlace]) -> list[StopPlace]:
@@ -278,27 +322,43 @@ def also_named(found: Sequence[StopPlace]) -> str:
         for each in found[1:]
         if each.standing == found[0].standing and _apart_m(each, found[0]) > _SAME_PLACE_M
     ]
-    if not alike:
-        return ""
-    more = f" and {len(alike) - _NAMED} more" if len(alike) > _NAMED else ""
-    return f"also of that name: {', '.join(map(str, alike[:_NAMED]))}{more}"
+    return f"also of that name: {_listed(alike)}" if alike else ""
 
 
-def as_likely(found: Sequence[StopPlace]) -> StopPlace | None:
-    """A station in another town that a name could as well have meant, or nothing where the one that
-    was taken is much the nearer. From Beaverton both of Portland's airports are "the airport"."""
+def doubt(name: str, found: Sequence[StopPlace]) -> str | None:
+    """What a plan warns of where the first of `found` may not be what was meant, or `None`: where
+    the words are not its name, or are as much another's that is about as near."""
     taken = found[0]
-    return next(
-        (
-            each
-            for each in found[1:]
-            if each.standing == taken.standing
-            and not (each.at_a_street or each.an_airport)
-            and _apart_m(each, taken) > _ONE_TOWN_M
+    if taken.at_a_corner:
+        return (
+            f"{name!r}{CORNER_SAID}: it is part of a street's, and this run is at the stop "
+            f"{taken}. If you meant another place, give its lat,lon"
+        )
+    others = [each for each in found[1:] if _apart_m(each, taken) > _SAME_PLACE_M]
+    if taken.standing != WHOLE:
+        also = f". It is part of these names too: {_listed(others)}" if others else ""
+        return (
+            f"{name!r}{GUESSED_SAID}, and this run is at the likeliest that has it, {taken}{also}. "
+            "If you meant another place, give its lat,lon or more of its name"
+        )
+    for each in others:
+        apart_m = _apart_m(each, taken)
+        if (
+            each.standing == WHOLE
+            and each.is_station
+            and apart_m > _ONE_TOWN_M
             and each.away_m <= 2 * taken.away_m
-        ),
-        None,
-    )
+        ):
+            return (
+                f"{name!r}{TWO_STATIONS_SAID}: this run is at {taken}, and {each} is "
+                f"{apart_m / 1000:.0f} km from it. If you meant that one, give its lat,lon"
+            )
+    return None
+
+
+def _listed(places: Sequence[StopPlace]) -> str:
+    more = f" and {len(places) - _NAMED} more" if len(places) > _NAMED else ""
+    return f"{', '.join(map(str, places[:_NAMED]))}{more}"
 
 
 def _said(name: str, taken: str) -> str:
@@ -332,7 +392,7 @@ __all__ = [
     "NamedStop",
     "StopPlace",
     "also_named",
-    "as_likely",
+    "doubt",
     "places_named",
     "stop_taken",
     "with_walks",
