@@ -469,7 +469,12 @@ def build_plan(
         *by_ferry(cues),
         *([] if cues is None else no_turns(cues)),
         *clock_change(scored.route, scored.etas),
-        *explicit_warnings(scored.results, scored.segments, coverage),
+        *explicit_warnings(
+            scored.results,
+            scored.segments,
+            coverage,
+            scored.etas[0] if scored.etas else None,
+        ),
     ]
     return Plan(
         id=plan_id or f"{scored.route.id}-{uuid.uuid4().hex[:8]}",

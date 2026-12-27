@@ -484,8 +484,9 @@ def _flags_section(plan: Plan) -> list[str]:
         out += ["No scorers were run.", ""]
         return out
 
+    start = plan.etas[0] if plan.etas else None
     # Before the flags: a section with none about heat says "cool" to whoever reads only it.
-    out += [f"**{line}**\n" for line in heat_unread(plan.results, plan.segments)]
+    out += [f"**{line}**\n" for line in heat_unread(plan.results, plan.segments, start)]
 
     any_flags = False
     for result in sorted(plan.results, key=lambda r: r.name):

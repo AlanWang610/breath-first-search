@@ -78,14 +78,17 @@ def said_of_the_start(warnings: Sequence[str]) -> list[str]:
 
 
 def explicit_warnings(
-    results: Sequence[ScorerResult], segments: Sequence[Segment], coverage: CoverageManifest
+    results: Sequence[ScorerResult],
+    segments: Sequence[Segment],
+    coverage: CoverageManifest,
+    start: datetime | None = None,
 ) -> list[str]:
     """Everything a runner must be told that no flag can say, because no scorer measured it."""
     return [
         *closed_to_runners(results, segments),
         *private_ends(results, segments),
-        *heat_unread(results, segments),
-        *past_the_floors(results, segments),
+        *heat_unread(results, segments, start),
+        *past_the_floors(results, segments, start),
         *sun_unread(results, segments),
         *_said_to_be_shut(results),
         *_dry(results),
@@ -636,29 +639,45 @@ def _place(start_m: float, end_m: float, segments: Sequence[Segment]) -> str:
 _HEAT_DOES_WITHOUT = frozenset({"wind", "shade"})
 
 
-def heat_unread(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
+def heat_unread(
+    results: Sequence[ScorerResult], segments: Sequence[Segment], start: datetime | None = None
+) -> list[str]:
     """What to say, first and in capitals, where nobody read the heat of a run.
 
     A loop in Phoenix in July had 708 hard heat flags, and none when it began a quarter of an
     hour later: its last hour had no forecast, and that took the rest with it (ADR 0090). A
     sheet with no heat flag on it reads as a cool day.
+
+    `start` is when the run begins, to tell a reading for another start from an old one for this.
     """
     heat = next((r for r in results if r.name == "heat_stress"), None)
     if heat is None:
         return []
-    if heat.kept:
-        # Moved to a day no forecast reaches yet, a run kept another start's readings: hot ones
-        # headed it as if it were hot, and of cool ones only "not everything" was said.
-        hot = _hard_ground("heat_stress", results, segments)
-        then = f"past the safety limit on {hot.long}" if hot else "within the safety limit"
-        return [
-            f"{HEAT_SAID} for this start. What is here was read for "
-            f"{heat.carried_from:%Y-%m-%d %H:%M}, when it was {then}{_wbgt(heat)}. Look at the "
-            "forecast before you go."
-        ]
     read = {m.segment_id for m in heat.measurements if m.values.get("wbgt_c") is not None}
     total_m = sum(s.length_m for s in segments)
     unread_m = sum(s.length_m for s in segments if s.id not in read)
+    earlier = _earlier_heat(heat, segments)
+    if _of_another_start(heat, start) and unread_m < total_m:
+        # Moved to a day no forecast reaches yet, a run kept another start's readings: hot ones
+        # headed it as if it were hot, and of cool ones only "not everything" was said. They need
+        # not be all of the run, nor all of one day.
+        hot = _hard_ground("heat_stress", [_flagged_for(heat, heat.carried_from)], segments)
+        then = f"past the safety limit on {hot.long}" if hot else "within the safety limit"
+        part = (
+            f" on {(total_m - unread_m) / 1000:.1f} of {total_m / 1000:.1f} km"
+            if unread_m > 0
+            else ""
+        )
+        rest = (
+            " The rest was not read then either, which means unknown, not cool."
+            if unread_m > 0
+            else ""
+        )
+        return [
+            f"{HEAT_SAID} for this start. What is here was read for "
+            f"{heat.carried_from:%Y-%m-%d %H:%M}{part}, when it was {then}{_wbgt(heat)}.{rest}"
+            f"{earlier} Look at the forecast before you go."
+        ]
     if unread_m <= 0:
         return []
     why = "; ".join(
@@ -668,13 +687,38 @@ def heat_unread(results: Sequence[ScorerResult], segments: Sequence[Segment]) ->
             if not e.checked and e.reason and e.kind not in _HEAT_DOES_WITHOUT
         )
     )
-    tail = "No heat flag there means unknown, not cool." + (f" Why: {why}." if why else "")
-    if read.isdisjoint(s.id for s in segments):
+    tail = (
+        "No heat flag there means unknown, not cool." + earlier + (f" Why: {why}." if why else "")
+    )
+    if unread_m >= total_m:
         return [f"{HEAT_SAID}: no weather was read for any of this run. {tail}"]
     return [
         f"{HEAT_SAID} on {unread_m / 1000:.1f} of {total_m / 1000:.1f} km: no weather "
         f"was read there. {tail}"
     ]
+
+
+def _of_another_start(heat: ScorerResult, start: datetime | None) -> bool:
+    return heat.kept and heat.carried_from != start
+
+
+def _flagged_for(heat: ScorerResult, when: datetime | None) -> ScorerResult:
+    """`heat` with the flags of its own reading and those of `when`, and of no other start."""
+    flags = [f for f in heat.flags if f.measured_for in (None, when)]
+    return heat.model_copy(update={"flags": flags})
+
+
+def _earlier_heat(heat: ScorerResult, segments: Sequence[Segment]) -> str:
+    """What an earlier reading found past the limit, where nobody has looked since."""
+    said = []
+    since = heat.carried_from
+    for when in sorted({f.measured_for for f in heat.flags if f.measured_for} - {since}):
+        of_then = heat.model_copy(
+            update={"flags": [f for f in heat.flags if f.measured_for == when]}
+        )
+        if hot := _hard_ground("heat_stress", [of_then], segments):
+            said.append(f" For {when:%Y-%m-%d %H:%M} it was past the safety limit on {hot.long}.")
+    return "".join(said)
 
 
 def sun_unread(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
@@ -701,7 +745,9 @@ def sun_unread(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> 
 _ACROSS_M = 25.0
 
 
-def past_the_floors(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
+def past_the_floors(
+    results: Sequence[ScorerResult], segments: Sequence[Segment], start: datetime | None = None
+) -> list[str]:
     """Roads and heat past a safety floor (scope 6.3), which no check of the ten fails for.
 
     A run at 33 C of WBGT and a kilometre of four-lane road both had a clean Summary, no warning
@@ -718,9 +764,9 @@ def past_the_floors(results: Sequence[ScorerResult], segments: Sequence[Segment]
         )
     # Another start's heat is not this one's (`heat_unread` says so of it).
     heat = [
-        r.model_copy(update={"flags": [f for f in r.flags if f.measured_for is None]})
+        _flagged_for(r, start)
         for r in results
-        if r.name == "heat_stress" and not r.kept
+        if r.name == "heat_stress" and not _of_another_start(r, start)
     ]
     if hot := _hard_ground("heat_stress", heat, segments):
         out.append(
