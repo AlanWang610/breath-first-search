@@ -162,7 +162,7 @@
       "checked": true,
       "jurisdiction": "San Francisco County (tiger:county:06075)",
       "kind": "closures",
-      "reason": "state roads only: its own roads were not looked up. tier 1 wzdx.sfbay: LONGRUN_511SF_API_KEY is not set; 511 SF Bay needs a free key (https://511.org/open-data/token). Then tier 3 portal.socrata.sf-temporary-street-closures: not in the cassette",
+      "reason": "state roads only: its own roads were not looked up. tier 1 wzdx.sfbay: LONGRUN_511SF_API_KEY is not set; 511 SF Bay needs a free key (https://511.org/open-data/token); set it as .env.example says. Then tier 3 portal.socrata.sf-temporary-street-closures: not in the cassette",
       "source": "closures",
       "tier": 2,
       "vintage": "caltrans-lcs"
@@ -171,7 +171,7 @@
       "checked": true,
       "jurisdiction": "San Francisco (tiger:place:0667000)",
       "kind": "closures",
-      "reason": "state roads only: its own streets were not looked up. tier 1 wzdx.sfbay: LONGRUN_511SF_API_KEY is not set; 511 SF Bay needs a free key (https://511.org/open-data/token). Then tier 3 portal.socrata.sf-temporary-street-closures: not in the cassette",
+      "reason": "state roads only: its own streets were not looked up. tier 1 wzdx.sfbay: LONGRUN_511SF_API_KEY is not set; 511 SF Bay needs a free key (https://511.org/open-data/token); set it as .env.example says. Then tier 3 portal.socrata.sf-temporary-street-closures: not in the cassette",
       "source": "closures",
       "tier": 2,
       "vintage": "caltrans-lcs"
@@ -315,7 +315,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "pm2_5_observed",
-      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com)",
+      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com); set it as .env.example says",
       "source": "purpleair",
       "tier": null,
       "vintage": null

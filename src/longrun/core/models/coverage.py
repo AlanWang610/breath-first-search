@@ -20,6 +20,10 @@ Tier = Literal[1, 2, 3, 4]
 
 Confidence = Annotated[float, Field(ge=0.0, le=1.0)]
 
+#: Ends every reason that names a setting nobody gave. The file says how one reaches the program,
+#: which reads no `.env` by itself.
+HOW_TO_SET = "set it as .env.example says"
+
 
 def part_of(kind: str, which: str) -> str:
     """The name of one source of several that answer one question, each for its own part: a

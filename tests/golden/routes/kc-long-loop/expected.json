@@ -440,7 +440,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "pm2_5_observed",
-      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com)",
+      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com); set it as .env.example says",
       "source": "purpleair",
       "tier": null,
       "vintage": null
