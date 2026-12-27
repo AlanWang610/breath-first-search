@@ -1,0 +1,86 @@
+# 0146 — A stop is the one that serves the run, and the one that was meant
+
+Status: **accepted**, 2026-12-27. Amends
+[ADR 0113](0113-what-is-said-of-a-stop-comes-from-its-date.md) and
+[ADR 0123](0123-a-run-is-in-one-region-and-a-gap-gets-its-round.md). Follows
+[ADR 0135](0135-a-feed-says-its-terms-or-that-it-publishes-none-and-a-plan-says-what-it-looked-up.md).
+Scope 6.1, 7.7 and 9.
+
+## Context
+
+Two faults of one kind: the nearest stop was taken for the right one.
+
+A run into downtown Vancouver on a Tuesday was told "nothing leaves Esther Short Commons SHS within
+120 min of 17:48", with a flag of 0.80 and "none" at each of thirteen starts. That stop is a school's.
+Six lines called 73 m further on, until 00:40. Of points on streets with a stop within a kilometre,
+2 to 11% had a silent nearest stop and a running one beside it (review #273): the running one was
+between the 5th and the 15th nearest, and as far as the 29th.
+
+`stop:Palo Alto` was the veterans' hospital, five kilometres from the station, because it begins with
+the words and was nearest to the run's other end. Quincy was a street in Cambridge, and Mountain View
+a crossing in another town. Nothing the runner kept said so.
+
+## Decision: the stop an end goes by
+
+**An end of the line goes by the nearest stop within 1 km that something leaves** in a board's two
+hours. That is the board, `finish_served`, the flag, the start-time table and the hour chosen by it.
+At a start, something called there in the two hours before the walk from it.
+
+* **"Nothing" is said when nothing leaves any stop in reach**, and the flag and the sheet say how many
+  others were asked. Where none leaves and one could not be read, it is "not known", from that one.
+* **The sheet says that the nearest was passed by**, in one line under the board, since the runner will
+  come to it first. Not where both have one name.
+* **A stop whose departures are all cancelled is passed by.** The board of the stop that is used has the
+  live times, as before, and those of the others are not asked for. A "no service" alert is still a flag
+  and removes no stop (ADR 0079).
+* **The nearest stop's board is read first and is the answer when it has a line on it.** So another
+  agency's stop at the same pole counts as it did (ADR 0113), and a plan by day asks nothing more.
+* **All the others are asked in one question**, for every hour of the table together.
+* `transit_at` lists the nearest five stations. Where nothing leaves any of them, it lists the nearest
+  that something does leave as well.
+
+1 km is what a finish was held to already. A stop farther off is reported for its distance, and does not
+serve the finish.
+
+## Decision: the stop a name means
+
+**What a feed knows of a place ranks it, and distance comes last** (`regions/stops.py`):
+
+1. A stop or a station whose whole name it is.
+2. A station before a stop: rail, a tram or a boat calls there, its feed gives it a `parent_station`, or
+   it is called one. TriMet's bus stations have no `parent_station`, so the name has to do for those.
+3. A stop before a street corner, or a street of that name.
+4. A name that begins with the words before one that has them further on.
+5. Of stations, those with more than half as many lines as the busiest. This is what tells Tempe's
+   transportation centre from its shopping centre.
+6. The one whose name says it is the middle, then one not called after a crossing, then the nearest to
+   the run's other points.
+
+Stations within 150 m of each other are one place, as on a board: a railway's and the bus station beside
+it are two in the feeds. The same order compares the best of one region with the best of another.
+
+**The plan says what each `stop:` was taken for**, start, end or via, as it says it of an address: the
+stop, its coordinates, up to three others of as good a name, and how far it is from the line if that is
+10 m or more. It is a coverage entry of the stop layer, so it is on every sheet and page and in
+`plan.json`, and edits, repairs and refreshes carry it on.
+
+**A name that is only a street's is a warning too.** Olathe, Kansas has no stop with its name in the
+feeds, and Olathe Boulevard is 25 km from it. The stop there is taken, since the planner never asks
+(ADR 0067).
+
+It is not in the request. A plan made again offline is found by its request, and one more field in it
+would have lost every plan kept before.
+
+## Cost
+
+One or two more questions of the database where the nearest stop is silent, and none where it is not. The
+transit scorer and the table's column took no longer than before, within what the machine varies.
+
+An offline replay of a plan made before this comes out with the new board where that is all that differs.
+It says that the plan cannot be made again, as for any change of longrun (ADR 0116), where the table
+chooses another hour or the live answer for the stop now used was not kept.
+
+## Revisit when
+
+A feed gives its stops a rank of their own, or a runner says that a kilometre is too far to walk to a
+train at the end of a run. That would be a preference, and there is none for it.
