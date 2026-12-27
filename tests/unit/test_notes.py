@@ -232,6 +232,8 @@ WRITTEN_IN = {
     # `Budget.note` itself, and what `planning` prints and writes nowhere.
     "line": "",
     "asked.notes": "",
+    # `SqliteCache` says that its file could not be used. A note: the run is as it would have been.
+    "cache.tell": "",
     # Notes a stored plan had already.
     "[n for n in stored.manifest.degradation if n.startswith(AVOID_SAID)]": "",
     "[n for n in notes if not runner_must_know(n)]": "",

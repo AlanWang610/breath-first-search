@@ -1086,7 +1086,8 @@ def boards_near(
     other platforms are on its board already, so a station is not listed twice.
 
     `limit` stations, and past them the nearest of each agency that has none yet: four bus stops
-    are no reason to leave out the railway under them.
+    are no reason to leave out the railway under them. Where nothing leaves any of those, the
+    nearest that something does leave as well (ADR 0146).
     """
     from longrun.core.geo.segments import corridor
     from longrun.core.geo.solar import utc_offset_for
@@ -1113,14 +1114,21 @@ def boards_near(
     boards: list[tuple[DepartureBoard, float]] = []
     seen: dict[str, int] = {}
     agencies: set[str] = set()
+    beyond: list[tuple[float, str]] = []
+
+    def read(distance: float, key: str) -> DepartureBoard:
+        arrive = at + timedelta(seconds=distance / WALK_TO_STOP_M_PER_S)
+        offset, _how = utc_offset_for(lat, lon, arrive, None)
+        board: DepartureBoard = timetable.board(key, arrive, utc_offset_hours=offset)
+        return board
+
     for distance, key in sorted(found):
         agency = key.partition(":")[0]
         if len(boards) >= limit and agency in agencies:
+            beyond.append((distance, key))
             continue
         agencies.add(agency)
-        arrive = at + timedelta(seconds=distance / WALK_TO_STOP_M_PER_S)
-        offset, _how = utc_offset_for(lat, lon, arrive, None)
-        board = timetable.board(key, arrive, utc_offset_hours=offset)
+        board = read(distance, key)
         station = board.station or key
         if station in seen:
             listed, walk = boards[seen[station]]
@@ -1129,6 +1137,18 @@ def boards_near(
             continue
         seen[station] = len(boards)
         boards.append((board, round(distance, 1)))
+    if beyond and not any(board.lines for board, _ in boards):
+        # All of them in one question, and a board for the one that answers it.
+        until = at + timedelta(seconds=radius_m / WALK_TO_STOP_M_PER_S, minutes=HORIZON_MIN)
+        offset, _how = utc_offset_for(lat, lon, at, None)
+        keys = [key for _, key in beyond]
+        times = timetable.leaving(keys, at, until, utc_offset_hours=offset)
+        for distance, key in beyond:
+            leaves = times.get(key)
+            arrive = at + timedelta(seconds=distance / WALK_TO_STOP_M_PER_S)
+            if leaves is not None and leaves.served(arrive) and (one := read(distance, key)).lines:
+                boards.append((one, round(distance, 1)))
+                break
     return boards
 
 
@@ -1169,6 +1189,11 @@ class FileTimetable:
         utc_offset_hours: float | None,
     ) -> dict[str, StopTimes]:
         return leaving(self._load(), stop_keys, start, end, utc_offset_hours=utc_offset_hours)
+
+    def stations(self, stop_keys: Iterable[str]) -> dict[str, tuple[str, str]]:
+        index = self._load()
+        stops = {} if index is None else index.slice.stops
+        return {key: (stops[key].station, stops[key].name) for key in stop_keys if key in stops}
 
     def feeds(self) -> list[SliceFeed]:
         index = self._load()

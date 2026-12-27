@@ -1259,6 +1259,19 @@ def stops_beside(connection: Any, stop_key: str, *, schema: str = "gtfs") -> lis
     return nearest_of_each_feed(stop_key, rows[0][3:], [row[:3] for row in rows])
 
 
+def stations_of(
+    connection: Any, stop_keys: Collection[str], *, schema: str = "gtfs"
+) -> dict[str, tuple[str, str]]:
+    """The key and the name of the station each of these stops is part of."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT stop_key, station_key, coalesce(station_name, '') FROM {schema}.stations "
+            "WHERE stop_key = ANY(%s)",
+            (list(stop_keys),),
+        )
+        return {key: (station, name) for key, station, name in cursor.fetchall()}
+
+
 def timetable_slice(
     connection: Any, stop_keys: Any, *, schema: str = "gtfs", every_trip: bool = False
 ) -> TimetableSlice:

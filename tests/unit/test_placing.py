@@ -23,6 +23,7 @@ from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import LatLon
 from longrun.planning import BadRequest, Places, Where, build_request, read_say
 from longrun.regions.placing import PART, WHOLE, Match, Named, choose
+from longrun.regions.stops import NamedStop
 
 
 class _Region:
@@ -195,8 +196,9 @@ def test_a_place_the_geocoder_did_not_list_is_asked_for_where_the_run_is(
     for order in permutations(["Union Station", "stop:Pioneer Square South"]):
         found, places = _place(*order)
         assert dict(zip(order, found, strict=True))["Union Station"] == (45.529, -122.677)
-        [said] = with_lookups(CoverageManifest(), places.budget.looked_up).entries
+        said, stop = with_lookups(CoverageManifest(), places.budget.looked_up).entries
         assert said.reason == "'Union Station' is Union Station, Portland"
+        assert stop.reason is not None and "is Pioneer Square South (45.51850" in stop.reason
     # With nothing to say where, it is asked for once and what was listed is kept.
     asked["calls"].clear()
     [at], _ = _place("Union Station")
@@ -290,3 +292,22 @@ def test_the_shell_carries_what_a_sentence_settled(monkeypatch: pytest.MonkeyPat
     [(read_as, on_sheet)] = notes or [(done.output, "")]
     assert read_as == ["said"] and "said" in on_sheet
     assert regions == ["boston"]
+
+
+def test_a_station_in_one_region_beats_a_street_corner_in_another(asked: dict[str, Any]) -> None:
+    """`stop:Quincy` was a street in Cambridge, and with none there a corner across the country."""
+    rail, bus = frozenset({"subway"}), frozenset({"bus"})
+    quincy = LatLon(lat=42.2523, lon=-71.0054)
+    asked["stops"] = {
+        "bayarea": [NamedStop("Quincy St & Main St", LatLon(lat=37.33, lon=-121.9), modes=bus)],
+        "boston": [NamedStop("Quincy Center", quincy, modes=rail)],
+        "pdxvan": [],
+    }
+    [at], places = _place("stop:Quincy")
+    assert at == (quincy.lat, quincy.lon) and places.doubts == []
+    assert places.stops == {"Quincy": quincy}
+
+    [at], places = _place("stop:Quincy", region="bayarea")
+    assert at == (37.33, -121.9)
+    [doubt] = places.doubts
+    assert "'Quincy' is the name of no station here" in doubt and "?" not in doubt

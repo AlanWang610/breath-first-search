@@ -66,6 +66,8 @@ where the city's own feed has 153 and did not cover that date yet. Where the ask
 the nearest stop of each other feed within 150 m is asked. One with a departure is the answer; one that
 cannot be read makes it "not known"; of several with nothing, the one that says when the next bus is.
 Where the asked agency has a departure the board is its own, and does not list the others' buses.
+At the two ends of a line every other stop within 1 km is asked as well, of any agency
+([ADR 0146](0146-a-stop-is-the-one-that-serves-and-the-one-that-was-meant.md), 2026-12-27).
 
 ## Cost
 

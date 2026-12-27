@@ -1355,9 +1355,11 @@ def _departures_lines(plan: Plan) -> list[str]:
     out: list[str] = []
     board = finish_board(plan)
     if board is not None:
+        away = (_summary_of(plan, "transit") or {}).get("finish_stop_m")
+        walk = f"{away:.0f} m away, " if isinstance(away, int | float) else ""
         out.append(
             f"**At the finish:** {board.station or board.stop_key}, "
-            f"reached ~{board.arrive_at:%H:%M} on foot."
+            f"{walk}reached ~{board.arrive_at:%H:%M} on foot."
         )
         if board.lines:
             for line in board.lines:

@@ -492,6 +492,16 @@ class RegionTimetable:
                 return {key: held.get(key) or lost for key in asked}
         return {key: times for key in asked if (times := held[key]) is not None}
 
+    def stations(self, stop_keys: Iterable[str]) -> dict[str, tuple[str, str]]:
+        if not self._present:
+            return {}
+        from longrun.core.data.gtfs import stations_of
+
+        keys = sorted(set(stop_keys))
+        with suppress(LayerNotFound):
+            return self._source.ask(lambda: stations_of(self._connection, keys))
+        return {}
+
     def _read_times(
         self, keys: list[str], start: datetime, end: datetime, utc_offset_hours: float | None
     ) -> dict[str, StopTimes | None]:

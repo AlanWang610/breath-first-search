@@ -272,6 +272,11 @@ class Timetable(Protocol):
         """
         ...
 
+    def stations(self, stop_keys: Iterable[str]) -> dict[str, tuple[str, str]]:
+        """The station each of these stops is part of, by its key and its name: the feed's
+        `parent_station`. A stop of none is its own."""
+        ...
+
     def vintage(self) -> str | None:
         """The feeds and versions the timetable was read from, `+`-joined."""
         ...

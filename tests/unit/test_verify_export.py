@@ -673,6 +673,8 @@ def _recorded_sources() -> tuple[dict[str, str], list[str]]:
 #: The sources a call computes, and every value each can have.
 _COMPUTED = {
     "core/data/forecast: sources": ("nws", "open_meteo"),
+    # `with_lookups`, which joins what each looked up.
+    "core/data/geocode: source": ("nominatim", "transit_stops"),
     "core/geo/dsm: sources.get(layer, layer)": ("3dep", "canopy", "overture"),
     # `ScorerScan.coverage`'s, which is the scorer's name, and `record_coverage`'s own argument.
     "core/models/features: source": ("closures", "trail_status", "access_hours"),

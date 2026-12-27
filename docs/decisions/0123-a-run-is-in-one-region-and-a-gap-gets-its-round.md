@@ -29,7 +29,10 @@ a point in San Jose is refused, and told that there is one in Boston.
 the most stops of that name is taken; for a place name, the one the geocoder puts first; and then the
 first by the region's name. The sheet says which was taken, and where the others are, with
 coordinates to give instead. Of several stops of one name in the region the run takes the nearest to its
-other points, and that is the one the sheet names. `--region` counts for the places in a sentence too. It is never a question (ADR 0067).
+other points, once what the feeds know of them leaves them alike
+([ADR 0146](0146-a-stop-is-the-one-that-serves-and-the-one-that-was-meant.md)). This record said that the
+sheet names that stop. Until 2026-12-27 it did so only for a name in more than one region. It names every
+one now. `--region` counts for the places in a sentence too. It is never a question (ADR 0067).
 
 **A place name is asked for once more where the run is.** The geocoder lists five places for the whole
 world. "Union Station" with a stop in Portland listed none in Portland. A name with nothing in the
