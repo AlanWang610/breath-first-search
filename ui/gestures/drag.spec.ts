@@ -133,8 +133,11 @@ test("on a repaired plan a point is dragged, Repair is pressed, and the line run
   await page.getByRole("button", { name: "Add a via", exact: true }).click();
   const typed = (await app.stored()).route.points[60];
   await page.getByLabel("Or type it, lat,lon").fill(`${typed.lat},${typed.lon}`);
+  // Answered, and not only sent: a test that ends inside the stand-in fails the next one.
+  const answered = page.waitForResponse((response) => response.url().endsWith("/repair"));
   await page.getByRole("button", { name: "Use it" }).click();
-  await expect.poll(() => sent.length).toBe(2);
+  await answered;
+  expect(sent).toHaveLength(2);
 });
 
 test("the slider says which hours would break a limit, before one is used", async ({ app }) => {

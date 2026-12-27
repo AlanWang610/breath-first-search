@@ -557,5 +557,5 @@ def test_a_layer_read_from_files_or_a_network_is_known_by_them(tmp_path: Path) -
     _degrees(tiles[1], 3.0)
     now = store().loads.now("dem")
     assert now.keys() == first.keys()
-    assert [now[str(tile)] == first[str(tile)] for tile in tiles] == [True, False]
+    assert [now[name] == first[name] for name in sorted(first)] == [True, False]
     assert store().loads.now("canopy") and not store(offline=True).loads.now("canopy")
