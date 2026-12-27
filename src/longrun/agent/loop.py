@@ -152,7 +152,7 @@ from longrun.core.routing.hills import CheckedHills
 from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 from longrun.core.routing.street_block import RUN_M
 from longrun.core.scorers.crew_points import with_shown_drives
-from longrun.core.scorers.evidence import unanswered
+from longrun.core.scorers.evidence import hiding, silent_sources, unanswered
 from longrun.core.scorers.registry import LATE
 from longrun.core.verify.checks import MAX_MISS_M, MAX_SNAP_DISTANCE_M, gap_indices
 
@@ -197,6 +197,10 @@ MAX_TRIES = 20
 #: Of those, the ones that shut ground may use before any other. Private pieces with no way round
 #: them, one after another, would otherwise leave no try for a dangerous road between them.
 MAX_SHUT_TRIES = MAX_TRIES // 2
+
+#: How many starts of a window a plan scores and cannot check before it keeps the one it has. A
+#: source that has gone is gone for every one of them, and each takes the time of a round.
+MAX_UNREAD_STARTS = 3
 
 #: How far a run of neighbouring segments with one complaint may be rerouted as one.
 MAX_RUN_M = 3000.0
@@ -480,22 +484,35 @@ def plan_route(
     )
 
     def settle_start() -> bool:
-        """Step 7: take the window's best hour, and score the line at it."""
+        """Step 7: take the window's best hour, and score the line at it.
+
+        One that something had no answer for, and that could look better for it, gives way to the
+        next best: there may be a start that keeps every limit and was read in full. Unless it is
+        clear of a warning, a limit, a closure or a tide that the standing one is not. That is
+        known whoever is silent, so it is taken and the sheet says what is not known of it.
+        """
         nonlocal start_at, scored
-        choice = None if hold_start else _choose_start(pad, request, scored)
-        if choice is None:
+        if hold_start:
             return False
-        search.start_choice = choice
-        if choice.start == scored.etas[0]:
-            return False
-        late = (
-            f"a start at {choice.start:%H:%M} scores better, but there was no time left "
-            "to score the line at it"
-        )
-        moved = None
-        if not search.time_for(ctx.budget, 1):
-            ctx.budget.note(late)
-        else:
+        passed: list[datetime] = []
+        while (choice := _choose_start(pad, request, scored, but=passed)) is not None:
+            if choice.start == scored.etas[0]:
+                search.start_choice = _after(choice, passed)
+                return False
+            search.start_choice = None
+            better = _safer_in(pad, request, scored, choice.start)
+            if better is None and choice.start in search.unread_starts:
+                passed.append(choice.start)
+                continue
+            if better is None and len(search.unread_starts) == MAX_UNREAD_STARTS:
+                return False
+            late = (
+                f"a start at {choice.start:%H:%M} scores better, but there was no time left "
+                "to score the line at it"
+            )
+            if not search.time_for(ctx.budget, 1):
+                ctx.budget.note(late)
+                return False
             assert pad.route is not None
             moved = _score_in_time(
                 pad.route,
@@ -508,23 +525,36 @@ def plan_route(
                 standing=scored,
                 original=None,
                 otherwise=late,
+                needed=better is not None,
             )
-            if moved is not None and (silent := unanswered(scored, moved)):
+            if moved is None:
+                return False
+            hidden = hiding(scored, moved)
+            if hidden and better is None:
+                who = ", ".join(silent_sources(scored, moved, hidden))
                 ctx.budget.note(
                     f"a start at {choice.start:%H:%M} was not taken, because it could not be "
-                    f"checked: {', '.join(silent)} had no answer for it"
+                    f"checked: {who} had no answer for it"
                 )
-                moved = None
-        if moved is None:
-            search.start_choice = None
-            return False
-        start_at, scored = choice.start, moved
-        _adopt(pad, scored)
-        search.tried.clear()
-        search.joined.clear()
-        search.refused.clear()
-        stops.forget()
-        return True
+                search.unread_starts.add(choice.start)
+                passed.append(choice.start)
+                continue
+            if unread := unanswered(scored, moved):
+                over = f" over one at {scored.etas[0]:%H:%M}, which {better}" if hidden else ""
+                who = ", ".join(silent_sources(scored, moved, unread))
+                ctx.budget.note(
+                    f"a start at {choice.start:%H:%M} was taken{over}, and less is known of it: "
+                    f"{who} had no answer for it"
+                )
+            search.start_choice = _after(choice, passed)
+            start_at, scored = choice.start, moved
+            _adopt(pad, scored)
+            search.tried.clear()
+            search.joined.clear()
+            search.refused.clear()
+            stops.forget()
+            return True
+        return False
 
     # Once now, so the rounds fix what is wrong at the hour the run will happen, and once
     # more before the last round, where scope 8.1 step 7 puts it: the line has moved since.
@@ -789,6 +819,9 @@ class _Search:
     #: Comfort the present line gave up to the runner's remarks (`leaning.given_up`).
     leaned: float = 0.0
     start_choice: StartChoice | None = None
+    #: The starts that were scored and not taken for want of an answer. Their hour is no better
+    #: known once the line has moved, and to score them again takes the time of a round.
+    unread_starts: set[datetime] = field(default_factory=set)
     #: The water and toilets off the line, and which of them were asked for.
     stops: Stops | None = None
     #: Who is told of each try.
@@ -1628,8 +1661,9 @@ def _silent(scored: ScoredRoute, made: ScoredRoute, *, opens: bool) -> tuple[lis
     City's began a week after the run, and 3 km of dangerous road was kept because the way round
     it passed a stop (ADR 0090). Heat, traffic and closures nobody read always do.
     """
-    # A crew's drives flag nothing, so a way they are not known for looks no better for it.
-    silent = [name for name in unanswered(scored, made) if name != "crew_points"]
+    # A crew's drives and the air flag nothing, so a way they are not known for looks no better
+    # for it, and is weighed like any other.
+    silent = hiding(scored, made)
     if TIMETABLES.issuperset(silent) and (opens or _on_better_ground(made, scored)):
         return [], silent
     return silent, []
@@ -1968,7 +2002,7 @@ def _arbitrate(
     scoredby: dict[str, ScoredRoute] = {}
     unchecked: dict[str, None] = {}
     #: Ways that less is known of. They are for when there is no other as good for the ground.
-    doubtful: list[tuple[Candidate, ScoredRoute, list[str]]] = []
+    doubtful: list[tuple[Candidate, ScoredRoute]] = []
     #: Those with something to be said for them.
     gaining: set[str] = set()
     overlong: list[Scored] = []
@@ -2039,7 +2073,7 @@ def _arbitrate(
             aside[label] = _left_out(pad, search, stretch, pass_result.route, pass_result)
             continue
         if doubts:
-            doubtful.append((entry, pass_result, doubts))
+            doubtful.append((entry, pass_result))
             continue
         scoredby[label] = pass_result
         field.append(entry)
@@ -2047,14 +2081,12 @@ def _arbitrate(
     if took:
         search.saw_pass(sum(took) / len(took))
 
-    doubted: dict[str, list[str]] = {}
     known = [scoredby[e.label] for e in field[1:] if e.label in gaining]
-    for entry, pass_result, doubts in doubtful:
+    for entry, pass_result in doubtful:
         if any(not _on_better_ground(pass_result, each) for each in known):
             overlong.append((entry.label, pass_result.route, pass_result.results))
             continue
         scoredby[entry.label] = pass_result
-        doubted[entry.label] = doubts
         field.append(entry)
 
     # A way no better than the line is no answer to why the better one was not taken.
@@ -2140,9 +2172,9 @@ def _arbitrate(
         pad.attempts.append(record)
         return None, scored
 
-    if adopted in doubted:
-        ctx.budget.note(_less_known(span, doubted[adopted]))
     chosen = scoredby[adopted]
+    if unanswered(scored, chosen):
+        ctx.budget.note(_less_known(span, scored, chosen))
     pad.attempts = [*carried(pad.attempts, pad.route, chosen.route), record]
     _adopt(pad, chosen)
     return adopted, chosen
@@ -2172,6 +2204,7 @@ def _score_in_time(
     enough: Callable[[ScoredRoute], bool] | None = None,
     later_s: float = 0.0,
     search: _Search | None = None,
+    needed: bool = False,
 ) -> ScoredRoute | None:
     """One more scoring - a detour's, or this line's at another hour - or `None` when time or
     calls ran out before it was finished. `otherwise` is then what the sheet says.
@@ -2183,7 +2216,8 @@ def _score_in_time(
     `original` is what lets check 10 mean anything for a detour: a candidate is a proposal to
     move the line, and a lock says which parts of it may not move. `enough` is `score_once`'s.
     With `later_s` the `LATE` scorers wait for the line that is kept, and that is kept for them.
-    `search` is over where the calls are what ran out.
+    `search` is over where the calls are what ran out. `needed` is a start out of what the standing
+    one is in, and is not set aside for an answer there was no call left to ask for.
     """
     noted = len(manifest.degradation)
     ctx.budget.reserve_s = WRITE_UP_S + later_s
@@ -2206,7 +2240,7 @@ def _score_in_time(
             return scored
         # `True` for the clock, or which calls there are none left of.
         spent = ctx.budget.decided("spent", ctx.budget.time_left_s <= 0 or ctx.budget.calls_spent)
-        if not (spent and unanswered(standing, scored)):
+        if not (spent and hiding(standing, scored)) or (needed and isinstance(spent, str)):
             return scored
         if isinstance(spent, str) and search is not None:
             search.spent = spent
@@ -2270,8 +2304,9 @@ def _out_for_safety(
     return enough
 
 
-def _less_known(span: tuple[float, float], silent: Iterable[str]) -> str:
+def _less_known(span: tuple[float, float], standing: ScoredRoute, made: ScoredRoute) -> str:
     start, end = (m / 1000.0 for m in span)
+    silent = silent_sources(standing, made, unanswered(standing, made))
     return (
         f"the way round km {start:.1f} to {end:.1f} was taken for the ground it leaves, and less "
         f"is known of it: {', '.join(silent)} had an answer for the line before and none for this "
@@ -2287,17 +2322,21 @@ def _unchecked(span: tuple[float, float], silent: Iterable[str]) -> str:
     )
 
 
-def _choose_start(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute) -> StartChoice | None:
-    """Scope 8.1 step 7, when the runner gave a window and there is a sweep to choose from."""
+def _choose_start(
+    pad: Scratchpad, request: PlanRequest, scored: ScoredRoute, but: Collection[datetime] = ()
+) -> StartChoice | None:
+    """Scope 8.1 step 7, when the runner gave a window and there is a sweep to choose from. `but`
+    is the starts that could not be checked."""
     if request.start_window is None:
         return None
     from longrun.core.plan.constraints import start_of
-    from longrun.core.plan.start_time import candidate_rows, choose_start, heat_floor
-    from longrun.core.scorers.hazards import WARNING_CODES
+    from longrun.core.plan.start_time import candidate_rows, choose_start, heat_floor, moment_of
 
-    hazards = pad.result("hazards")
-    flags = [] if hazards is None else hazards.flags
-    rows = candidate_rows(pad.result("start_time_optimizer"))
+    rows = [
+        row
+        for row in candidate_rows(pad.result("start_time_optimizer"))
+        if moment_of(row, scored.etas[0], request.start_window) not in but
+    ]
     return choose_start(
         rows,
         etas=scored.etas,
@@ -2305,8 +2344,64 @@ def _choose_start(pad: Scratchpad, request: PlanRequest, scored: ScoredRoute) ->
         constraints=request.time_constraints,
         window=request.start_window,
         place=start_of(scored.route),
-        warned=[f.holds for f in flags if f.holds and f.reason_code in WARNING_CODES],
+        warned=_warned(pad),
         floor_c=heat_floor(pad.results),
+    )
+
+
+def _warned(pad: Scratchpad) -> list[tuple[datetime | None, datetime | None]]:
+    """When each weather warning on the line is in force."""
+    from longrun.core.scorers.hazards import WARNING_CODES
+
+    hazards = pad.result("hazards")
+    flags = [] if hazards is None else hazards.flags
+    return [f.holds for f in flags if f.holds and f.reason_code in WARNING_CODES]
+
+
+def _safer_in(
+    pad: Scratchpad, request: PlanRequest, scored: ScoredRoute, start: datetime
+) -> str | None:
+    """What the standing start is in that another is not, by the first of the safety tier's
+    questions to tell them apart (ADR 0152). `None` where it is no safer."""
+    from longrun.core.plan.constraints import start_of
+    from longrun.core.plan.start_time import candidate_rows, safety_of
+
+    asked = partial(
+        safety_of,
+        rows=candidate_rows(pad.result("start_time_optimizer")),
+        etas=scored.etas,
+        constraints=request.time_constraints,
+        window=request.start_window,
+        place=start_of(scored.route),
+        warned=_warned(pad),
+    )
+    pairs = zip(asked(start), asked(scored.etas[0]), _WORSE_BY, strict=True)
+    ours, theirs, why = next((each for each in pairs if each[0] != each[1]), (0, 0, None))
+    if why is None or ours > theirs:
+        return None
+    return f"{why} more than it does" if ours else why
+
+
+#: What the start left is said to be in, for each of `safety_of`'s numbers.
+_WORSE_BY = (
+    "is out in a weather warning",
+    "breaks a time limit",
+    "runs along a closed road",
+    "runs along tidal ground near high water",
+)
+
+
+def _after(choice: StartChoice, passed: Sequence[datetime]) -> StartChoice:
+    """The choice, with the starts it was made without: what it says of every start in the window
+    is of those that were left."""
+    if not passed:
+        return choice
+    but = ", ".join(f"{at:%H:%M}" for at in passed)
+    return choice.model_copy(
+        update={
+            "reason": f"the best but for {but}, which could not be checked: {choice.reason}",
+            "considered": choice.considered + len(passed),
+        }
     )
 
 
@@ -2570,7 +2665,7 @@ def _taken(
     if short := search.is_short(ctx.budget):
         enough = _out_for_safety(pad, standing, before, runnable=False, by_flags=False)
     passed: list[Scored] = []
-    fit: list[tuple[float, _Proposal, ScoredRoute, Candidate, list[str]]] = []
+    fit: list[tuple[float, _Proposal, ScoredRoute, Candidate]] = []
     for index, (proposal, left_m) in enumerate(ways):
         if fit and (short or left_m - fit[0][0] > ALIKE_M):
             break  # It leaves more undone than one that may be taken, or as much and no time.
@@ -2602,13 +2697,13 @@ def _taken(
             update={"drawn": line_digest(made.route)}
         )
         compared[label] = entry
-        silent, doubts = _silent(scored, made, opens=False)
+        silent, _ = _silent(scored, made, opens=False)
         if failed := _newly_failed(made, before, weighed=False):
             why = f"the {way} fails {_checks_said(made, failed)}, which this line does not"
         elif made.cut or silent:
             why = f"the {way} could not be checked: {', '.join(silent)} had no answer"
         else:
-            fit.append((left_m, proposal, made, entry, doubts))
+            fit.append((left_m, proposal, made, entry))
             continue
         passed.append((label, made.route, made.results))
     record = partial(
@@ -2624,11 +2719,11 @@ def _taken(
     if not fit:
         pad.attempts.append(record(kept=line, passed_over=[*passed, *dropped]))
         return scored, None, why
-    best = best_of([entry for *_, entry, _ in fit], distance).label
-    [(_, proposal, made, entry, doubts)] = [f for f in fit if f[3].label == best]
-    passed += [(e.label, m.route, m.results) for _, _, m, e, _ in fit if e.label != best]
-    if doubts:
-        ctx.budget.note(_less_known(stretch.widest, doubts))
+    best = best_of([entry for *_, entry in fit], distance).label
+    [(_, proposal, made, entry)] = [f for f in fit if f[3].label == best]
+    passed += [(e.label, m.route, m.results) for _, _, m, e in fit if e.label != best]
+    if unanswered(scored, made):
+        ctx.budget.note(_less_known(stretch.widest, scored, made))
     pad.attempts = [
         *carried(pad.attempts, pad.route, made.route),
         record(
@@ -2981,7 +3076,6 @@ def _verify_rounds(
             )
         fit: list[_Fit] = []
         taken: tuple[str, _Proposal, ScoredRoute] | None = None
-        doubts: list[str] = []
         taken_is_lesser = False
         mending: dict[str, LeftFor] = {}
         unscored = False
@@ -3063,14 +3157,14 @@ def _verify_rounds(
             if taken is not None:
                 passed.append((taken[0], taken[2].route, taken[2].results))
             taken = (each.label, each.proposal, each.made)
-            doubts, taken_is_lesser = each.unknown, each.lesser
+            taken_is_lesser = each.lesser
         if taken is not None:
             label, proposal, tried = taken
             by_weight = any(each.label == label and each.weighed for each in fit)
             if not by_weight:
                 mending["original"] = "check"
-            if doubts:
-                ctx.budget.note(_less_known(stretch.widest, doubts))
+            if unanswered(scored, tried):
+                ctx.budget.note(_less_known(stretch.widest, scored, tried))
             pad.attempts = [
                 *carried(pad.attempts, pad.route, tried.route),
                 record(

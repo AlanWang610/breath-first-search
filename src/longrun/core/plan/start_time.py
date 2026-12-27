@@ -127,6 +127,29 @@ def choose_start(
     return StartChoice(start=start, reason=reason, considered=considered)
 
 
+def safety_of(
+    start: datetime,
+    rows: Sequence[dict[str, Any]],
+    *,
+    etas: Sequence[datetime],
+    constraints: TimeConstraints,
+    window: TimeWindow | None = None,
+    place: LatLon | None = None,
+    warned: Sequence[tuple[datetime | None, datetime | None]] = (),
+) -> tuple[float, ...]:
+    """What a start is out in of a weather warning, the time limits, closures and the tide, in the
+    order `choose_start` ranks them. Lower is safer. All of it is known before the line is scored
+    at that start, so it holds whoever is silent then.
+    """
+    duration = etas[-1] - etas[0]
+    row = next((row for row in rows if moment_of(row, etas[0], window) == start), {})
+    return (
+        is_warned(start, duration, warned),
+        _late_min(row, start, duration, constraints, place),
+        *_unsafe(row),
+    )
+
+
 def is_warned(
     start: datetime,
     duration: timedelta,
@@ -399,4 +422,5 @@ __all__ = [
     "in_hard_heat",
     "is_warned",
     "moment_of",
+    "safety_of",
 ]

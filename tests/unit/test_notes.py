@@ -77,6 +77,11 @@ SIDES: dict[str, tuple[str, str]] = {
         "a start at 07:00 was not taken, because it could not be checked: closures had no answer "
         "for it",
     ),
+    "a start at {} was taken{}, and less is known of it: {} had no answer for it": (
+        WARNING,
+        "a start at 06:00 was taken over one at 23:00, which breaks a time limit, and less is "
+        "known of it: airnow (aqi forecast) had no answer for it",
+    ),
     "a way round km {} was drawn without your hills preference: {}": (
         WARNING,
         "a way round km 3.0 was drawn without your hills preference: the router has no elevation",

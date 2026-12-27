@@ -315,3 +315,36 @@ One call is kept back for the turns beside the 15 s for the write-up
 ([ADR 0114](0114-a-day-no-service-has-is-not-asked-for.md)). Offline, a plan with no recorded layers
 reads the region database as a live one does
 ([ADR 0116](0116-offline-a-plan-reads-this-machines-map.md)).
+
+## Addendum, 2026-12-27: what a silence may cost
+
+The rule stands: what nobody could check does not replace what somebody did. It was asked of every scorer
+alike and of nothing else, and a start was refused that way for one that broke a limit. Boston,
+`--date 2026-12-29 --start-window 23:00-06:00 --earliest-start 05:00`: AirNow forecasts two days ahead, so it had
+the 29th and not the 30th. The plan started at 23:00, six hours before it was allowed to, "because air_quality had
+no answer" for 06:00. It had one, from Open-Meteo, and nothing is decided by it.
+
+* **What flags nothing, and what nothing is chosen by, gives up no start and no way round**: `air_quality`,
+  `microclimate` and `crew_points` (`evidence.MEASURED_ONLY`). Their silence can hide no hazard. The temperature has
+  a say in a draw that a remark about sun settles, as a mean over the ground that has one. `services_along` flags
+  nothing either and is not among them: the water is judged by the same city lists. Nor is the sweep, which the
+  start is chosen by. Such a way is weighed like any other, and not only where no other is as good, which is what
+  a timetable's silence makes of one. What is missing is said.
+* **A start that is safer is taken whoever is silent.** Safer is by a weather warning, then the time limits, a
+  closure that fails the plan and tidal ground, in the order of
+  [ADR 0152](0152-a-start-is-judged-by-what-is-shut-when-the-runner-gets-there.md)
+  (`start_time.safety_of`). All four are known from the standing pass, so no later silence is about them. The
+  sheet says what the start left was in, and what was not read at the one taken. Heat is not among them: an hour with
+  no forecast is not a cool one, and that is what this rule is for.
+* **Where a start is given up, the next best is tried**, within the clock and the calls. A plan gives up three at the
+  most, since a feed that has gone is gone at every hour and each costs a round, and scores none of them twice. None
+  of them was safer than the start it has.
+* **The one who was silent is named**: "airnow (aqi forecast) had no answer for it", and not the scorer.
+* Calls that have run out do not set a safer start aside. The clock does: half a scoring is still worth nothing, and the
+  sheet says that a better start was not scored.
+
+`evidence.unanswered` is as it was. A refresh, an edit and the alternatives say what was lost by it, the air
+included.
+
+**Open-Meteo's air model answers past its last hour**, with the hours and nothing in them. That was down as checked, "2 of 2
+sites", for 21:00 on 31 December. It is not checked now, and says when the model ends.
