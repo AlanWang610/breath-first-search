@@ -136,8 +136,20 @@ def test_what_is_said_of_kept_heat_is_only_what_was_read_and_when() -> None:
     # Flags older than the reading are dated, and are not of the day that was read.
     for start in (january, datetime(2027, 1, 20, 5, 0)):
         [said] = heat_unread([heat.model_copy(update={"flags": old})], SEGMENTS, start)
-        assert "For 2026-07-15 12:00 it was past the safety limit on 4.0 km." in said
+        assert "For 2026-07-15 12:00 at least 4.0 km was past the safety limit." in said
         assert "15:45, when it was past" not in said and "km, when it was past" not in said
+    # One piece of it with a reading is not a reading.
+    few = heat.model_copy(
+        update={
+            "measurements": [heat.measurements[0].model_copy(update={"segment_id": SEGMENTS[0].id})]
+        }
+    )
+    short = [SEGMENTS[0].model_copy(update={"length_m": 5.0}), *SEGMENTS[1:]]
+    [said] = heat_unread([few], short, datetime(2027, 1, 20, 5, 0))
+    assert "within the safety limit" not in said and "on 7.6 of 7.6 km" in said
+    # A refresh of the buses alone carries the heat of the day before, which nobody asked about.
+    carried = heat.model_copy(update={"not_renewed": None})
+    assert "for this start" in heat_unread([carried], SEGMENTS, july)[0]
     # A hot run asked about again at its own hour is as hot as it was.
     hot = heat.model_copy(
         update={"flags": [f.model_copy(update={"measured_for": None}) for f in old]}

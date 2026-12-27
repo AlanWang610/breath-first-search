@@ -657,7 +657,7 @@ def heat_unread(
     total_m = sum(s.length_m for s in segments)
     unread_m = sum(s.length_m for s in segments if s.id not in read)
     earlier = _earlier_heat(heat, segments)
-    if _of_another_start(heat, start) and unread_m < total_m:
+    if _of_another_start(heat, start) and total_m - unread_m >= _READ_M:
         # Moved to a day no forecast reaches yet, a run kept another start's readings: hot ones
         # headed it as if it were hot, and of cool ones only "not everything" was said. They need
         # not be all of the run, nor all of one day.
@@ -698,8 +698,13 @@ def heat_unread(
     ]
 
 
+#: Less of a line than this with a reading on it is a line nobody read.
+_READ_M = 50.0
+
+
 def _of_another_start(heat: ScorerResult, start: datetime | None) -> bool:
-    return heat.kept and heat.carried_from != start
+    """Whether what is here was read for another start, for want of an answer or of a question."""
+    return heat.carried_from != start if start and heat.carried else heat.kept
 
 
 def _flagged_for(heat: ScorerResult, when: datetime | None) -> ScorerResult:
@@ -717,7 +722,9 @@ def _earlier_heat(heat: ScorerResult, segments: Sequence[Segment]) -> str:
             update={"flags": [f for f in heat.flags if f.measured_for == when]}
         )
         if hot := _hard_ground("heat_stress", [of_then], segments):
-            said.append(f" For {when:%Y-%m-%d %H:%M} it was past the safety limit on {hot.long}.")
+            said.append(
+                f" For {when:%Y-%m-%d %H:%M} at least {hot.long} was past the safety limit."
+            )
     return "".join(said)
 
 
