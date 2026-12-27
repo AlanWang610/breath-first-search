@@ -1027,6 +1027,19 @@ def test_a_shoulder_and_a_roadway_are_each_flagged_in_their_own_words(tmp_path: 
     assert roadway.ground_m[0][1] == pytest.approx(shoulder.ground_m[0][0])
 
 
+def test_the_roadway_flag_says_when_a_sidewalk_is_mapped_beside_it(tmp_path: Path) -> None:
+    """`sidewalk=separate`: "no sidewalk" was not so, and it is most of the roads flagged."""
+    route = _route(21)
+    road = {"highway": "secondary", "shoulder": "no", "surface": "asphalt"}
+    for sidewalk, said in (("separate", True), ("no", False)):
+        _write_ways(tmp_path, route, [1] * 21, {1: road | {"sidewalk": sidewalk}})
+
+        result = surface_profile(route, _segments(route, [1] * 21), _ctx(tmp_path))
+
+        detail = _flag(result, "sustained_roadway_running").detail
+        assert ("sidewalk beside it" in detail) is said
+
+
 def test_the_tool_an_assistant_calls_says_the_shoulder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

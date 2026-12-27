@@ -174,8 +174,12 @@ def on_shoulder(tags: dict[str, Any]) -> bool | None:
         return None
     if sidewalk or not shoulder:
         return False
-    beside = any(_says(tags.get(key)) == "separate" for key in SIDEWALK_KEYS)
-    return None if beside else True
+    return None if sidewalk_beside(tags) else True
+
+
+def sidewalk_beside(tags: dict[str, Any]) -> bool:
+    """Whether the road's sidewalk is mapped as a way of its own, which this line is not on."""
+    return any(_says(tags.get(key)) == "separate" for key in SIDEWALK_KEYS)
 
 
 def in_roadway(tags: dict[str, Any]) -> bool | None:
@@ -228,6 +232,7 @@ def surface_profile(
     classes: dict[str, str | None] = {}
     shoulders: dict[str, bool | None] = {}
     roadways: dict[str, bool | None] = {}
+    beside: list[float] = []
     metres: dict[str, float] = {"paved": 0.0, "unpaved": 0.0, "unknown": 0.0}
 
     for segment in segments:
@@ -249,6 +254,8 @@ def surface_profile(
         classes[segment.id] = klass
         shoulders[segment.id] = on_shoulder(tags)
         roadways[segment.id] = in_roadway(tags)
+        if sidewalk_beside(tags):
+            beside.append(segment.cum_start_m)
         metres[klass or "unknown"] += segment.length_m
 
         result.measurements.append(
@@ -310,6 +317,9 @@ def surface_profile(
         for first, run_m in runs(segments, where, True):
             if run_m < SUSTAINED_SHOULDER_M:
                 continue
+            said = words.format(km=first.cum_start_m / 1000)
+            if any(first.cum_start_m <= at < first.cum_start_m + run_m for at in beside):
+                said += " on it, though the map has a sidewalk beside it for at least part of that"
             result.flags.append(
                 Flag(
                     scorer=name,
@@ -318,7 +328,7 @@ def surface_profile(
                     tier=Tier.COMFORT,
                     severity=_severity(run_m, SUSTAINED_SHOULDER_M) * share,
                     reason_code=reason,
-                    detail=f"{run_m:.0f} m {words.format(km=first.cum_start_m / 1000)}",
+                    detail=f"{run_m:.0f} m {said}",
                     ground_m=((first.cum_start_m, first.cum_start_m + run_m),),
                 )
             )
