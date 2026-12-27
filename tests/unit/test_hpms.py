@@ -132,6 +132,17 @@ def test_no_year_answering_is_none() -> None:
     assert hpms.newest_year("MO", lambda url: {"error": {"code": 404}}) is None
 
 
+def test_an_outage_is_not_a_year_that_is_missing() -> None:
+    """On 2026-12-27 every service answered this, inside a 200."""
+    down = {"error": {"code": 500, "message": "The connection attempt failed.", "details": []}}
+
+    def probe(url: str) -> dict[str, Any]:
+        return down if "_2025/" in url else {"type": "Feature Layer"}
+
+    with pytest.raises(ValueError, match="connection attempt failed"):
+        hpms.newest_year("MO", probe)
+
+
 def test_sections_are_fetched_page_by_page_until_a_short_page() -> None:
     offsets: list[str] = []
 

@@ -61,6 +61,9 @@ SERVICE = "https://geo.dot.gov/server/rest/services/Hosted/HPMS_FULL_{state}_{ye
 PAGE = 2000
 #: Years probed, newest first. A state's newest service is the one used.
 YEARS = (2025, 2024, 2023, 2022, 2021, 2020)
+#: What the server answers, inside a 200, for a service that is not there or wants a token. With
+#: its database down every service answers 500, and that says nothing of what there is.
+NO_SUCH_SERVICE = frozenset({400, 401, 403, 404, 498, 499})
 
 TABLE = "osm.way_aadt"
 VINTAGE_SCHEMA = "hpms"
@@ -201,10 +204,19 @@ def query_params(bounds: tuple[float, float, float, float], offset: int) -> dict
 
 
 def newest_year(state: str, probe: Callable[[str], dict[str, Any]]) -> int | None:
-    """The newest year whose service answers for this state without a token, or `None`."""
+    """The newest year whose service answers for this state without a token, or `None`.
+
+    An outage raises `ValueError`: read as no service, it gave the build an older year's volumes,
+    or none for one state of two, and called the step done.
+    """
     for year in YEARS:
-        answer = probe(SERVICE.format(state=state, year=year) + "?f=json")
-        if "error" not in answer and answer.get("type") == "Feature Layer":
+        url = SERVICE.format(state=state, year=year)
+        answer = probe(url + "?f=json")
+        if (error := answer.get("error")) is not None:
+            code = error.get("code") if isinstance(error, dict) else None
+            if code not in NO_SUCH_SERVICE:
+                raise ValueError(f"{url}: {error}")
+        elif answer.get("type") == "Feature Layer":
             return year
     return None
 
