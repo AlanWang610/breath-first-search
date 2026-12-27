@@ -22,7 +22,8 @@ few thousand points, and reading them costs one bounding-box scan of the Parquet
   physicians by name; only the categories that name a facility are read.
 
 **No opening hours.** The schema has no column for them (read 2026-12-24), so every place
-here arrives with hours unknown, which `resupply_schedule` already counts and says.
+here arrives with hours unknown. `resupply_schedule` counts it, says "hours not on the map" of it
+and not that it is open, and gives the longest wait for food without such places (ADR 0153).
 
 Ingest, like `osm.py`: nothing in `core/` imports this, and duckdb is in the `ingest` extra.
 """

@@ -1,7 +1,7 @@
 /**
  * The timeline strip (scope 10.3): every series against distance, and a cursor on them all.
  *
- * Elevation and flags, temperature and WBGT, shade, minutes to the next open water and
+ * Elevation and flags, temperature and WBGT, shade, minutes to the next water and
  * toilet, daylight, and the clock along the bottom. **One lane each, with its own scale,
  * never two scales on one chart** (ADR 0085): metres, degrees, a share and minutes have no
  * common axis, and a line crossing another one on a double axis means nothing.
@@ -451,7 +451,8 @@ function lanesOf(plan: Plan, x: (metres: number) => number): { lanes: Lane[]; mi
     const none = water.filter((sample) => sample.value === null);
     lanes.push({
       key: "service",
-      label: "Next open",
+      // Not "open": of most taps and toilets the map has no hours (ADR 0153).
+      label: "Next stop",
       // With neither ahead anywhere there is no wait to put a scale on.
       scale: measured(water) || measured(toilet) ? `0–${longest.toFixed(0)} min` : "none ahead",
       legend: [

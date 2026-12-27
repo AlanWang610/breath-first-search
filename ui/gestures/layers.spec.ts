@@ -213,9 +213,9 @@ test("the strip reads out every series at the cursor", async ({ app }) => {
   expect(said["WBGT"]).toBe(`${(values("heat_stress").wbgt_c as number).toFixed(1)} °C`);
   expect(said["Shade"]).toBe(`${Math.round((values("sun_exposure").shaded_fraction as number) * 100)}%`);
   expect(said["ETA"]).toMatch(/^07:\d\d$/);
-  expect(said["Open water"]).toMatch(/^(\d+ min on|none ahead)$/);
+  expect(said["Next water"]).toMatch(/^(\d+ min on|none ahead)$/);
   expect(said["Light"]).toMatch(/day|twilight|dark/);
-  for (const lane of ["Elevation", "Heat", "Shade", "Next open", "Light"]) {
+  for (const lane of ["Elevation", "Heat", "Shade", "Next stop", "Light"]) {
     await expect(app.page.locator(".lane-labels strong", { hasText: lane })).toBeVisible();
   }
 });

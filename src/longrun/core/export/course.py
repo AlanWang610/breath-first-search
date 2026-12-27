@@ -51,9 +51,12 @@ PLACES: tuple[CourseKind, ...] = ("water", "toilet", "medical")
 #: toilets in a stadium. One alert says so.
 SPOT_M = 50.0
 
-#: What a place's detail says when the one beside it is more use: hours nobody recorded, a cafe's
-#: toilet, a children's hospital.
+#: What a place's detail says when the one beside it is more use: hours that are not known, a
+#: cafe's toilet, a children's hospital.
 _LESS_USE = ("may be shut", "for customers", "in an emergency)")
+
+#: And this, but not of a tap: hardly one has hours on the map (ADR 0153).
+_NO_HOURS = "hours not on the map"
 
 #: In a city there is a bus stop every 300 m. One this often is a way out.
 BAILOUT_EVERY_M = 3000.0
@@ -354,7 +357,8 @@ def _one_a_spot[Point: (PlanWaypoint, CoursePoint)](places: list[Point]) -> list
     """One of the places at each spot: one with nothing against it, and then the nearest."""
 
     def use(place: Point) -> tuple[int, float]:
-        against = sum(words in (place.detail or "") for words in _LESS_USE)
+        less = _LESS_USE if place.kind == "water" else (*_LESS_USE, _NO_HOURS)
+        against = sum(words in (place.detail or "") for words in less)
         return against, place.offset_m or 0.0
 
     spots: list[list[Point]] = []

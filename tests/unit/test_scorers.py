@@ -1744,10 +1744,12 @@ def test_a_tap_is_shut_out_of_its_season() -> None:
     from longrun.core.scorers.services import open_when
 
     january, july, october = (datetime(2027, month, 10, 9) for month in (1, 7, 10))
+    # In its season, and at which hours the map does not say.
     warm = {"seasonal": "spring;summer;autumn"}
-    assert [open_when(warm, at) for at in (january, july, october)] == [False, True, True]
-    assert [open_when({"seasonal": "yes"}, at) for at in (january, july)] == [False, True]
-    assert open_when({"seasonal": "no"}, january) is True
+    assert [open_when(warm, at) for at in (january, july, october)] == [False, None, None]
+    assert open_when(warm | {"opening_hours": "24/7"}, july) is True
+    assert [open_when({"seasonal": "yes"}, at) for at in (january, july)] == [False, None]
+    assert open_when({"seasonal": "no"}, january) is None
     # Not understood is unknown, and never makes a shut one open.
     assert open_when({"seasonal": "wet_season"}, january) is None
     assert open_when({"seasonal": "x", "opening_hours": "18:00-20:00"}, january) is False

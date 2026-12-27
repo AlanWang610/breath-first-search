@@ -18,6 +18,7 @@ from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.models.profile import Provenance
 from longrun.core.plan.unverified import sentences, unverified, unverified_in
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+from longrun.core.scorers.resupply_schedule import food_gap_said, without_hours_said
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import Segment
@@ -159,10 +160,13 @@ def _resupply_lines(result: ScorerResult, profile: PreferenceProfile) -> list[st
     for what, key in (
         ("open water", "max_dry_gap_min"),
         ("an open toilet", "max_toilet_gap_min"),
-        ("food", "max_food_gap_min"),
     ):
         if isinstance(gap := route.get(key), int | float):
             out.append(f"Longest without {what}: {gap:.0f} min.")
+    if (food := food_gap_said(route)) is not None:
+        out.append(f"Longest without food: {food}.")
+    if (unlisted := without_hours_said(route)) is not None:
+        out.append(f"{unlisted}.")
     carry, holds = route.get("suggested_carry_ml"), route.get("carry_capacity_ml")
     if isinstance(carry, int | float):
         held = isinstance(holds, int | float)

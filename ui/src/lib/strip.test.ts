@@ -113,9 +113,9 @@ describe("the timeline's series", () => {
     ]);
   });
 
-  it("tells no open water ahead from nobody having looked", () => {
+  it("tells no water ahead from nobody having looked", () => {
     const looked = plan([scored("resupply_schedule", { s00000: { minutes_to_open_water: null } })]);
-    const water = (p: Plan) => readingsAt(p, 50).find((each) => each.label === "Open water")?.value;
+    const water = (p: Plan) => readingsAt(p, 50).find((each) => each.label === "Next water")?.value;
     expect(water(looked)).toBe("none ahead");
     expect(water(plan([]))).toBe("not measured");
   });

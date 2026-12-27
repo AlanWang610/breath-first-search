@@ -582,7 +582,7 @@ adopted:
     survey: {read_on: 2026-12-24, rows: 226, updated: 2026-12-21, max_staleness_days: 400}
 
   # New York's restrooms, parks and libraries together. Hours are prose ("8am-4pm, Open
-  # later seasonally"), so a restroom only this table knows is "hours unknown" at the ETA.
+  # later seasonally"), so of a restroom only this table knows the plan says "hours not on the map".
   - name: portal.socrata.nyc-public-restrooms
     jurisdiction: tiger:place:3651000
     kind: park_facility

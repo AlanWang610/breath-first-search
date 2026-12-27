@@ -49,7 +49,7 @@ from longrun.core.models.plan import Plan
 from longrun.core.models.request import PlanRequest
 from longrun.core.models.routing import Cue, CueSheet
 from longrun.core.models.waypoint import PlanWaypoint
-from longrun.core.scorers.services import who_for
+from longrun.core.scorers.services import NO_HOURS, OPEN_IN_PASSING, UNREAD_HOURS, who_for
 
 START = datetime(2026, 3, 15, 7, 0)
 
@@ -602,7 +602,10 @@ def test_dangers_and_water_are_never_thinned_to_make_room() -> None:
     [
         ("medical", f"urgent care, 18 m from the route{who_for('Mercy Childrens Hospital')}", ""),
         ("toilet", "open at arrival; for customers", "open at arrival"),
-        ("water", "hours not recorded; may be shut", "open at arrival"),
+        ("water", UNREAD_HOURS, "open at arrival"),
+        ("water", "open at arrival; for customers", NO_HOURS),
+        ("toilet", NO_HOURS, "open at arrival"),
+        ("medical", f"urgent care, 18 m from the route; {NO_HOURS}", OPEN_IN_PASSING),
     ],
 )
 def test_of_two_at_a_spot_the_one_anybody_can_use_is_kept(kind: Any, near: str, far: str) -> None:

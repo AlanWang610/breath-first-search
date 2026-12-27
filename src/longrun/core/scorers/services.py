@@ -13,6 +13,9 @@ measurements — per-segment distance to the next service of each kind, and the 
 on the route — are the honest half, and they are exactly what `resupply_schedule` will
 divide by pace.
 
+Urgent care is the exception to both: nothing else asks about its hours, so they are read here,
+at the hour the run is nearest to it (ADR 0153).
+
 Three details worth stating:
 
 * **The buffer is a real distance from the line**, not the corridor bounding box. A
@@ -52,6 +55,7 @@ from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import LatLon, Route, Segment
 from longrun.core.models.measurement import ScorerResult, SegmentMeasurement
 from longrun.core.models.waypoint import PlanWaypoint, WaypointKind
+from longrun.core.pacing.model import eta_at_distance
 from longrun.core.scorers._common import (
     ROUTE_SUMMARY_ID,
     RouteFrame,
@@ -59,7 +63,7 @@ from longrun.core.scorers._common import (
     route_frame,
     tagged_rows,
 )
-from longrun.core.scorers._hours import is_open
+from longrun.core.scorers._hours import is_open, sun_at
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.crossings import NODES_LAYER
 
@@ -129,6 +133,14 @@ SEASONS = {
 #: When a place that says it is seasonal, and not which season, is taken to be shut: the months
 #: in which a pipe out of doors is drained.
 DRAINED = (11, 12, 1, 2, 3)
+
+#: What a place says of its hours where it is not known to be open and not known to be shut. The
+#: watch files choose between two places by these words (`export/course.py`).
+NO_HOURS = "hours not on the map"
+UNREAD_HOURS = "hours on the map not understood; may be shut"
+
+#: Of urgent care, which nobody arrives at: the hour is when the run is nearest to it.
+OPEN_IN_PASSING = "open when you pass"
 
 #: Scope 7.5's `buffer_m`. 200 m off the line is a 400 m round trip: a detour a runner
 #: will take for water and would not take for a view.
@@ -246,18 +258,55 @@ def for_customers(tags: dict[str, Any]) -> bool:
     }
 
 
+def _season(tags: dict[str, Any]) -> set[str]:
+    return (_said(tags, "seasonal") | _said(tags, "drinking_water:seasonal")) - {"no"}
+
+
+def _odd_season(tags: dict[str, Any]) -> bool:
+    """Whether it says it has a season that is not one of those known here."""
+    return bool(_season(tags) - SEASONS.keys() - {"yes"})
+
+
+def no_hours(tags: dict[str, Any]) -> bool:
+    """Whether the map says nothing of when a place is open, which is not the same as saying
+    something that is not understood."""
+    return not _said(tags, "opening_hours") and not _odd_season(tags)
+
+
 def open_when(tags: dict[str, Any], when: datetime, sun: SunOn | None = None) -> bool | None:
-    """Whether a place is open, by its season and by its hours. As `is_open`: `None` where what
-    it says is not understood."""
-    season = (_said(tags, "seasonal") | _said(tags, "drinking_water:seasonal")) - {"no"}
+    """Whether a place is open, by its season and by its hours. `None` where that is not known:
+    what it says is not understood, or it says nothing (`no_hours`; ADR 0153)."""
+    season = _season(tags)
     if season and season <= SEASONS.keys():
         if not any(when.month in SEASONS[each] for each in season):
             return False
     elif season == {"yes"} and when.month in DRAINED:
         return False
-    hours = tags.get("opening_hours")
-    state = is_open(None if hours is None else str(hours), when, sun)
-    return None if state and season - SEASONS.keys() - {"yes"} else state
+    if not _said(tags, "opening_hours"):
+        return None
+    state = is_open(str(tags["opening_hours"]), when, sun)
+    return None if state and _odd_season(tags) else state
+
+
+def hours_said(tags: dict[str, Any], state: bool | None, if_open: str) -> str:
+    """What to say of a place that is not known to be shut."""
+    if state:
+        return if_open
+    return NO_HOURS if no_hours(tags) else UNREAD_HOURS
+
+
+def sun_over(route: Route, etas: list[datetime], ctx: ScorerContext) -> SunOn:
+    """The day's sun at the start, for hours written as `sunrise-sunset`.
+
+    One place for the whole route: a park's dawn-to-dusk fountain fifteen kilometres on
+    sees the same sunrise to within a minute, and the events are computed only if some
+    service's hours actually mention the sun.
+    """
+    from longrun.core.geo.solar import utc_offset_for
+
+    lat, lon = route.points[0].lat, route.points[0].lon
+    offset, _ = utc_offset_for(lat, lon, etas[0], ctx.utc_offset_hours)
+    return sun_at(lat, lon, offset)
 
 
 def _drinkable(kind: str, tags: dict[str, Any]) -> bool:
@@ -591,9 +640,9 @@ def services_along(
 ) -> ScorerResult:
     """Distance to the next water, toilet and food, and the nearest urgent care (scope 7.5).
 
-    `etas` is accepted for contract conformance and unused: opening hours are
-    `resupply_schedule`'s problem, and nothing measured here changes with the hour. It can
-    with the day: a city's own list is fetched on the clock's date, and a refresh asks again.
+    `etas` is read for urgent care alone, whose hours nothing else asks about (ADR 0153): the
+    hours of the rest are `resupply_schedule`'s. The day matters besides: a city's own list is
+    fetched on the clock's date, and a refresh asks again.
 
     `types` narrows the answer to some of `SERVICE_CATEGORIES` - scope 7.5's own argument,
     for a caller asking one question of the tool. A plan asks about all of them.
@@ -644,7 +693,7 @@ def services_along(
     if watered:
         summary["parks_with_water_count"] = len(watered)
     if "medical" in wanted:
-        _add_medical(route, ctx, frame, result, summary)
+        _add_medical(route, ctx, frame, result, summary, etas)
     result.measurements.append(SegmentMeasurement(segment_id=ROUTE_SUMMARY_ID, values=summary))
 
     # The registry has the answer already; asking again here is a look in its memo.
@@ -659,8 +708,12 @@ def _add_medical(
     frame: RouteFrame,
     result: ScorerResult,
     summary: dict[str, float | int | str | bool | None],
+    etas: list[datetime] | None,
 ) -> None:
     """The urgent care within reach of the route, and which is nearest to it.
+
+    One that is shut when the run is nearest to it is counted and is no waypoint, as with a
+    shop: a watch has room for a name, and would announce it like any other.
 
     **An empty answer is reported only from a layer that could have held one.** An OSM
     extract loaded before ADR 0078 kept no clinics at all, so with no Overture places
@@ -680,9 +733,27 @@ def _add_medical(
         )
         return
     summary["medical_count"] = len(found)
-    summary["nearest_medical_m"] = round(min(s.offset_m for s in found), 1) if found else None
-    nearest = sorted(found, key=lambda s: (s.offset_m, s.cum_m))[:MEDICAL_WAYPOINTS]
-    result.waypoints.extend(_waypoint(service, _urgent_care(service)) for service in nearest)
+    sun = sun_over(route, etas, ctx) if etas and found else None
+    not_shut: list[PlanWaypoint] = []
+    shut: list[tuple[Service, datetime]] = []
+    for service in sorted(found, key=lambda s: (s.offset_m, s.cum_m)):
+        passed = eta_at_distance(route, etas, service.cum_m) if etas else None
+        state = open_when(service.tags, passed, sun) if passed else None
+        if passed is not None and state is False:
+            shut.append((service, passed))
+            continue
+        # With no hour to ask about, what can be said is that there are none on the map.
+        asked = passed is not None or no_hours(service.tags)
+        hours = f"; {hours_said(service.tags, state, OPEN_IN_PASSING)}" if asked else ""
+        not_shut.append(_waypoint(service, _urgent_care(service) + hours, passed))
+    summary["nearest_medical_m"] = not_shut[0].offset_m if not_shut else None
+    if shut:
+        summary["medical_shut_count"] = len(shut)
+        nearest, passed = shut[0]
+        summary["nearest_shut_medical"] = nearest.label
+        summary["nearest_shut_medical_m"] = round(nearest.offset_m, 1)
+        summary["nearest_shut_medical_at"] = f"{passed:%H:%M}"
+    result.waypoints.extend(not_shut[:MEDICAL_WAYPOINTS])
 
 
 def who_for(label: str) -> str:
@@ -696,7 +767,9 @@ def _urgent_care(service: Service) -> str:
     return f"urgent care, {service.offset_m:.0f} m from the route{who_for(service.label)}"
 
 
-def _waypoint(service: Service, detail: str | None = None) -> PlanWaypoint:
+def _waypoint(
+    service: Service, detail: str | None = None, eta: datetime | None = None
+) -> PlanWaypoint:
     return PlanWaypoint(
         position=LatLon(lat=service.lat, lon=service.lon),
         kind=service.category,
@@ -704,6 +777,7 @@ def _waypoint(service: Service, detail: str | None = None) -> PlanWaypoint:
         cum_dist_m=service.cum_m,
         scorer=name,
         offset_m=round(service.offset_m, 1),
+        eta=eta,
         detail=detail,
     )
 

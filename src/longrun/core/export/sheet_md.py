@@ -993,8 +993,24 @@ def _carry_if_bought(plan: Plan, carry_ml: float) -> str | None:
     """What the carry would be with water bought where food is sold, where that is much less.
 
     A tap counts as water and a shop does not, because a shop may be shut and sells rather than
-    gives. "Carry 5982 ml" over a street with 178 shops on it still needs the other number.
+    gives. "Carry 5982 ml" over a street with 178 shops on it still needs the other number. Where
+    that number rests on shops whose hours are not known, the one that does not is beside it.
     """
+    bought = _carry_past(plan, "minutes_to_open_food")
+    if bought is None or carry_ml <= 0 or bought > carry_ml * (1 - _BUYING_SAVES):
+        return None
+    said = (
+        f"- With water bought at the places selling food on the way: about **{bought:.0f} ml**, "
+        "if they are open and sell it"
+    )
+    sure = _carry_past(plan, "minutes_to_food_known_open")
+    if sure is None or bought > sure * (1 - _BUYING_SAVES):
+        return said
+    return f"{said}; **{sure:.0f} ml** counting only those known to be open"
+
+
+def _carry_past(plan: Plan, food: str) -> float | None:
+    """What to carry to the next tap or the next place of `food`, at the furthest from either."""
     from longrun.core.scorers.resupply_schedule import ML_PER_MINUTE
 
     result = plan.result("resupply_schedule")
@@ -1004,19 +1020,13 @@ def _carry_if_bought(plan: Plan, carry_ml: float) -> str | None:
     longest = 0.0
     for segment in plan.segments:
         here = values.get(segment.id)
-        if here is None:
+        if here is None or food not in here:
             return None
-        ahead = [here.get("minutes_to_open_water"), here.get("minutes_to_open_food")]
+        ahead = [here.get("minutes_to_open_water"), here[food]]
         known = [float(each) for each in ahead if isinstance(each, int | float)]
         left = (plan.etas[-1] - plan.etas[segment.start_idx]).total_seconds() / 60.0
         longest = max(longest, min([left, *known]))
-    bought = longest * ML_PER_MINUTE
-    if carry_ml <= 0 or bought > carry_ml * (1 - _BUYING_SAVES):
-        return None
-    return (
-        f"- With water bought at the places selling food on the way: about **{bought:.0f} ml**, "
-        "if they are open and sell it"
-    )
+    return longest * ML_PER_MINUTE
 
 
 def _resupply_section(plan: Plan) -> list[str]:
@@ -1032,6 +1042,8 @@ def _resupply_section(plan: Plan) -> list[str]:
         out += [f"Not established: {_not_run(plan, 'resupply_schedule')}.", ""]
         return out
 
+    from longrun.core.scorers.resupply_schedule import food_gap_said, without_hours_said
+
     def _minutes(key: str) -> str:
         value = values.get(key)
         return "none found" if not isinstance(value, int | float) else f"{float(value):.0f} min"
@@ -1039,8 +1051,10 @@ def _resupply_section(plan: Plan) -> list[str]:
     out += [
         f"- Longest stretch with no **open water**: {_minutes('max_dry_gap_min')}",
         f"- Longest with no **open toilet**: {_minutes('max_toilet_gap_min')}",
-        f"- Longest with no **open food**: {_minutes('max_food_gap_min')}",
+        f"- Longest with no **open food**: {food_gap_said(values) or 'none found'}",
     ]
+    if (unlisted := without_hours_said(values)) is not None:
+        out.append(f"- {unlisted}")
     carry = values.get("suggested_carry_ml")
     capacity = values.get("carry_capacity_ml")
     if isinstance(carry, int | float):
@@ -1391,26 +1405,52 @@ def _departures_lines(plan: Plan) -> list[str]:
 
 def _urgent_care_line(plan: Plan) -> list[str]:
     """The nearest place to be taken to, by name and distance, beside the ways to get out."""
-    from longrun.core.scorers.services import MEDICAL_REACH_M, who_for
+    from longrun.core.scorers.services import (
+        MEDICAL_REACH_M,
+        NO_HOURS,
+        OPEN_IN_PASSING,
+        UNREAD_HOURS,
+        who_for,
+    )
 
     within = f"within {MEDICAL_REACH_M / 1000:.0f} km of the route"
     read = _summary_of(plan, "services_along")
     if read is None or "medical_count" not in read:
         return ["Urgent care: not established."]
+    shut = int(read.get("medical_shut_count") or 0)
+    first_shut = (
+        f"{_named(str(read.get('nearest_shut_medical')))}, "
+        f"{float(read.get('nearest_shut_medical_m') or 0.0):.0f} m from the route, "
+        f"is shut when you pass at {read.get('nearest_shut_medical_at')}"
+        if shut
+        else ""
+    )
     near = min(
         (w for w in plan.waypoints if w.kind == "medical" and w.offset_m is not None),
         key=lambda w: (w.offset_m or 0.0, w.cum_dist_m),
         default=None,
     )
     if near is None or near.offset_m is None:
+        if shut:
+            none = f"**No urgent care {within} is open when you pass.**"
+            return [f"{none} The nearest, {first_shut}."]
         return [f"No urgent care was found {within}."]
     others = int(read["medical_count"] or 0) - 1
     more = f"; {others} more {within}" if others > 0 else ""
-    called = "one with no name on the map" if near.label == near.kind else near.label
+    if shut and more:
+        more += f", {shut} of them shut when you pass"
+    every = (OPEN_IN_PASSING, NO_HOURS, UNREAD_HOURS)
+    hours = next((f", {said}" for said in every if said in (near.detail or "")), "")
+    nearer = float(read.get("nearest_shut_medical_m") or 0.0) < near.offset_m if shut else False
     return [
-        f"**Nearest urgent care:** {called}{who_for(near.label)}, {near.offset_m:.0f} m from "
-        f"the route at {near.cum_dist_m / 1000:.1f} km{more}."
+        f"**Nearest urgent care:** {_named(near.label)}{who_for(near.label)}, "
+        f"{near.offset_m:.0f} m from the route at {near.cum_dist_m / 1000:.1f} km{hours}{more}."
+        + (f" Nearer, {first_shut}." if nearer else "")
     ]
+
+
+def _named(label: str) -> str:
+    return "one with no name on the map" if label == "medical" else label
 
 
 def _phone_line(plan: Plan) -> list[str]:

@@ -13,9 +13,11 @@ sunset-relative times. `_hours` reads most of it (M18) and returns `None` for th
 a `None` counts as *available* while lowering confidence. Treating an unrecognised string as
 closed would manufacture dry gaps out of syntax nobody here speaks.
 
-**A tap with no hours at all is open.** A drinking fountain in a park usually carries no
-`opening_hours` tag because it has none. Reading absence as closure is the same scope 12
-mistake in a different coat.
+**A place with no hours on the map counts, and is not called open** (ADR 0153). Reading absence
+as closure is the same scope 12 mistake in a different coat: no tap has hours, and a rule that
+wanted them would make one dry gap of every run. But a shop nobody has written the hours of is
+shut at three in the morning like the one next to it, so each such place says that its hours are
+not on the map, how many there are is counted, and food has a second figure that leaves them out.
 
 **Thresholds scale down with heat.** Scope §8.3 says the dry-gap limits "both scale down
 with WBGT" and does not say by how much. The choice here: no scaling at or below the 26 °C
@@ -34,7 +36,7 @@ finds it, and is what the planner chooses from when it tries a way past water.
 from __future__ import annotations
 
 from bisect import bisect_left
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -52,7 +54,6 @@ from longrun.core.models.profile import Provenance
 from longrun.core.models.waypoint import PlanWaypoint, WaypointKind
 from longrun.core.preferences.floors import WBGT_HARD_C
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
-from longrun.core.scorers._hours import sun_at
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.crossings import NODES_LAYER
 from longrun.core.scorers.heat import WBGT_SOFT_C
@@ -62,14 +63,19 @@ from longrun.core.scorers.services import (
     Service,
     find_services,
     for_customers,
+    hours_said,
+    no_hours,
     open_when,
+    sun_over,
 )
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Mapping
+    from typing import Any
+
     from longrun.core.geo.unmoved import Span
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.geometry import Route, Segment
-    from longrun.core.scorers._hours import SunOn
 
 name = "resupply_schedule"
 
@@ -83,6 +89,10 @@ ML_PER_MINUTE = 10.0
 
 #: Confidence for a gap computed with at least one unparseable `opening_hours`.
 UNKNOWN_HOURS_CONFIDENCE = 0.6
+
+#: How much longer the run goes between places known to be open to eat at than between those and
+#: the ones with no hours, before the sheet gives both. At noon on four city runs it was 0 to 4.
+FOOD_DIFFERS_MIN = 15.0
 
 #: How far off the line the nearest place is looked for when a gap is past its limit. As far as
 #: urgent care is, so that the map around the line has been read that wide already.
@@ -203,7 +213,7 @@ def off_the_line(
     and open when the run comes by or not said to be shut (scope 8.1 step 6; ADR 0137). None that
     is for customers, unless asked for: that is counted where the run goes by it, and is no reason
     to go there."""
-    sun = _sun(route, etas, ctx)
+    sun = sun_over(route, etas, ctx)
     found = find_services(route, ctx, buffer_m=within_m, categories=(category,), ground=ground)
     return sorted(
         (
@@ -238,8 +248,13 @@ def resupply_schedule(
     except (LayerNotFound, FileNotFoundError):
         return unavailable(name, "no amenities layer: opening hours not established")
 
-    sun = _sun(route, etas, ctx)
-    open_at: dict[str, list[float]] = {"water": [], "toilet": [], "food": []}
+    sun = sun_over(route, etas, ctx)
+    open_at: dict[WaypointKind, list[float]] = {"water": [], "toilet": [], "food": []}
+    #: The marks of food whose hours are known, and of food whose are not.
+    food_open: list[float] = []
+    food_unsure: list[float] = []
+    #: Every place that counts, once however often the run goes by, and whether it has no hours.
+    counted: dict[WaypointKind, dict[tuple[float, float], bool]] = {c: {} for c in open_at}
     unknown_hours = 0
     found_places: list[PlanWaypoint] = []
 
@@ -248,10 +263,14 @@ def resupply_schedule(
         minutes = _minutes_at(route, etas, cum_m)
         arrival = etas[0] + timedelta(minutes=minutes)
         state = open_when(service.tags, arrival, sun)
-        if state is None:
+        unlisted = no_hours(service.tags)
+        if state is None and not unlisted:
             unknown_hours += 1
         if state is not False:
             open_at[category].append(minutes)
+            counted[category][service.lat, service.lon] = unlisted
+            if category == "food":
+                (food_open if state else food_unsure).append(minutes)
             # The one place that knows both *where* a service is and *whether it is open
             # when the runner gets there*, which is why `merge_waypoints` prefers this copy
             # over `services_along`'s for the same point.
@@ -264,7 +283,7 @@ def resupply_schedule(
                     scorer=name,
                     offset_m=round(service.offset_m, 1),
                     eta=arrival,
-                    detail=("open at arrival" if state else "hours not recorded; may be shut")
+                    detail=hours_said(service.tags, state, "open at arrival")
                     + ("; for customers" if for_customers(service.tags) else ""),
                 )
             )
@@ -292,6 +311,7 @@ def resupply_schedule(
                     "minutes_to_open_water": _next_ahead(open_at["water"], start_min),
                     "minutes_to_open_toilet": _next_ahead(open_at["toilet"], start_min),
                     "minutes_to_open_food": _next_ahead(open_at["food"], start_min),
+                    "minutes_to_food_known_open": _next_ahead(food_open, start_min),
                 },
                 confidence=confidence,
             )
@@ -306,6 +326,10 @@ def resupply_schedule(
                 "max_dry_gap_min": longest["water"].minutes,
                 "max_toilet_gap_min": longest["toilet"].minutes,
                 "max_food_gap_min": longest["food"].minutes,
+                "max_food_gap_known_open_min": max(
+                    gap.minutes for gap in _gaps(sorted(food_open), total_min, [])
+                ),
+                "food_known_open": len(food_open),
                 "suggested_carry_ml": carry_ml,
                 "carry_capacity_ml": capacity_ml,
                 "refills_needed": refills_needed(open_at["water"], total_min, capacity_ml),
@@ -313,6 +337,8 @@ def resupply_schedule(
                 "water_hard_threshold_min": heat_scaled(water_hard, tightest.wbgt),
                 "wbgt_used_c": tightest.wbgt,
                 "services_with_unreadable_hours": unknown_hours,
+                **{f"{kind}_places": len(places) for kind, places in counted.items()},
+                **{f"{kind}_without_hours": sum(p.values()) for kind, p in counted.items()},
             },
             confidence=confidence,
         )
@@ -326,6 +352,7 @@ def resupply_schedule(
         gaps["water"],
         gaps["toilet"],
         sorted(open_at["food"]),
+        food_unsure=food_unsure,
         water_max=water_max,
         water_hard=water_hard,
         toilet_max=toilet_max,
@@ -350,20 +377,6 @@ def resupply_schedule(
             )
         )
     return result
-
-
-def _sun(route: Route, etas: list[datetime], ctx: ScorerContext) -> SunOn:
-    """The day's sun at the start, for hours written as `sunrise-sunset`.
-
-    One place for the whole route: a park's dawn-to-dusk fountain fifteen kilometres on
-    sees the same sunrise to within a minute, and the events are computed only if some
-    service's hours actually mention the sun.
-    """
-    from longrun.core.geo.solar import utc_offset_for
-
-    lat, lon = route.points[0].lat, route.points[0].lon
-    offset, _ = utc_offset_for(lat, lon, etas[0], ctx.utc_offset_hours)
-    return sun_at(lat, lon, offset)
 
 
 def _gaps(
@@ -452,6 +465,7 @@ def _flag_gaps(
     water_max: float,
     water_hard: float,
     toilet_max: float,
+    food_unsure: Sequence[float] = (),
     beside: Callable[[Span, WaypointKind], str] = lambda ground, category: "",
 ) -> None:
     """One flag per exceeded gap, about the stretch that is dry.
@@ -486,7 +500,7 @@ def _flag_gaps(
                 reason_code="dry_gap_above_hard_floor" if hard else "dry_gap_above_tolerance",
                 detail=(
                     f"{gap.minutes:.0f} min without open water{limit} min{note}, "
-                    f"from {gap.start_min:.0f} min in{_sold_on_the_way(gap, food)}"
+                    f"from {gap.start_min:.0f} min in{_sold_on_the_way(gap, food, food_unsure)}"
                     f"{beside(ground, 'water')}"
                 ),
                 ground_m=(ground,),
@@ -520,24 +534,34 @@ def _nearest_off(
 
     What a runner told to carry 1.6 L asks next, whether or not the planner found a way there.
     """
-    what = "open water" if category == "water" else "open toilet"
+    what = f"open {category}"
     near = next(iter(off_the_line(route, etas, ctx, ground, category)), None)
     if near is None:
-        if off_the_line(route, etas, ctx, ground, category, customers=True):
+        if for_buyers := off_the_line(route, etas, ctx, ground, category, customers=True):
+            what = what if _is_open(for_buyers[0], route, etas, ctx) else category
             return f"; the only {what} mapped within {LOOK_M / 1000:g} km of it is for customers"
         return f"; no {what} is mapped within {LOOK_M / 1000:g} km of it"
+    known = _is_open(near, route, etas, ctx)
     return (
-        f"; the nearest {what} off the line is {near.offset_m:.0f} m from it, "
-        f"at km {near.cum_m / 1000:.1f}"
+        f"; the nearest {what if known else category} off the line is {near.offset_m:.0f} m from "
+        f"it, at km {near.cum_m / 1000:.1f}"
+        + ("" if known else f" ({hours_said(near.tags, None, '')})")
     )
 
 
-def _sold_on_the_way(gap: _Gap, food: list[float]) -> str:
+def _is_open(place: Service, route: Route, etas: list[datetime], ctx: ScorerContext) -> bool:
+    """Whether a place is known to be open when the run comes by."""
+    at = etas[0] + timedelta(minutes=_minutes_at(route, etas, place.cum_m))
+    return open_when(place.tags, at, sun_over(route, etas, ctx)) is True
+
+
+def _sold_on_the_way(gap: _Gap, food: list[float], unsure: Sequence[float] = ()) -> str:
     """Where water could be bought in a gap that no tap interrupts, or nothing to add.
 
     The limit stays on taps: a shop may be shut and sells rather than gives. But ten hours
     "without open water" over a line with a shop every half hour reads as a day to call off,
-    and the runner needs both numbers to tell that from one that is (ADR 0090).
+    and the runner needs both numbers to tell that from one that is (ADR 0090). `unsure` are those
+    of them whose hours are not known, which is what the second number then rests on.
     """
     inside = [m for m in food if gap.start_min < m < gap.end_min]
     if not inside:
@@ -545,7 +569,61 @@ def _sold_on_the_way(gap: _Gap, food: list[float]) -> str:
     marks = [gap.start_min, *inside, gap.end_min]
     longest = max(b - a for a, b in zip(marks[:-1], marks[1:], strict=True))
     places = "place" if len(inside) == 1 else "places"
-    return f"; {len(inside)} {places} selling food on the way, at most {longest:.0f} min apart"
+    said = f"; {len(inside)} {places} selling food on the way, at most {longest:.0f} min apart"
+    if not (doubted := sum(gap.start_min < m < gap.end_min for m in unsure)):
+        return said
+    known = len(inside) - doubted
+    return (
+        f"{said} if all are open, and {known or 'none'} {'are' if known > 1 else 'is'} known to be"
+    )
+
+
+def _amount(values: Mapping[str, Any], key: str) -> float | None:
+    value = values.get(key)
+    return float(value) if isinstance(value, int | float) else None
+
+
+def food_gap_said(values: Mapping[str, Any]) -> str | None:
+    """The longest the run goes with nothing to eat at, for a reader, from the route's summary.
+
+    One figure where the places with no hours hardly change it, and both where they do: at night a
+    street of cafes is nine minutes between them, and half an hour between those that are open.
+    """
+    gap = _amount(values, "max_food_gap_min")
+    if gap is None:
+        return None
+    known = _amount(values, "max_food_gap_known_open_min")
+    if known is None or known - gap < FOOD_DIFFERS_MIN:
+        return f"{gap:.0f} min"
+    if not values.get("food_known_open"):
+        return (
+            f"{gap:.0f} min if the places whose hours are not known are open; none on the way is "
+            "known to be open when you pass"
+        )
+    return (
+        f"{known:.0f} min counting the places known to be open, {gap:.0f} min if those whose "
+        "hours are not known are open too"
+    )
+
+
+#: One of each kind counted, and several.
+_CALLED: dict[WaypointKind, tuple[str, str]] = {
+    "water": ("tap", "taps"),
+    "toilet": ("toilet", "toilets"),
+    "food": ("place selling food", "places selling food"),
+}
+
+
+def without_hours_said(values: Mapping[str, Any]) -> str | None:
+    """How many of the places counted have no hours on the map, or nothing where all have them."""
+    said = []
+    for kind, (one, several) in _CALLED.items():
+        missing, of = (int(values.get(f"{kind}_{key}") or 0) for key in ("without_hours", "places"))
+        if missing:
+            said.append(f"{missing} of {of} {one if of == 1 else several}")
+    if not said:
+        return None
+    return f"No hours on the map for {', '.join(said)}: counted as open unless said otherwise"
 
 
 score = resupply_schedule
@@ -553,10 +631,12 @@ score = resupply_schedule
 __all__ = [
     "GAP_CODES",
     "HEAT_SCALE_AT_FLOOR",
+    "FOOD_DIFFERS_MIN",
     "LOOK_M",
     "ML_PER_MINUTE",
     "Limits",
     "heat_scaled",
+    "food_gap_said",
     "hottest",
     "judged",
     "limits_of",
@@ -565,4 +645,5 @@ __all__ = [
     "refills_needed",
     "resupply_schedule",
     "score",
+    "without_hours_said",
 ]

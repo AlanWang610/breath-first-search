@@ -222,8 +222,8 @@ export function readingsAt(plan: Plan, metres: number): Reading[] {
     { label: "Temperature", value: say(of("heat_stress", "temp_c") ?? of("microclimate", "temp_c"), 0, " °C") },
     { label: "WBGT", value: say(of("heat_stress", "wbgt_c"), 1, " °C") },
     { label: "Shade", value: shade === null ? "not measured" : `${Math.round(shade * 100)}%` },
-    { label: "Open water", value: ahead("minutes_to_open_water") },
-    { label: "Open toilet", value: ahead("minutes_to_open_toilet") },
+    { label: "Next water", value: ahead("minutes_to_open_water") },
+    { label: "Next toilet", value: ahead("minutes_to_open_toilet") },
     { label: "Light", value: light ?? "not measured" },
   ];
 }

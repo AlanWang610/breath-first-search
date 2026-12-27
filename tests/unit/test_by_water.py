@@ -120,7 +120,9 @@ def test_a_long_dry_stretch_goes_by_water_near_its_middle(tmp_path: Path) -> Non
     before, _ = _repair(tmp_path, "--score-only")
     [gap] = _gaps(before)
     assert gap.kind is FlagKind.HARD
-    assert "the nearest open water off the line is 301 m from it, at km 4.0" in (gap.detail or "")
+    assert "the nearest water off the line is 301 m from it, at km 4.0 (hours not on the map)" in (
+        gap.detail or ""
+    )
 
     plan, sheet = _repair(tmp_path)
 
@@ -263,7 +265,7 @@ def test_with_none_near_the_sheet_says_so_and_the_router_is_not_asked(tmp_path: 
     assert "0 stretch(es) tried, 0 rerouted" in sheet
     assert "no stop within 1 km of the line" in sheet.split("## What was tried")[1]
     [warning] = [w for w in plan.warnings if w.startswith("A long way without open water")]
-    assert "the nearest open water off the line is 1601 m from it, at km 13.0" in warning
+    assert "the nearest water off the line is 1601 m from it, at km 13.0" in warning
     [came_of] = [w for w in plan.warnings if w.startswith(NOT_TAKEN_SAID)]
     assert "no stop within 1 km" in came_of
     [gap] = _gaps(plan)
