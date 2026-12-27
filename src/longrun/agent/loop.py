@@ -532,11 +532,10 @@ def plan_route(
             hidden = hiding(scored, moved)
             if hidden and better is None:
                 who = ", ".join(silent_sources(scored, moved, hidden))
-                search.unread_starts[choice.start] = (
+                search.unread_starts[choice.start] = ctx.budget.note(
                     f"a start at {choice.start:%H:%M} was not taken, because it could not be "
                     f"checked: {who} had no answer for it"
                 )
-                ctx.budget.note(search.unread_starts[choice.start])
                 passed.append(choice.start)
                 continue
             # Said of the start the plan has, against the one it had before any was taken: one taken
@@ -544,17 +543,18 @@ def plan_route(
             search.start_left = search.start_left or scored
             stale = (search.start_note, search.unread_starts.pop(choice.start, None))
             # In both: each pass copies the budget's notes to the manifest (`record_spend`).
-            for notes in (ctx.budget.degradation, manifest.degradation):
-                notes[:] = [note for note in notes if note not in stale]
+            for noted in (ctx.budget.degradation, manifest.degradation):
+                for line in stale:
+                    if line is not None and line in noted:
+                        noted.remove(line)
             search.start_note = None
             if unread := unanswered(search.start_left, moved):
                 over = f" over one at {scored.etas[0]:%H:%M}, which {better}" if hidden else ""
                 who = ", ".join(silent_sources(search.start_left, moved, unread))
-                search.start_note = (
+                search.start_note = ctx.budget.note(
                     f"a start at {choice.start:%H:%M} was taken{over}, and less is known of it: "
                     f"{who} had no answer for it"
                 )
-                ctx.budget.note(search.start_note)
             search.start_choice = _after(choice, passed)
             start_at, scored = choice.start, moved
             _adopt(pad, scored)

@@ -219,7 +219,7 @@ class SqliteCache:
         #: Why the file is not used, or no longer, once it is not.
         self.trouble: str | None = None
         #: Where to say so, once there is a plan to say it on (`tell`).
-        self._say: Callable[[str], None] | None = None
+        self._say: Callable[[str], object] | None = None
         #: Answers that are not in the file, as they would be there: the text and when it was given.
         self._held: dict[tuple[str, str, str], tuple[str, str]] = {}
         #: From when an answer has to be to do, once that has been asked for (`ask_again`).
@@ -272,7 +272,7 @@ class SqliteCache:
         if self._say is not None:
             self._say(self.trouble)
 
-    def tell(self, say: Callable[[str], None]) -> None:
+    def tell(self, say: Callable[[str], object]) -> None:
         """Say `trouble` here: what there was already, and what comes."""
         self._say = say
         if self.trouble is not None:

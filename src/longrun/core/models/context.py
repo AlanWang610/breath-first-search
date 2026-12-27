@@ -222,10 +222,11 @@ class Budget:
         # Emptied where it is: the region's database writes to this very list.
         self.degradation.clear()
 
-    def note(self, line: str) -> None:
-        """Record a ceiling's effect once, however many passes run into it."""
+    def note(self, line: str) -> str:
+        """Record a ceiling's effect once, however many passes run into it. What was said."""
         if line not in self.degradation:
             self.degradation.append(line)
+        return line
 
     @property
     def api_calls_left(self) -> int:

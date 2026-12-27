@@ -128,8 +128,8 @@ def test_a_place_gone_by_once_needs_no_circle_drawn_round_it(
     frame = RouteFrame(route)
     rng = random.Random(3)
     drawn: list[Any] = []
-    beside = frame._beside
-    monkeypatch.setattr(frame, "_beside", lambda *a: (drawn.append(a), beside(*a))[1])
+    beside = frame.beside_local
+    monkeypatch.setattr(frame, "beside_local", lambda *a: (drawn.append(a), beside(*a))[1])
     several = 0
     for point in route.points[::2]:
         lon, lat = (at + rng.uniform(-0.0004, 0.0004) for at in (point.lon, point.lat))
