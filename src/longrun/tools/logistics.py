@@ -92,7 +92,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         name="transit_at",
         description=(
             "Scope 7.7: the next departures from the stations within radius_m of a point, at "
-            "the time a runner walking there from it would arrive. Read from the schedules a "
+            "the time a runner walking there from it would arrive, in a straight line "
+            "(walk_m): over a river or up a bluff it is further. Read from the schedules a "
             "built region loaded, or the slice frozen beside a fixture (ADR 0065); for a time "
             "in the next two hours, amended by the agency's live feed where it publishes one, "
             "with live_at set, and with its service alerts up to two weeks ahead (ADR 0079). "

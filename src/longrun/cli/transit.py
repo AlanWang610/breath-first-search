@@ -48,7 +48,7 @@ def transit_at(
         return
     for board, walk in found:
         typer.echo(
-            f"{board.station or board.stop_key} - {walk:.0f} m walk, "
+            f"{board.station or board.stop_key} - {walk:.0f} m in a straight line, "
             f"reached {board.arrive_at:%H:%M}"
         )
         if board.lines:
