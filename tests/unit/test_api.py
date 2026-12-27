@@ -655,7 +655,7 @@ def test_a_via_goes_in_in_route_order_and_the_line_is_left_where_it_was(
     messages = " ".join(event.message for event in runner.events(job_id))
     assert "drawn without it" in messages, "a via nobody has routed through says so"
     # And a repaired line cannot be re-routed, which this told its runner to do.
-    assert "replace the stretch beside the point" in messages and "re-route" not in messages
+    assert f"longrun repair {scored} --out DIR" in messages and "re-route" not in messages
 
 
 def test_a_point_or_an_area_on_a_plan_that_can_be_drawn_again_says_to_do_that(

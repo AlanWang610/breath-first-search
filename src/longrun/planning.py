@@ -35,6 +35,7 @@ from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.plan import SnapshotPins
 from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraints, TimeWindow
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
+from longrun.core.plan.edits import insert_via
 from longrun.core.plan.jumps import moved, now_at
 from longrun.core.plan.warnings import closed_first, next_day
 from longrun.core.routing.base import NoRouteError, RouterUnavailable, RoutingError
@@ -262,6 +263,11 @@ def build_request(
 
     target_km, tolerance_pct = _distance(given.get("target_km"), given.get("tolerance_pct"))
     points = _points(given, where) if route is None else _Points()
+    added: list[LatLon] = []
+    if route is not None and "via" in given:
+        # With where the line begins, so that a name is looked for near it.
+        begins = route.points[0]
+        _, *added = _found([f"{begins.lat},{begins.lon}", *given["via"]], where)
     read_as += [*settled, *(place.doubts if isinstance(place, Places) else [])]
 
     try:
@@ -296,6 +302,10 @@ def build_request(
                 key: getattr(stored, key) for key in ("start", "end", "via", "shape_via", "loop")
             }
         )
+    for point in added:
+        # Where it falls along the line, as `edit via` puts it: the line has an order already.
+        via, _ = insert_via(request.via, point, route)
+        request = request.model_copy(update={"via": via})
     if points.loop and not points.via and target_km is None:
         raise BadRequest("a loop from one point needs a target distance, or points to pass")
 
@@ -406,7 +416,7 @@ def _points(given: Mapping[str, Any], place: Callable[[str], LatLon]) -> _Points
         raise BadRequest("give a start: --from, or a `from` key")
     texts = [str(each) for each in (given["from"], *given.get("via", []))]
     texts += [str(given["to"])] if "to" in given else []
-    found = place.together(texts) if isinstance(place, Places) else [place(t) for t in texts]
+    found = _found(texts, place)
     end = found.pop() if "to" in given else None
     start, *via = found
     loop = bool(given.get("loop"))
@@ -419,6 +429,11 @@ def _points(given: Mapping[str, Any], place: Callable[[str], LatLon]) -> _Points
         # commonest long-run shape and the one a `--to` would be an odd way to express.
         end = start
     return _Points(start, end, via, loop=end == start)
+
+
+def _found(texts: Sequence[Any], place: Callable[[str], LatLon]) -> list[LatLon]:
+    asked = [str(text) for text in texts]
+    return place.together(asked) if isinstance(place, Places) else [place(text) for text in asked]
 
 
 def _day(value: Any) -> date_type:

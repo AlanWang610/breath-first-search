@@ -31,6 +31,7 @@ longrun plan --from "39.0458,-94.5808" --loop --target-km 28-32 --date 2027-03-0
 longrun plan request.yaml                 # the same fields as keys: from, to, loop, target_km, ...
 longrun plan --say "20 miles from ..."    # the same, read from a sentence (needs a key)
 longrun repair my-route.gpx --date 2027-03-06 --lock 0-2000 --out plans/mine
+longrun repair my-route.gpx --date 2027-03-06 --via "39.04,-94.58"   # go by this point, keep the rest
 longrun repair my-route.gpx --date 2027-03-06 --score-only   # measure it and change nothing
 longrun repair plans/loop/plan.json --forget avoid_names --out plans/loop2   # improve it again
 longrun refresh plans/loop/plan.json      # weather and closures again, same day and hour

@@ -1007,6 +1007,25 @@ def test_a_flag_that_counts_for_nothing_gets_no_round(tmp_path: Path, improving:
     assert outcome.plan is not None and outcome.plan.residual_flags
 
 
+def test_no_round_is_for_a_shoulder(tmp_path: Path) -> None:
+    """It is said and not weighed (ADR 0141)."""
+    said = {"scorer": "surface_profile", "reason_code": "sustained_shoulder_running"}
+
+    def fake(route: Route, request: Any, ctx: Any, **kwargs: Any) -> ScoredRoute:
+        segments = segment_route(route, max_len_m=1000.0)
+        flags = [_flag(s.id).model_copy(update=said) for s in segments if _on_the_street(route, s)]
+        return _scored(route, flags)
+
+    router = StubRouter()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(loop, "score_once", fake)
+        outcome = plan_route(
+            _request(), _ctx(tmp_path), start_at=START, route=_route(), router=router
+        )
+    assert router.asked == 0
+    assert outcome.plan is not None and outcome.plan.residual_flags
+
+
 def test_the_loop_moves_on_from_a_segment_it_cannot_fix(tmp_path: Path) -> None:
     """Scope 8.1 step 6 says "for each". The loop stopped at the first stretch with no
     better line, so one unfixable flag hid every fixable one behind it."""

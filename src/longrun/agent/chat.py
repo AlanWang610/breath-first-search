@@ -637,13 +637,14 @@ class _Reader:
         )
 
     def via(self, place: str) -> Proposal:
+        from longrun.core.plan.edits import has_ends
+
         name = place.strip(" \"'.")
-        self._needs_ends(f"go via {name}")
-        return Proposal(
-            operation="via",
-            place=name,
-            summary=f"Go via {name}: add it to the plan, draw the line again and re-score it.",
-        )
+        does = "add it to the plan, draw the line again and re-score it"
+        if not has_ends(self.plan.request):
+            # A line the runner brought is moved by a repair and by nothing here (ADR 0140).
+            does = "add it to the plan. The line is yours, so `longrun repair` then takes it there"
+        return Proposal(operation="via", place=name, summary=f"Go via {name}: {does}.")
 
     def reroute(self) -> Proposal:
         self._needs_ends("draw the line again")
@@ -990,6 +991,8 @@ def apply(proposal: Proposal, path: Path, settings: ToolSettings, report: Any) -
     from longrun.agent import edits
     from longrun.core.models.geometry import LatLon
     from longrun.core.plan.edits import (
+        has_ends,
+        how_to_pass,
         insert_via,
         lock_range,
         on_line,
@@ -1029,8 +1032,13 @@ def apply(proposal: Proposal, path: Path, settings: ToolSettings, report: Any) -
             via, index = insert_via(plan.request.via, point, plan.route)
             plan = told_of(edits.with_request(plan, via=via), looked_up)
             where = f", {called}" if called else ""
-            return plan, f"via {index + 1} of {len(via)}{where}"
+            said = f"via {index + 1} of {len(via)}{where}"
+            if not has_ends(plan.request):
+                said += f"; the line runs where it did, and {how_to_pass(plan.request, path)}"
+            return plan, said
 
+        if not has_ends(edits.load_plan(path).request):
+            return edits.edit_request(path, with_via, report)
         return edits.reroute(path, settings, report, change=with_via)
 
     start_m = _given(proposal.start_m, op, "a stretch")

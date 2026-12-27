@@ -1,6 +1,6 @@
-"""Surface composition and shoulder exposure (scope 7.2, 12).
+"""Surface composition, and running on a shoulder or in the roadway (scope 7.2, 12).
 
-Two measurements, one shape. Both are *sustained runs*: a 40 m patch of gravel between two
+Three measurements, one shape. All are *sustained runs*: a 40 m patch of gravel between two
 paved blocks is not a surface problem, and 40 m of shoulder is not a shoulder problem. Only
 a run that persists past a threshold gets a flag, and the flag lands on the segment where
 the run begins — one flag per run, not one per segment in it, so that a 2 km gravel section
@@ -12,11 +12,15 @@ neither and only reports the fractions. That symmetry is scope 3.2 taken literal
 scorer holds no opinion about dirt, it only reports where the route crosses the line the
 user drew.
 
-**Shoulder running is flagged only where it is taggable** (scope 7.2's own wording). The
-condition is a road with a known-absent sidewalk *and* a known-absent shoulder: both facts
-have to be positively tagged. An untagged rural road is the overwhelmingly common case in
-US OSM data (scope 12), and reading its silence as "no sidewalk, no shoulder" would flag
-most of the country's road mileage while telling the user nothing they can act on.
+**A road with no sidewalk is run on its shoulder, or in its roadway where it has none**, and
+each has a flag of its own (ADR 0141). The shoulder is about the body: a road is built higher
+in the middle and falls away to its edges, so that one foot lands lower than the other for as
+long as it lasts. OSM has no tag for that, so every road for cars is taken to be built so.
+The roadway is about the cars as well.
+
+Both facts have to be tagged. An untagged rural road is the overwhelmingly common case in US
+OSM data (scope 12), and reading its silence as "no sidewalk, no shoulder" would flag most of
+the country's road mileage while telling the user nothing they can act on.
 """
 
 from __future__ import annotations
@@ -89,11 +93,17 @@ UNPAVED_SURFACES = frozenset(
 #: than of one driveway apron.
 SUSTAINED_SURFACE_M = 500.0
 
-#: Shoulder running is nastier per metre than gravel is, so it needs less of it.
+#: A shoulder or a roadway is nastier per metre than gravel is, so it needs less of it.
 SUSTAINED_SHOULDER_M = 300.0
+
+#: How bad a shoulder is beside the same length in the roadway, where the cars are too.
+SHOULDER_SHARE = 0.5
 
 #: Tag values meaning the shoulder is positively absent.
 NO_SHOULDER_VALUES = frozenset({"no", "none", "0"})
+
+#: Where a sidewalk may be tagged as `separate`.
+SIDEWALK_KEYS = ("sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right")
 
 #: Which surface class each profile preference objects to.
 FLAGGED_CLASS: dict[str, str] = {"paved": "unpaved", "dirt": "paved"}
@@ -133,25 +143,49 @@ def has_shoulder(tags: dict[str, Any]) -> bool | None:
         value = tags.get(key)
         if value is None:
             continue
-        return str(value).strip().lower() not in NO_SHOULDER_VALUES
-    if tags.get("shoulder:left") is not None or tags.get("shoulder:right") is not None:
+        return _says(value) not in NO_SHOULDER_VALUES
+    sides = [tags.get(f"shoulder:{side}") for side in ("left", "right")]
+    if any(side is not None and _says(side) not in NO_SHOULDER_VALUES for side in sides):
         return True
-    return None
+    # None on one side says nothing of the other.
+    return None if None in sides else False
+
+
+def _says(value: Any) -> str:
+    return str(value).strip().lower()
+
+
+def _for_cars(tags: dict[str, Any]) -> bool:
+    highway = _says(tags.get("highway", ""))
+    return bool(highway) and highway not in SEPARATED_HIGHWAYS
 
 
 def on_shoulder(tags: dict[str, Any]) -> bool | None:
-    """Whether the runner is in the roadway of a road with no shoulder.
+    """Whether the runner is on the shoulder of a road: it has one, and no sidewalk.
 
-    None whenever either fact is untagged. This is the "where taggable" clause of scope
-    7.2, and it is the difference between a useful flag and a national false positive.
+    None whenever either fact is untagged, which is the difference between a useful flag and
+    a national false positive. None as well where the sidewalk is mapped as a way of its own:
+    `has_sidewalk` says there is none on *this* way, and nothing says which of the two is run.
     """
-    highway = str(tags.get("highway", "")).strip().lower()
-    if not highway or highway in SEPARATED_HIGHWAYS:
+    if not _for_cars(tags):
         return False
     sidewalk, shoulder = has_sidewalk(tags), has_shoulder(tags)
     if sidewalk is None or shoulder is None:
         return None
-    return sidewalk is False and shoulder is False
+    if sidewalk or not shoulder:
+        return False
+    beside = any(_says(tags.get(key)) == "separate" for key in SIDEWALK_KEYS)
+    return None if beside else True
+
+
+def in_roadway(tags: dict[str, Any]) -> bool | None:
+    """Whether the runner is in the roadway: the road has no sidewalk and no shoulder."""
+    if not _for_cars(tags):
+        return False
+    sidewalk, shoulder = has_sidewalk(tags), has_shoulder(tags)
+    if sidewalk is None or shoulder is None:
+        return None
+    return not sidewalk and not shoulder
 
 
 def runs(
@@ -193,13 +227,14 @@ def surface_profile(
     result = ScorerResult(name=name)
     classes: dict[str, str | None] = {}
     shoulders: dict[str, bool | None] = {}
+    roadways: dict[str, bool | None] = {}
     metres: dict[str, float] = {"paved": 0.0, "unpaved": 0.0, "unknown": 0.0}
 
     for segment in segments:
         tags = segment_tags(segment, by_way)
         if tags is None:
             classes[segment.id] = None
-            shoulders[segment.id] = None
+            shoulders[segment.id] = roadways[segment.id] = None
             metres["unknown"] += segment.length_m
             result.measurements.append(
                 SegmentMeasurement(
@@ -211,9 +246,9 @@ def surface_profile(
             continue
 
         klass = surface_class(tags)
-        shoulder = on_shoulder(tags)
         classes[segment.id] = klass
-        shoulders[segment.id] = shoulder
+        shoulders[segment.id] = on_shoulder(tags)
+        roadways[segment.id] = in_roadway(tags)
         metres[klass or "unknown"] += segment.length_m
 
         result.measurements.append(
@@ -224,7 +259,7 @@ def surface_profile(
                     "surface_class": klass,
                     "sidewalk": has_sidewalk(tags),
                     "shoulder": has_shoulder(tags),
-                    "on_shoulder": shoulder,
+                    "on_shoulder": shoulders[segment.id],
                 },
                 confidence=1.0 if klass is not None else UNKNOWN_SURFACE_CONFIDENCE,
             )
@@ -257,24 +292,36 @@ def surface_profile(
                 )
             )
 
-    for first, run_m in runs(segments, shoulders, True):
-        if run_m < SUSTAINED_SHOULDER_M:
-            continue
-        result.flags.append(
-            Flag(
-                scorer=name,
-                segment_id=first.id,
-                kind=FlagKind.SOFT,
-                tier=Tier.COMFORT,
-                severity=_severity(run_m, SUSTAINED_SHOULDER_M),
-                reason_code="sustained_shoulder_running",
-                detail=(
-                    f"{run_m:.0f} m in the roadway from {first.cum_start_m / 1000:.2f} km: "
-                    f"no sidewalk and no shoulder"
-                ),
-                ground_m=((first.cum_start_m, first.cum_start_m + run_m),),
+    for where, share, reason, words in (
+        (
+            roadways,
+            1.0,
+            "sustained_roadway_running",
+            "in the roadway from {km:.2f} km: no sidewalk and no shoulder",
+        ),
+        (
+            shoulders,
+            SHOULDER_SHARE,
+            "sustained_shoulder_running",
+            "on the shoulder from {km:.2f} km: no sidewalk, and a road slopes down to its edge, "
+            "so one foot lands lower than the other",
+        ),
+    ):
+        for first, run_m in runs(segments, where, True):
+            if run_m < SUSTAINED_SHOULDER_M:
+                continue
+            result.flags.append(
+                Flag(
+                    scorer=name,
+                    segment_id=first.id,
+                    kind=FlagKind.SOFT,
+                    tier=Tier.COMFORT,
+                    severity=_severity(run_m, SUSTAINED_SHOULDER_M) * share,
+                    reason_code=reason,
+                    detail=f"{run_m:.0f} m {words.format(km=first.cum_start_m / 1000)}",
+                    ground_m=((first.cum_start_m, first.cum_start_m + run_m),),
+                )
             )
-        )
 
     total = sum(metres.values())
     result.measurements.append(

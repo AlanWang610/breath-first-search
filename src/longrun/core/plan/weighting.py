@@ -141,6 +141,11 @@ ANSWERS_TO: dict[tuple[str, str], str] = {
     ("resupply_schedule", "toilet_gap_above_tolerance"): "toilet_gap_max_min",
 }
 
+#: Flags that are said and never weighed, by scorer and reason: no way is taken or left for one, and
+#: no try goes to getting round it. A shoulder is a fact about the ground for the runner to know of.
+#: What is wrong with a road that has one is in `segment_hostility` already (ADR 0141).
+SAID_ONLY = frozenset({("surface_profile", "sustained_shoulder_running")})
+
 
 def profile_factor(weight: float) -> float:
     """What an entry's weight multiplies by: as it was at 0, double at 1, nothing at -1."""
@@ -161,12 +166,19 @@ def profile_weight(flag: Flag, judged_by: Mapping[str, Any]) -> float:
     return factor if flag.tier is Tier.COMFORT else max(1.0, factor)
 
 
+def _counts(flag: Flag, judged_by: Mapping[str, Any]) -> float:
+    """What a flag's severity is multiplied by in a comparison, before where on the run it is."""
+    if (flag.scorer, flag.reason_code) in SAID_ONLY:
+        return 0.0
+    return profile_weight(flag, judged_by)
+
+
 def as_counted(results: Sequence[ScorerResult]) -> list[ScorerResult]:
     """The results with each flag as severe as the runner has it count, and without those that
     count for nothing. For telling two lines apart; what a sheet says is what was measured."""
     out = []
     for result in results:
-        factors = [profile_weight(flag, result.judged_by) for flag in result.flags]
+        factors = [_counts(flag, result.judged_by) for flag in result.flags]
         if any(factor != 1.0 for factor in factors):
             flags = [
                 flag.model_copy(update={"severity": flag.severity * factor})
@@ -216,4 +228,4 @@ def weighted_severity(
     Deliberately not clamped back into [0, 1]: the weighted value is a ranking quantity,
     and squashing it at 1.0 would erase the distinction the weighting exists to create.
     """
-    return flag.severity * weight_for(flag.scorer, fraction) * profile_weight(flag, judged_by or {})
+    return flag.severity * weight_for(flag.scorer, fraction) * _counts(flag, judged_by or {})

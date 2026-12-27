@@ -512,16 +512,11 @@ def check_11_passes_through(route: Route, request: PlanRequest) -> CheckResult |
     if not offenders and not request.via:
         return None
     # Said of a point added since, and not of an end: those are where the supplied line has them.
+    # A repair that looked for a way there puts what came of it here instead (`by_point`).
     kept = request.mode == "repair" and any("misses via" in said for said in offenders)
-    how = "a repair keeps to the line it was given, and "
+    how = "`longrun repair` of this plan takes the line by it where there is a way"
     if request.start is not None and request.end is not None:
-        how += "`longrun edit reroute` draws one through the point where a way goes there"
-    else:
-        # A runner's own GPX has no ends to route between, and a redraw refuses it.
-        how += (
-            "`longrun edit choose` puts a line you give it in place of the stretch beside the "
-            "point: `longrun plan` from the line, `--via` the point and back to the line draws one"
-        )
+        how += ", and `longrun edit reroute` draws all of it again through the point"
     return _result(11, "passes_through", offenders, how if kept else None)
 
 

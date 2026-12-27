@@ -38,7 +38,8 @@ const FROZEN_POLICY_NOTE =
 
 /** Why the button is off for a repaired plan, rather than a button that fails when pressed. */
 const NOTHING_TO_ROUTE =
-  "This plan has no start and end to route between: a repaired route is your own line.";
+  "This plan has no start and end to route between: a repaired route is your own line. " +
+  "The next `longrun repair` of it goes by a via you add and round an area, and keeps the rest.";
 
 export function routable(plan: Plan | null): boolean {
   return Boolean(plan?.request?.start && plan.request.end);

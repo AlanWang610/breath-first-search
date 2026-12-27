@@ -189,11 +189,11 @@ def got_longer(
     before: Sequence[Span],
     now: Sequence[Span],
     *,
-    kept_off: bool = False,
+    asked: Sequence[str] = (),
 ) -> str:
     """That the run is past the length it was given, and what for: the flagged ground of the
-    line it began from and of the one it is, or that it was `kept_off` ground to avoid."""
-    return _length_changed(LONGER_SAID, now_m, first_m, before, now, kept_off)
+    line it began from and of the one it is, or what the runner `asked` that it does."""
+    return _length_changed(LONGER_SAID, now_m, first_m, before, now, asked)
 
 
 def got_shorter(
@@ -202,10 +202,10 @@ def got_shorter(
     before: Sequence[Span],
     now: Sequence[Span],
     *,
-    kept_off: bool = False,
+    asked: Sequence[str] = (),
 ) -> str:
     """The same of a run cut short: 12.8 km in Portland, 7.7 of it motorway, came back as 6.8."""
-    return _length_changed(SHORTER_SAID, now_m, first_m, before, now, kept_off)
+    return _length_changed(SHORTER_SAID, now_m, first_m, before, now, asked)
 
 
 def _length_changed(
@@ -214,7 +214,7 @@ def _length_changed(
     first_m: float,
     before: Sequence[Span],
     now: Sequence[Span],
-    kept_off: bool,
+    asked: Sequence[str],
 ) -> str:
     gone_m, fewer = metres(before) - metres(now), len(places(before)) - len(places(now))
     less = []
@@ -230,10 +230,8 @@ def _length_changed(
         else "The first line failed a check or had flagged ground, and this one has no less with a "
         "hard flag"
     )
-    if kept_off:
-        why = "It goes round ground you asked to avoid" + (
-            f", and has {' and '.join(less)}" if less else ""
-        )
+    if asked:
+        why = f"It {' and '.join(asked)}" + (f", and has {' and '.join(less)}" if less else "")
     return (
         f"{said}{now_m / 1000:.1f} km, from a first line of {first_m / 1000:.1f} km "
         f"({now_m / first_m - 1:+.0%}). {why}. Give a target distance to hold it to one."

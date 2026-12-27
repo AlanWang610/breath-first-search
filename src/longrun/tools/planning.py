@@ -104,12 +104,14 @@ def register(server: Any, settings: ToolSettings) -> None:
         name="repair",
         description=(
             "Scope 6.1 repair mode: improve a GPX where it is flagged, keep the rest of the "
-            "line as given, score it, and write plan.json. score_only reroutes nothing. " + _MINUTES
+            "line as given, score it, and write plan.json. `via` are points the line is taken by, "
+            "each 'lat,lon' or a name. score_only reroutes nothing. " + _MINUTES
         ),
     )
     def repair(
         gpx_path: str,
         out_dir: str,
+        via: list[str] | None = None,
         date: str | None = None,
         start_time: str | None = None,
         start_window: str | None = None,
@@ -132,15 +134,16 @@ def register(server: Any, settings: ToolSettings) -> None:
         """`locks` are stretches never to reroute, each 'START-END' in metres.
 
         `gpx_path` may be a stored plan.json: its locks, via points and limits still hold, and
-        `date` is then optional. That is how a `lock_segment` takes effect. A `pin_waypoint` off
-        the line only fails check 11 here: `longrun edit reroute` draws a line through it where
-        the plan has a start and an end, and `longrun edit choose` puts one into a runner's own.
-        `tolerance_pct` is how far off `target_km` is still on it and, with no target, how much
-        longer the line may get for a danger: 10 when left out.
-        The line is taken off `avoid_names` and `avoid_polygons` where there is a way round.
-        `forget` names fields of that plan which no longer hold, such as `overrides`.
+        `date` is then optional. That is how a `lock_segment` takes effect, and a `pin_waypoint`:
+        the stretch nearest a point the line misses is replaced by one that goes by it, and where
+        none may be check 11 fails and says why. The line is taken off `avoid_names` and
+        `avoid_polygons` where there is a way round. `tolerance_pct` is how far off `target_km`
+        is still on it and, with no target, how much longer the line may get for a danger: 10
+        when left out. `forget` names fields of that plan which no longer hold, such as
+        `overrides`.
         """
         fields = {
+            "via": via,
             "date": date,
             "start": start_time,
             "start_window": start_window,

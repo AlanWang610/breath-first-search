@@ -393,7 +393,8 @@ def register(server: Any, settings: ToolSettings) -> None:
 
         **Adding a via does not redraw the line**, and the result says so rather than
         implying otherwise. Drawing it is a routing call against the plan's own frozen
-        policy, which is `longrun edit reroute`'s job and not a side effect of a pin.
+        policy, which is `longrun edit reroute`'s job and not a side effect of a pin. A
+        runner's own line is taken by it by the next `repair` (ADR 0140).
         Until then the stored route does not visit the new point, and `gpx_verify` is
         what says so.
         """
@@ -416,7 +417,8 @@ def register(server: Any, settings: ToolSettings) -> None:
             "via": [p.model_dump(mode="json") for p in via],
             "inserted_at": index,
             "routed": False,
-            "reason": f"the stored line still runs where it did; {how_to_pass(request)}",
+            "reason": "the stored line still runs where it did; "
+            + how_to_pass(request, Path(scratchpad_path)),
         }
 
     @server.tool(

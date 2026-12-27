@@ -100,15 +100,23 @@ def normalize(
 
 def off_line_m(points: Sequence[RoutePoint], lat: float, lon: float) -> float:
     """How far a place is from a line, measured to the line and not to its nearest vertex."""
+    return nearest_on(points, lat, lon)[0]
+
+
+def nearest_on(points: Sequence[RoutePoint], lat: float, lon: float) -> tuple[float, float]:
+    """How far a place is from a line, and where along the line that is."""
     east = 111_195.0 * math.cos(math.radians(lat))
     xy = [((p.lon - lon) * east, (p.lat - lat) * 111_195.0) for p in points]
-    best = math.hypot(*xy[0])
-    for (ax, ay), (bx, by) in zip(xy[:-1], xy[1:], strict=True):
+    best, at_m = math.hypot(*xy[0]), points[0].cum_dist_m
+    for i, ((ax, ay), (bx, by)) in enumerate(zip(xy[:-1], xy[1:], strict=True)):
         dx, dy = bx - ax, by - ay
         length = dx * dx + dy * dy
         f = min(max(-(ax * dx + ay * dy) / length, 0.0), 1.0) if length > 0 else 0.0
-        best = min(best, math.hypot(ax + f * dx, ay + f * dy))
-    return best
+        off_m = math.hypot(ax + f * dx, ay + f * dy)
+        if off_m < best:
+            start_m, end_m = points[i].cum_dist_m, points[i + 1].cum_dist_m
+            best, at_m = off_m, start_m + f * (end_m - start_m)
+    return best, at_m
 
 
 def joined(points: Iterable[RoutePoint], dedupe_m: float = DEFAULT_DEDUPE_M) -> list[RoutePoint]:

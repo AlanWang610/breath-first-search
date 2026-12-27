@@ -637,7 +637,8 @@ def create_app(
 
         The line is left where it is, and the job says so. Drawing one through the new
         point is a routing call against a policy that was frozen when the plan began, and
-        that is `/reroute` - see the note on `_drawn_without`.
+        that is `/reroute` - see the note on `_drawn_without`. A repaired line has none to be
+        drawn again with: the next `longrun repair` of it goes by the point (ADR 0140).
         """
         path = _writable(plan_id)
         try:
@@ -653,7 +654,8 @@ def create_app(
             via, index = insert_via(plan.request.via, point, plan.route, edit.at_m)
             return (
                 _with_request(plan, via=via),
-                f"via {index + 1} of {len(via)}; {_drawn_without}; {how_to_pass(plan.request)}",
+                f"via {index + 1} of {len(via)}; {_drawn_without}; "
+                f"{how_to_pass(plan.request, path)}",
             )
 
         return _started(plan_id, path, lambda report: _edit_request(path, plan_id, change, report))

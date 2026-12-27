@@ -44,6 +44,7 @@ from longrun.core.plan.weighting import (
     position_weight,
     weight_for,
     weighted_severity,
+    weights_said,
 )
 
 
@@ -767,6 +768,19 @@ def test_a_flag_that_counts_for_nothing_makes_no_way_better() -> None:
         "scenery",
         "stop_density",
     ]
+
+
+def test_a_shoulder_is_said_and_no_way_is_taken_or_left_for_it() -> None:
+    """The road under it is weighed by its traffic already (ADR 0141)."""
+    flag = ("surface_profile", "sustained_shoulder_running", None)
+    line, way = (_line_of(label, _weighed(*flag, count=n)) for label, n in (("a", 3), ("b", 0)))
+    assert not gains(way, line) and not gains(line, way)
+    assert line.tier_key() == way.tier_key()
+    assert len(residual_flags(line.results, SEGMENTS, TOTAL_M)) == 3, "and each is listed"
+    assert weights_said(line.results) is None, "it is no weight of the runner's"
+    roadway = ("surface_profile", "sustained_roadway_running", None)
+    line, way = (_line_of(label, _weighed(*roadway, count=n)) for label, n in (("a", 1), ("b", 0)))
+    assert gains(way, line)
 
 
 def test_every_entry_has_a_weight_that_counts_or_says_why_it_has_none() -> None:

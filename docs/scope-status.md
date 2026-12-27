@@ -189,7 +189,7 @@ refresh the scope sets.
 | 6.3 Floors: raised, never lowered | met | `profile floor`, and MCP `profile_floor` with `confirmed=true`, refuse 32 for WBGT and also loosening the runner's own raise; a preference past a floor says it will not count, on all four surfaces (new here). A refresh applies today's floors to a stored plan by CLI, API and MCP: `test_refresh_settings.py` |
 | 6.3 Ask in context, at most 3; two at first use | changed | ADR 0067 |
 | 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails. A misspelled one is refused by the command, a request file, the API and MCP (ADR 0138) |
-| 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT. A name that no street on the map has, with a letter or two wrong in one word, is read as the one street near the run it can be. Any other is a warning with the nearest names (ADR 0117). A line the runner brought is taken off both by `repair`, before its flags; one that still runs along such a street or through a drawn area fails check 13 and says where, how far and why (ADR 0134, `test_avoid_in_repair.py`) |
+| 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT. A name that no street on the map has, with a letter or two wrong in one word, is read as the one street near the run it can be. Any other is a warning with the nearest names (ADR 0117). A line the runner brought is taken off both by `repair`, before its flags; one that still runs along such a street or through a drawn area fails check 13 and says where, how far and why (ADR 0134, `test_avoid_in_repair.py`). It is taken by a point it misses in the same way: the stretch nearest it is replaced, and check 11 says why where it cannot be (ADR 0140, `test_via_in_repair.py`) |
 | 6.4 Locks and pins | met | FIX, EDIT. Where a lock and a via point cannot both be kept the lock is, and a warning says how far off the point is (ADR 0118) |
 | 6.4 About 3 minutes, caps on calls and tiles | met | caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090). A day past the forecast is not asked for, and a call is kept back for the turns: 28, 48 and 94 km loops dated in March and July took 41, 84 and 81 calls where each had used all 200 and had no turns (ADR 0114). Plans of 80 to 100 km try 4 to 13 stretches in that time, where they tried 2 to 9 (ADR 0125, ADR 0129). `--minutes`, on every surface, gives one plan 1 to 10 minutes and the calls to match, 200 for each 3 (ADR 0131) |
 | 6.4 The ray-cast coarsens before time runs out | met | `test_raycast.py`. No run of 20 to 100 km needed it: shade took 11 to 37 s (ADR 0090). An 80 km plan given 26 s and 16 s cast at reduced and minimal resolution, and the sheet said so (ADR 0125) |
@@ -217,7 +217,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 7.2 `segment_hostility` | met | MCP; volume, class, speed surveys (2,034 ways), notes, known roads and posted speeds. On a supplied line a hard flag is checked against the router's match, as `legality` is |
 | 7.2 `crossings` | test | `test_crossings_by_place`: by which side of the road the route is on, so one it also runs along counts. At a signal on a followed stretch only if the sheet, the cue sheet and the course files say which, and it is on that road (ADR 0111) |
 | 7.2 `stop_density` | met | MCP. One stop per junction the runner goes through (ADR 0127) |
-| 7.2 `surface_profile`, long shoulder running | met | MCP; its imagery check is person |
+| 7.2 `surface_profile`, long shoulder running | met | MCP; its imagery check is person. A shoulder with no sidewalk and a roadway with neither are two flags; only the second was raised. The shoulder is said and not weighed, and every road for cars is taken to be crowned (ADR 0141) |
 | 7.2 `cue_sheet` | met | MCP: 47 turns, 41 ambiguous, on the BOS course. A plan with no turns has a warning (ADR 0114). At 98 to 102 km in four regions the list has 387 to 525 turns and takes 4 to 8 s. The one that never came was of a line by ferry, which none is now (ADR 0130), and a stored one like it has its turns too (ADR 0131) |
 | 7.3 `pacing_model` | met | MCP |
 | 7.4 `sun_exposure` | met | MCP; footprints, heights and canopy |
@@ -236,7 +236,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router the run has: a repair, the region's own and `serve --router` as well (ADR 0134) |
 | 7.7 `cell_coverage` | met | MCP; the FCC's 2021 map, and it says so |
 | 7.7 `start_time_optimizer(gpx, date, window)` | met | MCP (new here: it took no window); in a plan with `--start-window`. It takes no time limit, so its coolest start is of every one it swept, and says so: the limits are a plan's (9, start-time table). With no forecast the sun and the dark choose the hour, and the reason says so: 05:30 and not 10:00 for 48 km in Portland in July (ADR 0115) |
-| 7.8 `import_route`, `lock_segment`, `pin_waypoint` | met | MCP; `edit lock`, `edit via` |
+| 7.8 `import_route`, `lock_segment`, `pin_waypoint` | met | MCP; `edit lock`, `edit via`. A line drawn here goes through a new point at `edit reroute`, one the runner brought at the next `repair`, and the answer names which (ADR 0140) |
 | 7.8 `route_diff` | met | MCP and CLI: "1.98-4.91 km (+310 m): crossings -1 soft; ...". A difference that begins in the middle of a long straight edge is put where it is, and the parts, with "on the rest of the line", make the whole |
 | 7.8 `distance_markers` | met | MCP: miles with times |
 | 7.8 `refresh_plan` | met | MCP on the Portland plan with no date and no start: kept 28 December 09:00, 15 scorers asked again, 34 s. CLI and API in OPS. The same hour keeps its reason and what was found of the locks; a changed floor, preference or note is applied and named. On another day, "arrive by" and "not before" go with it (ADR 0092) |
@@ -320,7 +320,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 10.2 "I don't mind sun when it's cool" | met | in the chat; not through `profile say` without a model, see 6.3 above |
 | 10.2 From an MCP client | met | `read_reply`, `edit_plan`, `explain_plan`, `profile_say`. An argument a tool does not know is refused by name, with the one that was likely meant: `arive_by` made a plan with no limit, and `start_time` had `pacing_model` answer for 07:00 (new here, ADR 0138). Other wordings need a model: person |
 | 10.3 Map, flags by tier, dashed alternatives, markers, overlays | met | GEST: `layers`, `choose`, `select`; `long` for a 55 km run at 1280 and 390 px |
-| 10.3 Choose, drag, lock, draw an area; only what is affected re-runs | met | GEST: `edits`, `drag`, `choose`. A way passed over that goes against what was asked since (an area or a street to avoid, a point to go by) is not offered, and a line put in by hand through a drawn area says how far and where |
+| 10.3 Choose, drag, lock, draw an area; only what is affected re-runs | met | GEST: `edits`, `drag`, `choose`. A drag or an area on a repaired line is stored, and followed by the next `longrun repair`, which the page names: there is no repair on the page (ADR 0140). A way passed over that goes against what was asked since (an area or a street to avoid, a point to go by) is not offered, and a line put in by hand through a drawn area says how far and where |
 | 10.3 Timeline, all series, scrubbing | met | GEST: `timeline`, `layers` |
 | 10.3 Start slider | met | GEST: `drag`; API moved a start in 39 s. An hour that breaks one of the run's time limits says so before it is used, in the table as well, and is not offered as the coolest or the shadiest |
 | 10.3 Preference panel | met | value, how strongly a surface is wanted, and on request how much each other entry counts; one that is not the usual is always shown. GEST: `library` |
@@ -432,7 +432,7 @@ On LIVE and OPS, with a test each:
   not a feed" and no longer "JSONDecodeError".
 * `edit choose` took an alternative that does not reach the line, without a word, and so did the map and MCP
   after it. All of them have the warning now (ADR 0117).
-* `edit via` and `edit avoid` on a repaired plan said to re-route, which such a plan cannot. They say what works, and so does check 11 (ADR 0134).
+* `edit via` and `edit avoid` on a repaired plan said to re-route, which such a plan cannot. They say what works, and so does check 11 (ADR 0134). For a point that is `longrun repair` since ADR 0140.
 * A line given to `edit choose` by its corners failed check 3 along straight streets.
 
 Before that:
