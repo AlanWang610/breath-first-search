@@ -143,6 +143,9 @@ CHECKS: tuple[Callable[[dict[str, Any]], str | None], ...] = (
 #: `SegmentMeasurement.segment_id` of the row each gate on the line has, before its number.
 GATE_ROW = "gate#"
 
+#: `CoverageEntry.kind` of whether the gates were read. A plan without it is from before they were.
+GATE_TAGS = "osm_gate_tags"
+
 #: Line either side of a shut gate that its flag is about: the gate, and not the way to it.
 _AT_THE_GATE_M = 2.0
 
@@ -269,12 +272,15 @@ def _gates(route: Route, segments: list[Segment], ctx: ScorerContext, result: Sc
         result.coverage.append(
             CoverageEntry(
                 source=NODES_LAYER,
-                kind="osm_gate_tags",
+                kind=GATE_TAGS,
                 checked=False,
                 reason=f"{why}: whether a gate on this line is shut is not established",
             )
         )
         return
+    record_coverage(
+        result, source=NODES_LAYER, kind=GATE_TAGS, vintage=ctx.layers.vintage(NODES_LAYER)
+    )
     flagged = {flag.segment_id for flag in result.flags}
     for number, gate in enumerate(gates):
         segment = segment_at(segments, gate.at_m)
@@ -294,21 +300,24 @@ def _gates(route: Route, segments: list[Segment], ctx: ScorerContext, result: Sc
                 confidence=UNVERIFIED_CONFIDENCE if gate.verdict == "doubt" else 1.0,
             )
         )
-        if gate.verdict != "shut" or segment is None:
+        # One that is locked is worth looking out for, also where nobody can say that it stops you.
+        if gate.verdict == "own" or segment is None:
+            continue
+        if gate.verdict == "doubt" and not (gate.on_line and gate.code == "gate_locked"):
             continue
         called = f"{gate.name}, " if gate.name else ""
         result.waypoints.append(
             PlanWaypoint(
                 position=gate.place,
                 kind="gate",
-                label=gate.name or "shut gate",
+                label=gate.name or ("shut gate" if gate.verdict == "shut" else "gate, may be shut"),
                 cum_dist_m=gate.at_m,
                 scorer=name,
                 offset_m=0.0,
                 detail=gate.code,
             )
         )
-        if segment.id in flagged:
+        if gate.verdict != "shut" or segment.id in flagged:
             continue
         flagged.add(segment.id)
         result.flags.append(

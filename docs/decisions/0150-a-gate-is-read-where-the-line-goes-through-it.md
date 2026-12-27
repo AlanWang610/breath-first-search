@@ -26,9 +26,16 @@ or `customers` opens the gate whatever else is on it.
 
 | Answer | When | What follows |
 |---|---|---|
-| shut | `locked=yes`, `foot=no` or `private`; `access=private` or `no` on a gate where only footways meet | a hard flag, check 5 fails, a warning first of all, a `gate` waypoint |
-| in doubt | the same on a lift gate, swing gate, bollard, cycle barrier, chain or block; access alone on a road, or where a way through is `foot=yes`; `permit` and the like; locked with `access=yes` | a warning with the kilometre and the tags. Check 5 is skipped, undecided. Nothing is moved |
+| shut | `foot=no` or `private`; `locked=yes`, `access=private` or `no` on a gate where only footways meet that do not say they are open on foot | a hard flag, check 5 fails, a warning first of all, a `gate` waypoint |
+| in doubt | the same on a lift gate, swing gate, bollard, cycle barrier, chain or block; `access` or a lock on a road, a track or a cycleway, or where a way through is `foot=yes`, `designated` or `permissive`; `permit` and the like; locked with `access=yes` | a warning with the kilometre and the tags. Check 5 is skipped, undecided. Nothing is moved |
 | the runner's own | shut, and the only way out of where the run begins or ends | a warning. Check 5 passes |
+
+**A lock is not enough where the map says walkers use the way.** It was at first, and the review of this found
+four paths open on foot by their own tags, two of them trails of a park district, that a brought line was told
+not to run, and led 0.6 km round, for a lock that is as likely on the bar for cars. Of 1,745 locked gates on
+ways, 1,302 are on a road, a track or a cycleway. The two tags contradict each other and nothing here can say
+which is right, so both are said, with the kilometre, a `gate` waypoint to look out for, and check 5 undecided.
+The Atherton gate is such a one: it is on a way tagged `foot=designated`. Harvard Yard's still fails.
 
 A lock on a lift gate or a bollard is in doubt and not shut: it is the bar that is locked, and people walk
 round it.
@@ -49,6 +56,9 @@ about it, and the public way past a gate is nearer than that.
 is soft, as a park's gate is, and gives the start that would have it open. Hours nobody can read are said to be
 unread. One that is `locked=yes` as well is locked outside its hours; `locked=yes` with `24/7` contradicts
 itself, and is said unless `access` shuts it too.
+
+**A stored plan from before this has its gates read at its next refresh.** `legality` does not depend on the
+date and was carried, "0 failed", beside a new line that said a gate was shut.
 
 **Not read is said.** A plan with no layer of nodes, or one whose nodes have no tags, has a row in its manifest
 that says so, and check 5 is of the ways alone.
@@ -73,7 +83,7 @@ the runner's own, and one was missed: a gate mapped 5 cm off its footway and not
 
 ## Consequences
 
-* The tags are as good as the map. A gate that stands open and is tagged locked fails a plan, and the warning
+* The tags are as good as the map. A gate on a footway that stands open and is tagged locked fails a plan, and the warning
   says which tag it was.
 * A gate that a noisy watch track really went through is said and not failed.
 * A gate that is not a corner of its way is not told: 37 of the 8,855 closed ones on ways in the six regions.

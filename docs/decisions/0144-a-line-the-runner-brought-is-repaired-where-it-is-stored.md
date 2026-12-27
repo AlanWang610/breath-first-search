@@ -67,6 +67,8 @@ its next repair, by `longrun chat`, the page and MCP's `edit_plan` alike. The pa
   name it moved nothing, and check 13 passed a line through the middle of it.
   So is one named to `repair --avoid-name`, to a new plan or to a tool, and one a stored plan still has by name:
   every line that is drawn or repaired turns it into its ground first (`with_places`).
+  It goes on being called by its name, in the notes, the warnings and check 13, and `--forget avoid_names` takes it
+  off with the names. A refresh draws nothing and leaves a name that an older plan has as it is.
 
 ## What would make us revisit it
 

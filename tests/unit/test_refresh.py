@@ -279,6 +279,23 @@ def test_a_refresh_re_runs_the_date_sensitive_scorers_and_carries_the_rest(
     assert not set(out.delta.rescored) & TIME_INDEPENDENT
 
 
+def test_a_plan_from_before_gates_were_read_has_them_read(tmp_path: Path) -> None:
+    """Carried, it said "0 failed" and, lower down, that a gate on the line was shut (#313)."""
+    from longrun.core.preferences.standing import NOTHING_STANDING
+    from longrun.core.scorers.rests_on import out_of_date
+
+    stored = _stored_plan(tmp_path)
+    [ways] = [r for r in stored.results if r.name == "legality"]
+    read = CoverageEntry(source="ways", kind="osm_access_tags", checked=True)
+    ways.coverage[:] = [read, CoverageEntry(source="nodes", kind="osm_gate_tags", checked=True)]
+    assert "legality" not in out_of_date(stored, stored.profile, NOTHING_STANDING)
+    ways.coverage[:] = [read]
+    assert "gates" in out_of_date(stored, stored.profile, NOTHING_STANDING)["legality"]
+    out = rescore_plan(stored, _ctx(tmp_path, REFRESHED_AT), start_at=REFRESHED_AT)
+    assert "legality" in out.delta.rescored
+    assert "legality" in dict(out.delta.judged_again)
+
+
 def test_an_old_answer_a_refresh_had_to_go_by_is_said(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

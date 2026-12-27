@@ -617,9 +617,9 @@ def own_gates(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> l
         called = f"{row['name']}, " if row["name"] else ""
         out.append(
             f"This run {'starts' if begins else 'ends'} behind a gate that the map says is shut, "
-            f"at km {row['at_m'] / 1000:.2f} ({called}{row['tags']}), and there is no other way "
-            f"{'out' if begins else 'in'} on the map. That is fine if it is yours or you may use "
-            "it."
+            f"at km {row['at_m'] / 1000:.2f} ({called}{row['tags']}), and the map has no other way "
+            f"{'out' if begins else 'in'} near it that is open. That is fine if it is yours "
+            "or you may use it."
         )
     return out
 

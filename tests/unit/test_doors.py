@@ -759,6 +759,42 @@ def test_a_repair_takes_the_line_off_a_place_it_is_to_avoid_by_name(
     assert set(inside) <= set(plan.warnings)
 
 
+def test_a_place_avoided_by_name_goes_on_being_called_by_it_and_goes_with_the_names(
+    house: House, geocoder: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kept as its ground it was an area with no name in a second repair, and `--forget
+    avoid_names` left it there without a word (#320)."""
+    monkeypatch.setattr(_Router, "aside", 0.0004)
+    _brought(house, area=True)
+    drawn = house.plan().request.avoid_polygons
+    said = "avoid 'The Middle': closed whole"
+
+    def repaired(name: str, *more: str) -> Plan:
+        out = house.root / name
+        house.shell("repair", str(house.path), "--out", str(out), "--rounds", "0", *more)
+        house.path.write_text((out / "plan.json").read_text(encoding="utf-8"))
+        return house.plan()
+
+    first = repaired("one", "--avoid-name", "The Middle")
+    again = repaired("two")
+    for plan in (first, again):
+        assert [n for n in plan.manifest.degradation if n.startswith(said)], plan.manifest
+        assert "The Middle" in _thirteen(plan).offenders[0]
+        assert any("an area you asked to avoid (The Middle" in w for w in plan.warnings)
+    for key, left in (("avoid_polygons", ["The Middle"]), ("avoid_names", [None])):
+        house.path.write_text(again.model_dump_json())
+        areas = repaired(key, "--forget", key).request.avoid_polygons
+        assert [(a.get("properties") or {}).get("asked") for a in areas] == left, (key, drawn)
+
+
+def test_a_place_asked_for_again_in_other_letters_is_no_error(house: House, geocoder: None) -> None:
+    """The same ground under another spelling was refused, with the note that it was closed."""
+    for name in ("The Middle", "the middle"):
+        AVOIDS["tool: edit_plan"](house, name)
+        [area] = house.plan().request.avoid_polygons
+        assert area["properties"]["asked"] == "The Middle"
+
+
 def test_a_name_no_one_has_looked_for_is_not_passed_by_an_earlier_check(house: House) -> None:
     """An edit of the request reads no map. The pass that was there is of what was asked then."""
     from longrun.agent.edits import edit_request, with_request

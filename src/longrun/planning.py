@@ -341,6 +341,8 @@ def _standing(
             f"cannot forget {', '.join(unknown)}; one of {', '.join(sorted(FORGETTABLE))}"
         )
     if forget:
+        from longrun.core.routing.avoid import named_area
+
         limits = stored.time_constraints.model_copy(
             update={k: None for k in ("arrive_by", "earliest_start", "total_budget") if k in forget}
         )
@@ -349,6 +351,13 @@ def _standing(
             blank["overrides"] = {}
         if "target_km" in forget:
             blank["target_distance_km"] = None
+        if names := {"avoid_names", "avoid_polygons"} & set(forget):
+            # A place given by name is kept as its ground (`with_places`), and goes with the names.
+            blank["avoid_polygons"] = [
+                area
+                for area in stored.avoid_polygons
+                if ("avoid_names" if named_area(area) else "avoid_polygons") not in names
+            ]
         stored = stored.model_copy(update={"time_constraints": limits, **blank})
     limits = stored.time_constraints
     out: dict[str, Any] = {

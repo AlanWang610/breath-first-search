@@ -127,6 +127,8 @@ class Gate:
     code: str | None
     #: Why it is not certain that it stops the runner.
     doubt: str | None = None
+    #: Whether the line goes over it, and not a few metres by.
+    on_line: bool = True
     name: str | None = None
     hours: str | None = None
 
@@ -314,6 +316,7 @@ def _judged(
         said=", ".join([kind.replace("_", " "), *(f"{key}={tags[key]}" for key in keys)]),
         verdict="open",
         code=code,
+        on_line=on_it,
         name=str(tags["name"]) if tags.get("name") else None,
         hours=hours,
     )
@@ -347,15 +350,20 @@ def _doubt(
         and _word(tags, "access") not in _SHUT
     ):
         return "the map also says that it is always open"
-    if code not in ("gate_access_private", "gate_access_no", "gate_not_public"):
-        return None
     if code == "gate_not_public":
         return "some people may go through"
-    if any(_word(arm.tags, "foot") in _OPEN for arm in arms):
+    if code.startswith("gate_foot_"):
+        return None
+    if any(_open_on_foot(arm.tags) for arm in arms):
         return "the way through it is open to people on foot"
     if any(_word(arm.tags, "highway") not in _FOOTWAYS for arm in arms):
-        return "it is on a road, and may be shut to vehicles only"
+        return "it is on a road or a track, and may be shut to vehicles only"
     return None
+
+
+def _open_on_foot(tags: dict[str, Any]) -> bool:
+    """Whether a way says that people on foot may use it, and does not only fail to forbid it."""
+    return (_word(tags, "foot") or _word(tags, "access")) in _OPEN
 
 
 def _is_on_the_way(arms: Sequence[_Arm], used: tuple[int, int]) -> bool:

@@ -85,6 +85,14 @@ def _as_judged(result: ScorerResult, stored: Plan) -> dict[str, Any]:
     return was
 
 
+def _before_gates(result: ScorerResult) -> bool:
+    """Whether this is a stored `legality` that read the ways and no gate (ADR 0150). Carried, it
+    passed a line through one that the same refresh's arrival times said was shut."""
+    read = {entry.kind for entry in result.coverage if entry.checked}
+    said = {entry.kind for entry in result.coverage}
+    return result.name == "legality" and "osm_access_tags" in read and "osm_gate_tags" not in said
+
+
 def out_of_date(stored: Plan, profile: PreferenceProfile, standing: Standing) -> dict[str, str]:
     """Scorers whose stored answer rests on something that has changed: `{scorer: what did}`."""
     out: dict[str, str] = {}
@@ -93,6 +101,8 @@ def out_of_date(stored: Plan, profile: PreferenceProfile, standing: Standing) ->
         now = judged_by(result.name, profile, standing)
         # A setting a later build reads and an earlier one did not is not one that changed.
         changed = [key for key in now if key in was and now[key] != was[key]]
+        if _before_gates(result):
+            out[result.name] = "it did not look for shut gates on the line yet"
         if changed:
             out[result.name] = ", ".join(_said(key, was[key], now[key]) for key in changed)
     return out

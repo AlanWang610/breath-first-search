@@ -133,14 +133,32 @@ def test_a_locked_gate_fails_check_5_and_is_said_everywhere(ground: Ground) -> N
     assert (check.status, check.offenders) == ("failed", [flag.segment_id])
 
 
-def test_a_cycleway_open_on_foot_does_not_open_the_lock_on_it(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "way",
+    [{"highway": "cycleway", "foot": "designated"}, {"access": "permissive"}, {"highway": "track"}],
+)
+def test_a_lock_on_a_way_for_walkers_or_for_cars_is_said_and_has_its_waypoint(
+    tmp_path: Path, way: dict[str, str]
+) -> None:
+    """A trail open on foot was "DO NOT RUN" for the lock on its car gate, and led round (#313)."""
     ground = Ground(tmp_path)
-    ground.way(PATH, *[(0, y) for y in range(0, 501, 20)], highway="cycleway", foot="designated")
-    ground.way(BEYOND, *[(0, y) for y in range(500, 1001, 20)], highway="cycleway", foot="yes")
+    ground.way(PATH, *[(0, y) for y in range(0, 501, 20)], **way)
+    ground.way(BEYOND, *[(0, y) for y in range(500, 1001, 20)], **way)
     ground.around()
-    ground.gate(0, 500, locked="yes")
-    result, *_ = ground.legality(ways=lambda y: PATH if y < 500 else BEYOND)
-    assert _codes(result) == ["gate_locked"]
+    ground.gate(0, 500, locked="yes", access="private")
+    result, segments, _ = ground.legality(ways=lambda y: PATH if y < 500 else BEYOND)
+    assert not result.flags and _verdicts(result) == ["doubt"]
+    assert [w.label for w in result.waypoints] == ["gate, may be shut"]
+    [said] = sentences(unverified([result], segments))
+    assert "km 0.50" in said and "locked=yes" in said
+
+
+def test_nobody_on_foot_is_shut_on_a_road_too(tmp_path: Path) -> None:
+    ground = Ground(tmp_path)
+    ground.way(PATH, *[(0, y) for y in range(0, 1001, 20)], highway="track", foot="yes")
+    ground.around()
+    ground.gate(0, 500, locked="yes", foot="no")
+    assert _codes(ground.legality()[0]) == ["gate_foot_no"]
 
 
 def test_a_gate_run_through_twice_is_flagged_both_times(ground: Ground) -> None:
@@ -216,7 +234,9 @@ def test_what_may_be_open_on_foot_is_said_and_flags_nothing(
     ground.gate(0, 500, barrier, **tags)
     result, segments, route = ground.legality()
 
-    assert not result.flags and not result.waypoints
+    # What is locked is worth looking out for on the way.
+    shown = barrier == "gate" and "locked" in tags
+    assert not result.flags and len(result.waypoints) == shown
     [said] = sentences(unverified([result], segments))
     assert "km 0.50" in said and next(iter(tags)) in said and "Look before you run" in said
 

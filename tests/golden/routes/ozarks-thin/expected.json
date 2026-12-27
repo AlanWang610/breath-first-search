@@ -26,6 +26,15 @@
     {
       "checked": true,
       "jurisdiction": null,
+      "kind": "osm_gate_tags",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-09-13"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
       "kind": "osm_tags",
       "reason": null,
       "source": "ways",

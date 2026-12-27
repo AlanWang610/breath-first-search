@@ -337,6 +337,8 @@ def not_honoured(name: str, policy: RoutingPolicy) -> str | None:
     if any((a.get("properties") or {}).get("asked") == name for a in policy.avoid_polygons):
         return None
     said = [note for note in policy.notes if note.startswith(f"avoid {name!r}")]
+    if said and not said[0].startswith(f"avoid {name!r}{_UNHONOURED}"):
+        return None  # The ground of it is closed already, under another spelling.
     return said[0] if said else f"avoid {name!r} was not honoured: it was not looked up"
 
 
@@ -624,6 +626,12 @@ def _parted(
     return here, beyond
 
 
+def named_area(area: dict[str, Any]) -> str | None:
+    """The name a runner gave for an area to avoid, or `None` for one they drew."""
+    asked = (area.get("properties") or {}).get("asked")
+    return str(asked) if asked else None
+
+
 def drawn_ground(area: dict[str, Any]) -> Any:
     """The ground an area to avoid takes in, as a shape that can be cut and measured.
 
@@ -748,6 +756,7 @@ __all__ = [
     "area_from_polygon",
     "LOOSENED",
     "closed_streets",
+    "named_area",
     "ground",
     "loosened",
     "not_honoured",

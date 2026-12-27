@@ -42,6 +42,7 @@ from longrun.core.routing.avoid import (
     drawn_ground,
     ground,
     loosened,
+    named_area,
     polygons_for_names,
     without_streets,
 )
@@ -184,20 +185,27 @@ def _shown(name: str, read: Mapping[str, str]) -> str:
 def _named(
     request: PlanRequest, ctx: ScorerContext | None, near: Sequence[LatLon]
 ) -> tuple[list[dict[str, Any]], list[str]]:
+    # A place is ground on the plan by now, and nothing else would go on saying whose it is.
+    kept = [
+        f"{AVOID_SAID}{name!r}: closed whole, as a place and not a street"
+        for name in dict.fromkeys(filter(None, map(named_area, request.avoid_polygons)))
+        if name not in request.avoid_names
+    ]
     if not request.avoid_names:
-        return [], []
+        return [], kept
     if ctx is None:
-        return [], [
+        return [], kept + [
             f"{AVOID_SAID}{name!r} was not honoured: there was no map to look it up on"
             for name in request.avoid_names
         ]
-    return polygons_for_names(
+    areas, notes = polygons_for_names(
         request.avoid_names,
         ctx,
         near=near,
         reach_m=reach_m(request),
         home=_around(request, None),
     )
+    return areas, kept + notes
 
 
 def _around(request: PlanRequest, line: Route | None) -> list[LatLon]:
@@ -355,8 +363,8 @@ def price_avoiding(
     request = pad.request
     asked = {(a.get("properties") or {}).get("asked") for a in pad.policy.avoid_polygons}
     # A place that was named is an area by now (`with_places`), and one drawn has no name.
-    drawn = [a for a in request.avoid_polygons if not (a.get("properties") or {}).get("asked")]
-    places = [a["properties"]["asked"] for a in request.avoid_polygons if a not in drawn]
+    drawn = [a for a in request.avoid_polygons if not named_area(a)]
+    places = [name for a in request.avoid_polygons if (name := named_area(a))]
     names = [*(name for name in request.avoid_names if name in asked), *places]
     if not names or request.target_distance_km or request.start is None or request.end is None:
         return
@@ -418,7 +426,15 @@ def through_areas(route: Route, areas: Sequence[dict[str, Any]]) -> list[str]:
     if not runs:
         return []
     total = max(1.0, sum(length for _, length in runs))
-    return [f"{total:.0f} m of this route run {THROUGH_SAID}, from km {_kilometres(runs)}."]
+    where = f"{THROUGH_SAID}{_names_on(route, areas)}"
+    return [f"{total:.0f} m of this route run {where}, from km {_kilometres(runs)}."]
+
+
+def _names_on(route: Route, areas: Sequence[dict[str, Any]]) -> str:
+    """Which of the areas the line is in, in brackets, where the runner gave any of them by name."""
+    on = [named_area(area) or "one you drew" for area in areas if _within(route, [area])]
+    named = list(dict.fromkeys(on))
+    return f" ({', '.join(named)})" if named and named != ["one you drew"] else ""
 
 
 def _within(route: Route, areas: Sequence[dict[str, Any]]) -> list[tuple[float, float]]:
@@ -535,13 +551,15 @@ def with_avoided_check(
     else:
         before = was.detail or "" if was is not None and was.status == "skipped" else ""
         if was is not None:
-            found += [each for each in was.offenders if not each.endswith(_IN_AN_AREA)]
+            found += [each for each in was.offenders if _IN_AN_AREA not in each]
         unread += [before] if before else []
         new = [name for name in request.avoid_names if was is None or name not in looked_for]
         said = [f"nobody has looked for {name} on this line" for name in new]
         unread += [each for each in said if each not in before]
     if runs := _within(route, request.avoid_polygons):
-        found.append(f"{max(1.0, sum(m for _, m in runs)):.0f} m{_IN_AN_AREA}")
+        metres = max(1.0, sum(m for _, m in runs))
+        named = _names_on(route, request.avoid_polygons)
+        found.append(f"{metres:.0f} m{_IN_AN_AREA}{named}")
     made = check_13_off_avoided_ground(found, "; ".join(dict.fromkeys(unread)) or None)
     return report.model_copy(
         update={"results": sorted([*rest, made], key=lambda check: check.number)}
