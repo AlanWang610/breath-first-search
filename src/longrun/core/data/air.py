@@ -81,6 +81,11 @@ class AirHour(BaseModel):
     pm2_5: float | None = None
     pm10: float | None = None
 
+    @property
+    def empty(self) -> bool:
+        """Whether the hour is there and nothing was given for it."""
+        return self.us_aqi is None and self.pm2_5 is None and self.pm10 is None
+
 
 class AirSite(BaseModel):
     site: ForecastSite
@@ -135,18 +140,24 @@ class RouteAirQuality(BaseModel):
         nearest = min(with_hours, key=lambda s: abs(s.site.cum_dist_m - cum_dist_m))
         return nearest.at(to_utc(when, self.utc_offset_hours))
 
-    def coverage(self) -> list[CoverageEntry]:
+    def coverage(self, readings: Sequence[AirHour | None] = ()) -> list[CoverageEntry]:
+        """What the model gave for the run, whose `readings` are one a segment.
+
+        Past its last hour it answers with the hours and nothing in them, which is no answer.
+        """
         answered = sum(1 for s in self.sites if s.hours)
         if answered:
+            missing = sum(1 for reading in readings if reading is None or reading.empty)
+            said = f"{answered} of {len(self.sites)} sites, modelled (CAMS) rather than measured"
+            if missing:
+                said += f"; nothing for {missing} of {len(readings)} segments' arrival times"
+            nothing = 0 < missing == len(readings)
             return [
                 CoverageEntry(
                     source="open_meteo",
                     kind="air_quality",
-                    checked=True,
-                    reason=(
-                        f"{answered} of {len(self.sites)} sites, modelled (CAMS) "
-                        "rather than measured"
-                    ),
+                    checked=not nothing,
+                    reason=self._ended() if nothing else said,
                 )
             ]
         reasons = sorted({s.reason or "unknown" for s in self.sites})
@@ -158,6 +169,15 @@ class RouteAirQuality(BaseModel):
                 reason="; ".join(reasons) or "no site answered",
             )
         ]
+
+    def _ended(self) -> str:
+        """Why sites that answered have nothing for any hour of the run."""
+        said = "nothing for the hours of this run"
+        given = [h.time for s in self.sites for h in s.hours if not h.empty]
+        if not given or self.utc_offset_hours is None:
+            return said
+        last = max(given) + timedelta(hours=self.utc_offset_hours)
+        return f"{said}: the last hour the model gave is {last:%Y-%m-%d %H:%M} local"
 
 
 def air_args(lat: float, lon: float, day: date) -> dict[str, Any]:

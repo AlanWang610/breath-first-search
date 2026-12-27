@@ -39,6 +39,7 @@ from longrun.core.scorers.base import unavailable
 if TYPE_CHECKING:  # pragma: no cover
     from datetime import date, datetime
 
+    from longrun.core.data.air import AirHour
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.geometry import Route, Segment
 
@@ -75,6 +76,7 @@ def air_quality(
     result = ScorerResult(name=name)
     expected: list[float] = []
     observed: list[float] = []
+    readings: list[AirHour | None] = []
     sources: set[str] = set()
     areas: dict[tuple[date, str], AreaAqi] = {}
 
@@ -83,6 +85,7 @@ def air_quality(
         middle = route.points[(segment.start_idx + segment.end_idx) // 2]
         centre = segment.cum_start_m + segment.length_m / 2.0
         reading = air.at_distance(centre, when)
+        readings.append(reading)
         modelled = None if reading is None else reading.us_aqi
 
         area = by_day.get(when.date(), airnow).area_near(middle.lat, middle.lon)
@@ -144,7 +147,7 @@ def air_quality(
             confidence=1.0 if expected else 0.0,
         )
     )
-    result.coverage.extend(air.coverage())
+    result.coverage.extend(air.coverage(readings))
     result.coverage.extend(_airnow_coverage(airnow, areas, observed))
     result.coverage.append(_purpleair_coverage(purpleair))
     return result
