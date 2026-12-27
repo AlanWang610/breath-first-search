@@ -24,7 +24,7 @@ gets every short name right: the only station of the feeds with "Phoenix" in its
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from math import inf
 from typing import Any, NamedTuple
@@ -58,11 +58,12 @@ _STREET_WORD = (
 _STREET = re.compile(rf"\s+{_STREET_WORD}\b", re.I)
 _A_STREET = re.compile(rf"\w\s+{_STREET_WORD}\b", re.I)
 
-#: What a name has besides the place's own, to say that it is a station and whose.
+#: What a name has besides the place's own, to say that it is a station. Whose it is, the feeds
+#: say (`NamedStop.feed`): "caltrain" and "mbta" are what their own are loaded as.
 _OF_A_STATION = frozenset(
     "station stations sta stn terminal tc pnr transit transportation center centre central "
     "downtown town platform northbound southbound eastbound westbound inbound outbound rail bus "
-    "light metro muni bart caltrain max wes amtrak".split()
+    "light metro max wes amtrak".split()
 )
 
 #: Between the two names that one station can have.
@@ -96,6 +97,8 @@ class NamedStop(NamedTuple):
     #: The feed's own names for what calls there.
     lines: frozenset[str] = frozenset()
     modes: frozenset[str] = frozenset()
+    #: The feed it is of, as that is loaded: `mbta`.
+    feed: str = ""
 
     @classmethod
     def of(cls, row: Mapping[str, Any], key: str, station_key: str, station: str) -> NamedStop:
@@ -115,6 +118,7 @@ class NamedStop(NamedTuple):
             "" if own else station,
             listed("routes"),
             listed("modes"),
+            key.partition(":")[0].lower(),
         )
 
     @property
@@ -207,8 +211,9 @@ def places_named(
         return metres, at.lat, at.lon
 
     held: dict[object, StopPlace] = {}
-    for each in stops:
-        stop = NamedStop(*each)
+    listed = [NamedStop(*each) for each in stops]
+    besides = _OF_A_STATION | {stop.feed for stop in listed}
+    for stop in listed:
         if (how := stop.fits(wanted)) is None:
             continue
         station = stop.is_station
@@ -221,7 +226,7 @@ def places_named(
             place = held[key] = StopPlace(named, how, station, crossing or street, [])
             # A station can have two names: "Civic Center / UN Plaza" is no crossing.
             place.at_a_street = street or (crossing and bool(_A_STREET.search(named)))
-            place.is_named_so = station and _is_name_of(wanted, named)
+            place.is_named_so = station and _is_name_of(wanted, named, besides)
             place.an_airport = bool(_AIRPORT.search(named)) and not _AIRPORT.search(wanted)
         place.fit = min(place.fit, how)
         place.stops.append(stop)
@@ -254,8 +259,8 @@ def _is_street(wanted: str, name: str) -> bool:
     return any(_STREET.match(name, each.end()) for each in re.finditer(words, name, re.I))
 
 
-def _is_name_of(wanted: str, name: str) -> bool:
-    """Whether a station's name, or one of its two, is these words and says no more of the place."""
+def _is_name_of(wanted: str, name: str, besides: Set[str]) -> bool:
+    """Whether a station's name, or one of its two, is these words and only `besides` more."""
     want, parts = _words(wanted), (name, *_TWO_NAMES.split(name))
     if want == ["airport"]:
         return False  # There is one to every city, and "Metro/Airport" is a crossing.
@@ -267,7 +272,7 @@ def _is_name_of(wanted: str, name: str) -> bool:
         for at in range(len(have) - len(want) + 1):
             if have[at : at + len(want)] == want:
                 rest = [*have[:at], *have[at + len(want) :]]
-                if all(word in _OF_A_STATION for word in rest):
+                if all(word in besides for word in rest):
                     return True
     return False
 

@@ -66,6 +66,7 @@ says so. A route has dozens of the first, and each would be a request.
 1. A stop or a station whose name it is, whole or but for the words that say it is a station or whose:
    "Quincy Center", "Metro Castro Station/Downtown", "Gateway/NE 99th Ave TC". Of those, a station first.
    "Airport" is no place's own name but where it is all of it.
+   Whose station it is ("Caltrain", "MBTA") is read from what the feeds are loaded as, not listed here.
 2. A station before a stop: rail, a tram or a boat calls there, its feed gives it a `parent_station`, or
    it is called one. TriMet's bus stations have no `parent_station`, so the name has to do for those.
 3. A stop before a street corner, or a street of that name.

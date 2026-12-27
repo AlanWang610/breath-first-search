@@ -11,6 +11,7 @@ from itertools import permutations
 from typing import Any
 
 import pytest
+from shapely.geometry import Point
 
 from longrun.core.data.geocode import lookups_in, with_lookups
 from longrun.core.models.coverage import CoverageManifest
@@ -27,11 +28,17 @@ from longrun.regions.stops import (
 
 
 def _stop(
-    name: str, lat: float, lon: float, lines: str = "1", modes: str = "bus", station: str = ""
+    name: str,
+    lat: float,
+    lon: float,
+    lines: str = "1",
+    modes: str = "bus",
+    station: str = "",
+    feed: str = "",
 ) -> NamedStop:
     key = f"f:{station}" if station else ""
     listed = frozenset(lines.split(","))
-    return NamedStop(name, LatLon(lat=lat, lon=lon), key, station, listed, frozenset({modes}))
+    return NamedStop(name, LatLon(lat=lat, lon=lon), key, station, listed, frozenset({modes}), feed)
 
 
 BAY = [
@@ -47,7 +54,13 @@ BAY = [
     _stop("Fremont St & Market St", 37.7920, -122.3980, "5,6,7,38"),
     # The town's, with a bus station beside it, and light rail at a street of the name in San Jose.
     _stop(
-        "Santa Clara Caltrain", 37.3532, -121.9361, "L,X", "rail", "Santa Clara Caltrain Station"
+        "Santa Clara Caltrain",
+        37.3532,
+        -121.9361,
+        "L,X",
+        "rail",
+        "Santa Clara Caltrain Station",
+        "caltrain",
     ),
     _stop("Santa Clara Transit Center", 37.3527, -121.9366, "10,21,22,53", "bus", "SCTC"),
     _stop("Santa Clara Station", 37.3359, -121.8904, "Blue,Green", "tram"),
@@ -303,3 +316,15 @@ def test_every_stop_of_a_request_is_told(monkeypatch: pytest.MonkeyPatch) -> Non
     [corner] = asked.read_as
     assert corner.startswith("'Market St' is the name of no station here")
     assert runner_must_know(corner) and still_told([corner], [], edited=True) == [corner]
+
+
+def test_whose_a_station_is_comes_from_the_feeds() -> None:
+    """The names of those who run them are not in the program (scope 13), so any feed's will do."""
+    at = LatLon(lat=42.35, lon=-71.24)
+    known = _stop("Woodland MBTA Station", 42.333, -71.243, "D", "tram", feed="mbta")
+    loaded = [known]
+    assert doubt("Woodland", places_named("Woodland", loaded, [at])) is None
+    unknown = [each._replace(feed="") for each in loaded]
+    assert GUESSED_SAID in str(doubt("Woodland", places_named("Woodland", unknown, [at])))
+    row = {"name": "Antioch", "geometry": Point(-121.78, 38.0), "routes": "Y", "modes": "subway"}
+    assert NamedStop.of(row, "bart:ANTC", "bart:ANTC", "").feed == "bart"
