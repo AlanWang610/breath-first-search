@@ -139,7 +139,7 @@ Respected: no navigation, lodging, training plan, sharing, watch app or push to 
 | 4.4 PostGIS, Overture through DuckDB | met | rows for all six regions, 6.2 million buildings |
 | 4.4 Rasters as COGs, windowed | met | terrain and canopy staged for the six regions (ADR 0089). LIVE: every plan has heights and check 4 passes in all twelve |
 | 4.4 Region build as idempotent steps with a manifest | met | `build-region` from a bare polygon, run to the end on Columbia, Missouri |
-| 4.4 Plans as jobs with progress | met | API: two jobs at once, events as they went. Changes to one plan take turns: `test_api_turns.py` |
+| 4.4 Plans as jobs with progress | met | API: two jobs at once, events as they went. Changes to one plan take turns: `test_api_turns.py`. The command and the MCP tools wait for their plan and are no jobs. All three run one function and say the same lines: each stage, and each try as it begins. The command prints them. MCP `plan`, `repair`, `edit_plan` and `refresh_plan` send them as progress to a client that gives a token (ADR 0151, `test_mcp_progress.py`) |
 | 4.4 Results cached by tool, arguments and date | met | in `~/.longrun/cache`, with nothing to set (until 27 December only where a cache was named): the same 5 km plan in Kansas City made 39 calls and then none, two MCP calls 41 and none. An answer about today or later is asked again after 3 hours, and one is dropped after 30 days. `--cache` or `LONGRUN_CACHE_DIR` names another place, or `none`. A file that is locked, damaged or full costs the calls and not the plan (ADR 0145, `test_default_cache.py`) |
 | 4.4 The scratchpad and manifest are the stored plan | met | `plan.json`, which `refresh`, `diff`, `edit` and `export` read |
 
@@ -332,6 +332,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 10.3 Chat beside the map | met | GEST: `library`; API answered "why is segment 123 flagged" |
 | 10.3 Plan list, refresh, diff, exports | met | GEST: `library` |
 | 10.3 Region status | met | GEST: `library`; API. Ages and the graph are worked out when asked, as `longrun region-status` does. It says "not built on this machine" where the manifest is another checkout's |
+| 10.3 FastAPI over the async job runner | met | the API's writes are jobs. The CLI and the MCP server do not use the runner, as the scope has it: they run the same `planning.run_plan` and wait for it (ADR 0151) |
 | 10.3 The plan schema is the contract | met | GEST: `contract`. A write with a field nobody knows is refused (new here: a misspelled `arrive_by` was dropped) |
 
 ## 11. Testing

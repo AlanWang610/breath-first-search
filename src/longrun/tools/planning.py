@@ -9,7 +9,8 @@ writes out itself, and what belongs to the machine (`--router`, `--profile`, `--
 which is settled when the server starts.
 
 They write the plan and hand back where, with the summary a caller needs to talk about it: a
-100 km plan is megabytes of measurements, and `render_plan_sheet` reads the file.
+100 km plan is megabytes of measurements, and `render_plan_sheet` reads the file. What `log` holds
+at the end was sent as progress while it happened, to a client that asked for it (scope 4.4).
 """
 
 from __future__ import annotations
@@ -24,7 +25,14 @@ from longrun.core.models.measurement import FlagKind
 from longrun.core.models.plan import Plan
 from longrun.core.plan.attempts import tries
 from longrun.core.plan.versions import store_plan
-from longrun.tools.base import ToolSettings, ends_of, router_for, unavailable, what_helps
+from longrun.tools.base import (
+    ToolSettings,
+    ends_of,
+    reporting,
+    router_for,
+    unavailable,
+    what_helps,
+)
 
 #: In the description, because that is all of a tool's own text that a client is shown.
 _MINUTES = (
@@ -250,6 +258,7 @@ def _run(
         snapshot=settings.snapshot,
     )
     said: list[str] = []
+    report = reporting(said)
     try:
         one_vector(neutral, avoid_high_stress)
         budget = budget_for(minutes)
@@ -266,7 +275,7 @@ def _run(
                 forget=forget,
                 rounds=rounds,
                 neutral=neutral,
-                report=said.append,
+                report=report,
             )
         else:
             with runners_cache(
@@ -274,7 +283,7 @@ def _run(
             ) as cache:
                 asked = build_request(
                     fields,
-                    place=Places(where, cache, budget, said.append),
+                    place=Places(where, cache, budget, report),
                     curves=profile.pacing.value,
                 )
                 ran = run_plan(
@@ -287,7 +296,7 @@ def _run(
                     neutral=neutral,
                     avoid_high_stress=avoid_high_stress,
                     alternatives=alternatives,
-                    report=said.append,
+                    report=report,
                 )
     except (BadRequest, RoutingError, BudgetExceeded, CacheMiss, OSError) as exc:
         return {"checked": False, "reason": str(exc), "log": said}

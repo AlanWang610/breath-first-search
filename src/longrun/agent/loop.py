@@ -389,6 +389,7 @@ def plan_route(
     hold_start: bool = False,
     over: Plan | None = None,
     loose: Sequence[LooseStretch] = (),
+    report: Callable[[str], None] = lambda line: None,
 ) -> LoopOutcome:
     """Run scope 8.1 from a structured request to a plan.
 
@@ -408,6 +409,9 @@ def plan_route(
     another hour, look clear of what it said.
 
     `loose` is where `route` jumps to a stretch the runner chose, if it was a stored plan's.
+
+    `report` hears of the first pass and of each try as it begins. They are most of the minutes a
+    plan takes (scope 4.4).
     """
     pad = _fresh(
         request,
@@ -453,6 +457,7 @@ def plan_route(
         # The crew's drives are asked of the roads, whoever drew the line (ADR 0134).
         ctx.router = router
 
+    report(f"scoring {pad.route.length_m / 1000:.1f} km")
     began, held_s = ctx.budget.elapsed_s, ctx.budget.held_s
     scored = _score(
         pad, request, ctx, start_at=start_at, router=matcher, manifest=manifest, over=over
@@ -464,6 +469,7 @@ def plan_route(
         first_hard=hard_ground(scored.results, scored.segments),
         supplied=keep_line,
         stops=(stops := Stops(ctx)),
+        report=report,
     )
 
     def settle_start() -> bool:
@@ -565,6 +571,7 @@ def plan_route(
         if fits == 1:
             stretch = _owed_a_try(pad, search) or stretch
 
+        search.say(pad, stretch)
         proposals = _propose(pad, router, stretch, search, layers=ctx.layers)[:fits]
         search.tried += (tried := _tries(pad, stretch))
         if stretch.joined:
@@ -777,6 +784,19 @@ class _Search:
     start_choice: StartChoice | None = None
     #: The water and toilets off the line, and which of them were asked for.
     stops: Stops | None = None
+    #: Who is told of each try.
+    report: Callable[[str], None] = lambda line: None
+
+    def say(self, pad: Scratchpad, stretch: _Stretch) -> None:
+        """That a try begins, by the number the sheet will list it under."""
+        start, end = stretch.widest
+        way = "another way" if stretch.past is None else f"a way by {stretch.past}"
+        asked = {AVOIDED[0]: ", off ground you asked to avoid", ASKED_BY[0]: ""}
+        why = asked.get(stretch.scorer, f", for {stretch.scorer.replace('_', ' ')}")
+        self.report(
+            f"try {len(pad.attempts) + 1}: looking for {way} at km {start / 1000:.1f} to "
+            f"{end / 1000:.1f}{why}"
+        )
 
     def saw_pass(self, seconds: float) -> None:
         """Take a candidate's own time over the estimate, then the slowest seen.
@@ -2435,6 +2455,7 @@ def _off_avoided(
         tries += 1
         search.tries += 1
         [part] = stretch.spans
+        search.say(pad, stretch)
         ways = _ways_off(pad, router, stretch, search, ctx.layers)
         scored, taken, why = _taken(
             pad,
@@ -2672,6 +2693,7 @@ def _by_points(
         at = next((s for s in pad.segments if s.cum_end_m >= at_m), pad.segments[-1])
         by = named(pad.request.via, number)
         stretch = _Stretch(at.id, ASKED_BY[0], True, Tier.SAFETY, [near], by=by)
+        search.say(pad, stretch)
         ways = _ways_by(pad, router, point, places, search, ctx, within_m)
         why = NO_WAY_BY_SAID if misses(pad.route, point) else NO_WAY_NEARER_SAID
         if search.off_target and not ways:
@@ -2844,6 +2866,7 @@ def _verify_rounds(
         asked |= _places_in(pad, check, stretch)
         middle = sum(stretch.widest) / 2
         looked = search.has_tried(middle, shut=not stretch.runnable)
+        search.say(pad, stretch)
         # Off the network or across a gap, the ground is not what is wrong - the line is -
         # so nothing is closed and the router simply joins the two sides.
         ways_round = _propose(

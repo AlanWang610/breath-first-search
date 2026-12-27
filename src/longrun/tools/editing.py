@@ -16,7 +16,14 @@ from typing import Any, Literal, cast
 from longrun.core.models.geometry import Route
 from longrun.core.models.plan import Plan
 from longrun.core.plan.versions import store_plan
-from longrun.tools.base import ToolSettings, read_route, scoring_context, start_of, unavailable
+from longrun.tools.base import (
+    ToolSettings,
+    read_route,
+    reporting,
+    scoring_context,
+    start_of,
+    unavailable,
+)
 
 
 def _plan_or_route(path: str) -> Plan | Route:
@@ -310,6 +317,9 @@ def register(server: Any, settings: ToolSettings) -> None:
         asked = start_of(date or stored.request.date.isoformat(), start or "00:00")
         start_at = scored_at(
             stored, on=asked.date() if date else None, at=asked.time() if start else None
+        )
+        reporting([])(
+            f"scoring {stored.route.length_m / 1000:.1f} km again for {start_at:%Y-%m-%d %H:%M}"
         )
         with open_context(
             route=stored.route,

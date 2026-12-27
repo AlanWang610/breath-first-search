@@ -10,7 +10,8 @@ second implementation for the golden suite not to watch.
 (ADR 0016). This also avoids a failure that only appears with a real model in place: a
 tier-4 extraction calls pydantic-ai's `run_sync`, which raises inside a running event
 loop - so a tool that reached a scorer *on* the loop thread would work in every test and
-break in production.
+break in production. The tools that take minutes say how far they are from that thread
+(`base.reporting`).
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from longrun.tools import (
     routing,
     runnability,
 )
-from longrun.tools.base import ToolSettings
+from longrun.tools.base import CALL, ToolSettings
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Collection, Sequence
@@ -115,6 +116,7 @@ def build_server(settings: ToolSettings | None = None, modules: Sequence[Any] | 
                     raise ToolError(refusal)
             # A client that fills in every argument sends null for "not given".
             given = {key: value for key, value in arguments.items() if value is not None}
+            CALL.set(context)
             try:
                 return await super().call_tool(name, given, context)
             except UnexpectedToolError as exc:

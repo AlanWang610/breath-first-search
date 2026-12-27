@@ -1,6 +1,9 @@
-"""Plans run as jobs, so one execution serves the CLI, the MCP server and the web UI.
+"""Plans run as jobs, for a page that cannot wait on one request for minutes.
 
-Scope 4.4 says "plans run as async jobs with progress events" and names no mechanism.
+Scope 4.4 says "plans run as async jobs with progress events" and names no mechanism. This one is
+the API's. The CLI and the MCP server run the same `planning.run_plan` on the thread that asked,
+and hand its `report` the terminal or the client's progress token (ADR 0151).
+
 **Threads, not asyncio** (ADR 0016): `core/` is a hundred-odd files of synchronous code,
 MCP 2.x already runs a sync tool through `anyio.to_thread.run_sync`, and an async
 conversion would touch every call site to buy one.

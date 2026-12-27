@@ -1192,6 +1192,7 @@ def _run_plan(
             "custom_model": model,
             "drawn_with": drawn if route is None else None,
             "sites": sites if sites is not None else call_sites_from_env(budget),
+            "report": report,
         }
         try:
             outcome = plan_route(
