@@ -27,7 +27,7 @@ or `customers` opens the gate whatever else is on it.
 | Answer | When | What follows |
 |---|---|---|
 | shut | `foot=no` or `private`; `locked=yes`, `access=private` or `no` on a gate where only footways meet that do not say they are open on foot | a hard flag, check 5 fails, a warning first of all, a `gate` waypoint |
-| in doubt | the same on a lift gate, swing gate, bollard, cycle barrier, chain or block; `access` or a lock on a road, a track or a cycleway, or where a way through is `foot=yes`, `designated` or `permissive`; `permit` and the like; locked with `access=yes` | a warning with the kilometre and the tags. Check 5 is skipped, undecided. Nothing is moved |
+| in doubt | the same on a lift gate, swing gate, bollard, cycle barrier, chain or block; `access` or a lock on a road, a track or a cycleway, or where a way through is open by `foot`, or by `access` where it has no `foot`, in the words that open a gate; `permit` and the like; locked with `access=yes` | a warning with the kilometre and the tags. Check 5 is skipped, undecided. Nothing is moved |
 | the runner's own | shut, and the only way out of where the run begins or ends | a warning. Check 5 passes |
 
 **A lock is not enough where the map says walkers use the way.** It was at first, and the review of this found

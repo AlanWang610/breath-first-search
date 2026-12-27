@@ -310,7 +310,9 @@ def _gates(route: Route, segments: list[Segment], ctx: ScorerContext, result: Sc
             PlanWaypoint(
                 position=gate.place,
                 kind="gate",
-                label=gate.name or ("shut gate" if gate.verdict == "shut" else "gate, may be shut"),
+                label=(gate.name or "shut gate")
+                if gate.verdict == "shut"
+                else f"{gate.name or 'gate'}, may be shut",
                 cum_dist_m=gate.at_m,
                 scorer=name,
                 offset_m=0.0,
