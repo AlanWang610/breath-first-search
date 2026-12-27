@@ -24,7 +24,7 @@ from longrun.core.models.geometry import Segment
 from longrun.core.models.measurement import Flag, FlagKind, Tier
 from longrun.core.models.plan import TAKEN_SAID, Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
-from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short, tries, why_stopped
+from longrun.core.plan.attempts import CUT_SHORT_SAID, NOTHING_SAID, cut_short, tries, why_stopped
 from longrun.core.plan.by_water import is_gap, no_stop_said, of_a_gap, tried_for
 from longrun.core.plan.constraints import overruns_min, said_of, start_of
 from longrun.core.plan.lengths import a_way_round_clears
@@ -558,8 +558,7 @@ _OUTCOMES = {
     "kept": "kept the line; no alternative scored better",
     "too_long": "kept the line; the better way round adds more than it is worth",
     "off_target": "kept the line; every way round takes the run off the distance asked for",
-    "no_alternative": "kept the line; the router had no other",
-}
+} | {why: f"kept the line; {said}" for why, said in NOTHING_SAID.items()}
 
 
 def _tried_section(plan: Plan) -> list[str]:
@@ -1622,7 +1621,11 @@ def _logistics_section(plan: Plan) -> list[str]:
         before_it = "row above" if thinned else "meet point before"
         out += ["", f"Drive is from the {before_it}, with no traffic."]
     if undriven:
-        which = "No drive time where there is a dash" if driven else "No drive times"
+        which = (
+            "No drive time where there is a dash below the first row"
+            if driven
+            else "No drive times"
+        )
         out += ["", f"{which}: {no_drives(crew) or 'this plan did not record why'}."]
     out.append("")
     return out

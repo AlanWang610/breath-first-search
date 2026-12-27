@@ -369,7 +369,7 @@ def test_a_recording_with_no_answer_keeps_its_line_and_a_runners_own_cache_says_
     kept: dict[str, Any] = {"start_at": START, "route": _street(), "router": _Unrecorded()}
     plan = plan_route(request, _ctx(tmp_path), keep_line=True, **kept).plan
     assert plan is not None and [a.outcome for a in plan.attempts] == ["no_alternative"]
-    assert "the router had none" in " ".join(plan.warnings)
+    assert "the router had no other" in " ".join(plan.warnings)
 
     with pytest.raises(CacheMiss):
         plan_route(request, _ctx(tmp_path, made_on=START.date()), keep_line=True, **kept)

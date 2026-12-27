@@ -95,6 +95,17 @@ def alternative(
     )
 
 
+#: Why a try has no other line to show.
+type Nothing = Literal["no_alternative", "not_scored", "fails_check", "less_known"]
+
+NOTHING_SAID: dict[str, str] = {
+    "no_alternative": "the router had no other",
+    "not_scored": "there was a way round, and the plan ran out before it was scored",
+    "fails_check": "each way round that was looked at fails a check that this line passes",
+    "less_known": "less is known of the way round: what answered for this line did not for it",
+}
+
+
 def attempt(
     *,
     round: int,
@@ -109,6 +120,7 @@ def attempt(
     weighed: Mapping[str, Candidate] | None = None,
     left_for: Mapping[str, LeftFor] | None = None,
     past: str | None = None,
+    nothing: Nothing = "no_alternative",
 ) -> Attempt:
     """One round's record, measured along the line that was kept.
 
@@ -117,7 +129,8 @@ def attempt(
     `why` is the scorer and code where no flag says. `aside` is which of `passed_over`, by
     label, were left for their length or for the distance asked for, `weighed` what arbitration
     compared, and `left_for` why a line was left where the scorers do not say it. `past` is the
-    stop the ways go by, where they were for a gap in water or toilets.
+    stop the ways go by, where they were for a gap in water or toilets. `nothing` is why there is
+    no option to show, where that is not for want of a way.
     """
     aside = aside or {}
     options: list[Alternative] = []
@@ -128,9 +141,9 @@ def attempt(
         if option is not None:
             options.append(option)
     # A router that hands back the line it was asked to improve on has offered nothing.
-    outcome: Literal["rerouted", "kept", "too_long", "off_target", "no_alternative"]
+    outcome: Literal["rerouted", "kept", "too_long", "off_target"] | Nothing
     if not options:
-        outcome = "no_alternative"
+        outcome = nothing
     elif any(option.aside == "length" for option in options):
         outcome = "too_long"
     else:

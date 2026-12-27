@@ -30,6 +30,7 @@ from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.geometry import LatLon, Route
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
 from longrun.core.models.plan import TOO_SMALL_TO_SAY, Attempt
+from longrun.core.plan.attempts import NOTHING_SAID
 from longrun.core.plan.by_point import drawn_by
 from longrun.core.routing.avoid import drawn_ground
 from longrun.core.scorers.resupply_schedule import (
@@ -386,7 +387,7 @@ def _came_of(attempt: Attempt) -> str:
         return no_stop_said(attempt)
     by = f"by {attempt.past}" if attempt.past else "one way"
     if not attempt.options:
-        return f"{by}, the router had none"
+        return f"{by}: {NOTHING_SAID.get(attempt.outcome, NOTHING_SAID['no_alternative'])}"
     option = attempt.options[0]
     return f"{by} the run is {option.length_delta_m:+.0f} m and {option.difference}"
 

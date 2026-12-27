@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -61,6 +61,7 @@ from longrun.core.plan.attempts import (
     NO_TIME_SAID,
     Aside,
     LeftFor,
+    Nothing,
     Scored,
     attempt,
     carried,
@@ -1971,6 +1972,8 @@ def _arbitrate(
     #: Those with something to be said for them.
     gaining: set[str] = set()
     overlong: list[Scored] = []
+    #: Why ways there were are not among those to show.
+    unseen: set[Nothing] = set()
     #: Every way that was scored and could be taken, for what is said of it.
     weighed = {"original": field[0]}
     aside: dict[str, Aside] = {}
@@ -2005,11 +2008,13 @@ def _arbitrate(
             search.saw_cut(ctx.budget.elapsed_s - began)
         # Scope 7.9: a line that fails a check this one passes is not an improvement.
         if pass_result is None:
+            unseen.add("not_scored")
             if search.spent is not None:
                 break  # The next way would want the same answers.
             continue
         opens = _opens(pad, pass_result)
         if _newly_failed(pass_result, before, weighed=stretch.runnable and not opens):
+            unseen.add("fails_check")
             continue
         entry = lined_up(
             label, pass_result.results, pass_result.segments, pass_result.route, field[0]
@@ -2023,6 +2028,7 @@ def _arbitrate(
         # And one that a scorer got no answer for only *looks* clean.
         silent, doubts = _silent(scored, pass_result, opens=opens)
         if silent:
+            unseen.add("less_known")
             if better:
                 unchecked.update(dict.fromkeys(silent))
             continue
@@ -2071,6 +2077,7 @@ def _arbitrate(
                 tier=stretch.tier,
                 aside=aside,
                 weighed=weighed,
+                nothing=_first_of(unseen),
             )
         )
         return None, scored
@@ -2208,6 +2215,12 @@ def _score_in_time(
     del manifest.degradation[noted:]
     ctx.budget.note(otherwise)
     return None
+
+
+def _first_of(unseen: Collection[Nothing]) -> Nothing:
+    """The one to say where ways were left for more than one: what more time could change first."""
+    order: tuple[Nothing, ...] = ("not_scored", "less_known", "fails_check")
+    return next((why for why in order if why in unseen), "no_alternative")
 
 
 def _failed_checks(scored: ScoredRoute) -> frozenset[int]:
@@ -2970,6 +2983,7 @@ def _verify_rounds(
         doubts: list[str] = []
         taken_is_lesser = False
         mending: dict[str, LeftFor] = {}
+        unscored = False
         for index, proposal in enumerate(ways_round):
             label = f"alternative {index + 1}"
             tried = _score_in_time(
@@ -2987,6 +3001,7 @@ def _verify_rounds(
                 search=search,
             )
             if tried is None:
+                unscored = True
                 if search.spent is not None:
                     break
                 continue
@@ -3074,7 +3089,11 @@ def _verify_rounds(
             _settle(pad, search, proposal, f"round {pad.round}: check {number} failed here")
         else:
             # Nothing new about ground the rounds have an attempt for is not a second one.
-            made = record(kept=line, passed_over=[*passed, *dropped])
+            made = record(
+                kept=line,
+                passed_over=[*passed, *dropped],
+                nothing="not_scored" if unscored else "no_alternative",
+            )
             if made.options or not (looked or search.spent):
                 pad.attempts.append(made)
     return scored

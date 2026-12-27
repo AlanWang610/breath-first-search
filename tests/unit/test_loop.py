@@ -1661,9 +1661,38 @@ def test_no_more_ways_are_scored_once_the_outside_calls_have_run_out(tmp_path: P
             _request(), _ctx(tmp_path), start_at=START, route=_route(), router=StubRouter()
         ).plan
     assert plan is not None and len(scored_for_nothing) == 1
+    # There was a way, so not "the router had no other".
+    assert [each.outcome for each in plan.attempts] == ["not_scored"]
+    said = "kept the line; there was a way round, and the plan ran out before it was scored"
+    assert said in render_markdown(plan)
     assert any(
         line.startswith("stopped improving") and "external API budget exhausted (200 calls)" in line
         for line in plan.manifest.degradation
+    )
+
+
+def test_ways_that_all_fail_a_check_are_not_said_to_be_missing(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from longrun.core.models.verification import CheckResult, VerifyReport
+
+    def fake(route: Route, *args: Any, **kwargs: Any) -> ScoredRoute:
+        line = _scored(route, [])
+        on = [_on_the_street(route, segment) for segment in line.segments]
+        check = CheckResult(
+            number=3, name="no_gaps", status="passed" if all(on) else "failed", segment_ids=[]
+        )
+        made = _scored(route, [_flag("s00002")] if all(on) else [])
+        return replace(made, verify=VerifyReport(results=[check]))
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(loop, "score_once", fake)
+        plan = plan_route(
+            _request(), _ctx(tmp_path), start_at=START, route=_route(), router=StubRouter()
+        ).plan
+    assert plan is not None and [a.outcome for a in plan.attempts] == ["fails_check"]
+    assert "each way round that was looked at fails a check that this line passes" in (
+        render_markdown(plan)
     )
 
 

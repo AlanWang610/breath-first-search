@@ -716,7 +716,10 @@ def test_a_table_says_why_a_drive_is_missing_and_not_where_none_is() -> None:
     _, lons = _three_car_parks()
     assert "No drive time" not in _table(_crew_with(_Drives()), _route())
     some = _table(_crew_with(_Drives(unreachable=lons[2])), _route())
-    assert "| Drive |" in some and "No drive time where there is a dash: a drive was found" in some
+    assert (
+        "| Drive |" in some
+        and "No drive time where there is a dash below the first row: a drive was found" in some
+    )
     down = _table(_crew_with(_Drives(error=RouterUnavailable("no GraphHopper here"))), _route())
     assert "No drive times: " in down and "no GraphHopper here" in down
     assert "No drive times: no router" in _table(_crew_with(None), _route())
