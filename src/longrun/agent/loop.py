@@ -140,7 +140,12 @@ from longrun.core.plan.warnings import (
 )
 from longrun.core.routing.avoid import closed_streets, loosened
 from longrun.core.routing.base import NoRouteError, RoutingError
-from longrun.core.routing.detour import DETOUR_MARGIN_M, detour_area, index_at_distance
+from longrun.core.routing.detour import (
+    DETOUR_MARGIN_M,
+    detour_area,
+    gate_area,
+    index_at_distance,
+)
 from longrun.core.routing.hills import CheckedHills
 from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 from longrun.core.routing.street_block import RUN_M
@@ -1432,6 +1437,9 @@ def _propose(
     closing a motorway closes the streets beside it and every way across: in Phoenix that left
     none. Where the map and the graph differ, the closed area is asked for after.
 
+    A shut gate is asked round with the gate closed and nothing else, because the router goes
+    through one where ways meet, and the public way past it is a few metres off (ADR 0150).
+
     A gap in water or toilets closes nothing: the pins either side of where the line comes nearest
     the stop are joined by way of it, near by and from further off, and the shorter comes first. By
     several stops it is one line with the shorter piece for each, and the ground between them stays.
@@ -1442,13 +1450,13 @@ def _propose(
     search.off_target = []
     more_of_it = _runs_further_along(pad, layers)
 
-    def ask(span: _Span, area: dict[str, Any] | None) -> None:
+    def ask(span: _Span, *closed: dict[str, Any]) -> None:
         pins = _pins(pad, span)
         if pins is None:
             return
         a, b, *_ = pins
         between = route.model_copy(update={"points": _rebased(route.points[a : b + 1])})
-        areas = [*pad.policy.avoid_polygons, *([] if area is None else [area])]
+        areas = [*pad.policy.avoid_polygons, *closed]
         paths = router.alternatives(
             between,
             None,
@@ -1526,9 +1534,11 @@ def _propose(
             out.sort(key=lambda each: each.route.length_m)
         if prohibited or stretch.scorer == "legality":
             for span in stretch.spans:
-                ask(span, None)
+                ask(span)
+                if gates := _shut_gates(pad, span):
+                    ask(span, *gates)
         for span in () if stretch.stops else stretch.spans:
-            ask(span, detour_area(route, span.start_m, span.end_m) if avoid else None)
+            ask(span, *([detour_area(route, span.start_m, span.end_m)] if avoid else []))
         roomy = any(not _too_long(pad, search, each.route.length_m) for each in out)
         if avoid and stretch.hard and stretch.runnable and stretch.tier is Tier.SAFETY:
             if not roomy:
@@ -1545,6 +1555,18 @@ def _propose(
     search.off_target = sorted(search.off_target, key=lambda way: _miss_m(pad, way))
     del search.off_target[CANDIDATES_PER_ROUND:]
     return out[:CANDIDATES_PER_ROUND]
+
+
+def _shut_gates(pad: Scratchpad, span: _Span) -> list[dict[str, Any]]:
+    """An area for each shut gate the line goes through in a span."""
+    gates = [
+        place.position
+        for result in pad.results
+        if result.name == "legality"
+        for place in result.waypoints
+        if place.kind == "gate" and span.start_m <= place.cum_dist_m <= span.end_m
+    ]
+    return [gate_area(at, f"gate_{number}") for number, at in enumerate(gates)]
 
 
 def _too_long(pad: Scratchpad, search: _Search, length_m: float) -> bool:

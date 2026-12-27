@@ -15,6 +15,7 @@ from shapely.geometry import LineString, Point
 from tests.unit.test_scorers import _close_caches, _codes, _ctx, _write
 from tests.unit.test_stops_met import at, line
 
+from longrun.agent.loop import plan_route
 from longrun.core.geo.gpx import normalize
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.geometry import Route, Segment
@@ -262,6 +263,66 @@ def test_a_gate_with_an_open_way_beside_it_is_nobodys_own(tmp_path: Path) -> Non
     ground.way(STREET, (0, 40), (100, 40), (900, 40), highway="residential")
     ground.gate(0, 80, locked="yes")
     assert _codes(ground.legality()[0]) == ["gate_locked"]
+
+
+# --- the way past ------------------------------------------------------------------
+
+
+class _Junction:
+    """A router that goes through the gate as if it were not there, and has a way past it that
+    is ten metres off: closing sixty about the gate closes both."""
+
+    name = "stub"
+
+    def __init__(self) -> None:
+        self.closed: list[list[str]] = []
+
+    def alternatives(self, gpx: Route, around: Any = None, k: int = 3, **kw: Any) -> list[Route]:
+        areas = [str(each["id"]) for each in kw["avoid_polygons"]]
+        self.closed.append(areas)
+        if any(each.startswith("detour") for each in areas):
+            return []
+        off = 10.0 if any(each.startswith("gate") for each in areas) else 0.0
+        ends = {0, len(gpx.points) - 1}
+        shift = at(off, 0)[0] - at(0, 0)[0]
+        points = [
+            (p.lat, p.lon + (0.0 if i in ends else shift), None) for i, p in enumerate(gpx.points)
+        ]
+        return [Route(id=f"alt-{len(self.closed)}", points=normalize(points))]
+
+    def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
+        return track, [None] * len(track.points)
+
+
+def _repaired(ground: Ground, router: _Junction) -> Any:
+    route, _ = ground.run()
+    request = PlanRequest(mode="repair", date=START.date(), start_time=START.time())
+    return plan_route(request, ground.written(), start_at=START, route=route, router=router)
+
+
+def test_a_reroute_finds_the_public_way_past_a_gate(ground: Ground) -> None:
+    ground.way(BEYOND, (0, 0), *[(10, y) for y in range(0, 1001, 20)], (0, 1000))
+    ground.gate(0, 500, locked="yes")
+    router = _Junction()
+    plan = _repaired(ground, router).plan
+
+    assert ["gate_0"] in router.closed
+    assert not plan.result("legality").flags
+    assert plan.verify.results[4].status == "passed"
+
+
+def test_a_run_from_behind_its_own_gate_is_left_as_it_is_and_fails_nothing(tmp_path: Path) -> None:
+    ground = Ground(tmp_path)
+    ground.way(PATH, *[(0, y) for y in range(0, 1001, 20)])
+    ground.way(STREET, (0, 100), (900, 100), highway="residential")
+    ground.gate(0, 80, locked="yes")
+    router = _Junction()
+    plan = _repaired(ground, router).plan
+
+    assert plan.route.length_m == pytest.approx(1000, abs=1)
+    assert plan.verify.results[4].status == "passed"
+    assert not any(each for each in router.closed if each[0].startswith("gate"))
+    assert any("starts behind a gate" in each for each in plan.warnings)
 
 
 # --- the clock ---------------------------------------------------------------------
