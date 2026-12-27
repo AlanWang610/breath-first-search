@@ -1,7 +1,7 @@
 # 0152 — A start is judged by what is shut when the runner gets there
 
 Status: **accepted**, 2026-12-27. Follows [ADR 0013](0013-closures-may-hard-fail.md),
-[ADR 0042](0042-a-tide-conflict-is-soft-and-safety-tier.md), [ADR 0069](0069-the-planner-takes-an-hour-from-the-window.md)
+[ADR 0042](0042-a-tide-conflict-is-soft-and-safety-tier.md), [ADR 0069](0069-the-planner-takes-an-hour-from-the-window-and-says-why.md)
 and [ADR 0150](0150-a-gate-is-read-where-the-line-goes-through-it.md). Scope 7.6, 7.7, 8.1 step 7, 8.3, 8.4.
 
 ## Context
@@ -50,6 +50,9 @@ sweep's, which looks at the starts in its table and, to the minute, at the one t
 is through before it shuts, each judged like the rest. Whether the runner may take it is asked where the request is known
 (`core/plan/opening.py`): a start outside the window or past a limit is said to be that, and not offered. No start is moved
 that the runner named.
+
+**The hours on a flag are for saying when it opens, and not for softening it.** A weather warning kept from an earlier pass
+is hard or soft by the hours it holds; a closure kept from one stays what it was (ADR 0092), hours or not.
 
 **Nobody is asked again.** What an agency, a feed or a gauge said, or that it said nothing, is held for the pass.
 Where each closure lies does not move with the clock, and is worked out once.
