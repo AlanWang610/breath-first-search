@@ -6,7 +6,8 @@ apart because only one of them needs a cache.
 **Metering.** `grep Budget core/routing/` returned nothing before M5.4: no router call had
 ever been charged to a budget, so scope 6.4's 200-call cap counted forecasts and adapters
 and not the calls scope 8.1 step 6 makes most of - up to five rounds of them. That is one
-line, inside the producer, so a replay costs nothing.
+line, inside the producer, so a replay costs nothing. A router on this machine is no external
+service, and has a cap of its own (ADR 0154).
 
 **Replay.** Without it no golden can exercise the loop, because the loop's whole subject is
 what comes back from an alternative. `LONGRUN_OFFLINE=1` then makes a missing recording a
@@ -187,6 +188,8 @@ class CachedRouter:
         #: which is honest and still distinct from any pinned value - and the same for every
         #: city's router, so an unpinned answer is reused by this router and by no other.
         self.graph = graph
+        #: Whether the router is on this machine, and so is not charged as an outside service.
+        self.here: bool = getattr(inner, "here", False)
         self._asked: set[str] = set()
         #: Set when an unpinned router did not answer and a recording stood in for it.
         self._down = False
@@ -378,12 +381,19 @@ class CachedRouter:
         rebuilt with slopes would otherwise be remembered as one without."""
 
         def producer() -> Any:
-            self.budget.spend_api_call()
+            self._spend()
             return sorted(self.inner.encoded_values())
 
         return frozenset(self._fetch(INFO_TOOL, {"graph": self.graph}, producer))
 
     # -- the one door ----------------------------------------------------------
+
+    def _spend(self) -> None:
+        """One request, from the pool that is this router's (ADR 0154)."""
+        if self.here:
+            self.budget.spend_router_call()
+        else:
+            self.budget.spend_api_call()
 
     def _charge(self, wait_s: float = TIMEOUT_S, *, least_s: float = LEAST_WAIT_S) -> None:
         """One request spent, and given no longer to answer than the plan has left.
@@ -392,11 +402,11 @@ class CachedRouter:
         asked for when the plan is already written: a repair of a line that ran into the bay
         waited thirty seconds for its way ids and thirty more for its turns.
         """
-        self.budget.spend_api_call()
+        self._spend()
         if hasattr(self.inner, "timeout_s"):
             self.inner.timeout_s = min(wait_s, max(least_s, self.budget.time_left_s))
         if hasattr(self.inner, "spend_again"):
-            self.inner.spend_again = self.budget.spend_api_call
+            self.inner.spend_again = self._spend
 
     def inner_paths(
         self, body: dict[str, Any], waypoints: list[LatLon], wait_s: float = TIMEOUT_S

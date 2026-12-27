@@ -185,6 +185,7 @@ class Result:
     km: float | None = None
     rounds: int | None = None
     api_calls: int | None = None
+    router_calls: int | None = None
     flags: int | None = None
     hard_flags: int | None = None
     verify: dict[str, str] = field(default_factory=dict)
@@ -255,6 +256,7 @@ def _read_plan(result: Result, plan_path: Path, out: Path) -> None:
     result.km = round(plan["route"]["points"][-1]["cum_dist_m"] / 1000, 2)
     result.rounds = sum(each["outcome"] == "rerouted" for each in plan.get("attempts") or [])
     result.api_calls = manifest["api_calls_used"]
+    result.router_calls = manifest["router_calls_used"]
     result.flags = len(plan["residual_flags"])
     result.hard_flags = sum(flag["kind"] == int(FlagKind.HARD) for flag in plan["residual_flags"])
     result.degradation = [str(each) for each in manifest["degradation"]]
@@ -328,7 +330,8 @@ def show(result: Result) -> str:
         f"{result.name}: {result.wall_s} s wall, {result.cpu_s} s CPU, {result.peak_mb} MB peak, "
         f"load {result.load_before} to {result.load_after}, exit {result.exit_code}",
         f"  {result.km} km (asked {result.asked_km}), {result.rounds} rounds that moved the line, "
-        f"{result.api_calls} external calls, {result.flags} flags ({result.hard_flags} hard)",
+        f"{result.api_calls} external calls, {result.router_calls} to the router here, "
+        f"{result.flags} flags ({result.hard_flags} hard)",
         f"  slowest: {result.slowest}",
         f"  not passed: {result.verify or 'none'}",
         f"  files: {result.exports_km}",

@@ -1997,6 +1997,7 @@ def _arbitrate(
             original=pad.route,
             enough=enough,
             later_s=search.later_s,
+            search=search,
         )
         if pass_result is None or not pass_result.cut:
             took.append(ctx.budget.elapsed_s - began)
@@ -2004,6 +2005,8 @@ def _arbitrate(
             search.saw_cut(ctx.budget.elapsed_s - began)
         # Scope 7.9: a line that fails a check this one passes is not an improvement.
         if pass_result is None:
+            if search.spent is not None:
+                break  # The next way would want the same answers.
             continue
         opens = _opens(pad, pass_result)
         if _newly_failed(pass_result, before, weighed=stretch.runnable and not opens):
@@ -2161,6 +2164,7 @@ def _score_in_time(
     otherwise: str = "the last detour tried was set aside: the plan ran out before it was scored",
     enough: Callable[[ScoredRoute], bool] | None = None,
     later_s: float = 0.0,
+    search: _Search | None = None,
 ) -> ScoredRoute | None:
     """One more scoring - a detour's, or this line's at another hour - or `None` when time or
     calls ran out before it was finished. `otherwise` is then what the sheet says.
@@ -2172,6 +2176,7 @@ def _score_in_time(
     `original` is what lets check 10 mean anything for a detour: a candidate is a proposal to
     move the line, and a lock says which parts of it may not move. `enough` is `score_once`'s.
     With `later_s` the `LATE` scorers wait for the line that is kept, and that is kept for them.
+    `search` is over where the calls are what ran out.
     """
     noted = len(manifest.degradation)
     ctx.budget.reserve_s = WRITE_UP_S + later_s
@@ -2192,11 +2197,12 @@ def _score_in_time(
         )
         if enough is not None and scored.cut:
             return scored
-        spent = ctx.budget.decided(
-            "spent", ctx.budget.time_left_s <= 0 or not ctx.budget.api_calls_left
-        )
+        # `True` for the clock, or which calls there are none left of.
+        spent = ctx.budget.decided("spent", ctx.budget.time_left_s <= 0 or ctx.budget.calls_spent)
         if not (spent and unanswered(standing, scored)):
             return scored
+        if isinstance(spent, str) and search is not None:
+            search.spent = spent
     finally:
         ctx.budget.reserve_s = 0.0
     del manifest.degradation[noted:]
@@ -2567,9 +2573,16 @@ def _taken(
             original=pad.route,
             enough=enough,
             later_s=search.later_s,
+            search=search,
         )
         if made is None:
-            why = f"a {way} was found, and there was no time left to score it"
+            why = f"a {way} was found, and " + (
+                "there was no time left to score it"
+                if search.spent is None
+                else f"it could not be scored: {search.spent}"
+            )
+            if search.spent is not None:
+                break
             continue
         entry = score_candidate(label, made.results, made.segments, made.route.length_m).model_copy(
             update={"drawn": line_digest(made.route)}
@@ -2971,8 +2984,11 @@ def _verify_rounds(
                 original=pad.route,
                 enough=enough,
                 later_s=search.later_s,
+                search=search,
             )
             if tried is None:
+                if search.spent is not None:
+                    break
                 continue
             entry = score_candidate(
                 label,

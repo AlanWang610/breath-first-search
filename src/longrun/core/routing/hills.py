@@ -30,8 +30,9 @@ if TYPE_CHECKING:  # pragma: no cover
 SAME_M = 1.0
 
 #: What a caller looks for on a router before it asks. A wrapper that hid one would leave the
-#: turns or the crew's driving times off the sheet, and call the router unable.
-NOT_EVERY_ROUTER_CAN = ("match_cues", "drive_legs", "walks_m", "encoded_values")
+#: turns or the crew's driving times off the sheet, and call the router unable. `here` is where it
+#: is, which says what its calls are charged to.
+NOT_EVERY_ROUTER_CAN = ("match_cues", "drive_legs", "walks_m", "encoded_values", "here")
 
 
 class CheckedHills:

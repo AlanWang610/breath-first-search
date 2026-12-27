@@ -1024,6 +1024,34 @@ def test_a_runner_who_will_wait_gets_a_longer_search_by_every_door(
     for name, fields in {
         "plan": {"start": FERRY, "end": PARK, "rounds": 0},
         "repair": {"gpx_path": str(_gpx(tmp_path)), "score_only": True},
+def test_a_router_on_this_machine_does_not_spend_the_outside_calls(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An 80 km loop of Boston used all 200 at a clock of 82 s, 89 of them on the router beside it,
+    and tried one stretch (ADR 0154)."""
+    from longrun.core.models.context import Budget
+
+    _flag_the_middle(monkeypatch)
+    _capped(monkeypatch, 1)
+    monkeypatch.setattr(Engine, "here", True, raising=False)
+    plan, _ = _plan(tmp_path, *STREET)
+    assert plan is not None and plan.attempts, "it was looked at"
+    asked, manifest = len(Engine.asked), plan.manifest
+    assert manifest.api_calls_used <= 1 < asked <= manifest.router_calls_used
+    assert manifest.caps["router_calls"] == 1000
+    said = f"external API call(s), {manifest.router_calls_used} of 1000 to this machine's router, "
+    assert said in (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    assert not [n for n in manifest.degradation if n.startswith("stopped improving")]
+
+    monkeypatch.setattr(
+        "longrun.planning.Budget", lambda **kw: Budget(**{**kw, "router_calls_max": 1})
+    )
+    plan, _ = _plan(tmp_path, *STREET, "--cache", "none")
+    assert plan is not None and plan.route.length_m > 5_000
+    sheet = (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    assert "0 rerouted: budget for this machine's router exhausted (1 calls)" in sheet
+
+
     }.items():
         made = tools[name](**fields, date=DAY, out_dir=str(tmp_path / name), minutes=10)
         kept = Path(made["plan_path"]).read_text(encoding="utf-8")
@@ -1032,7 +1060,9 @@ def test_a_runner_who_will_wait_gets_a_longer_search_by_every_door(
     submission = PlanSubmission(start=FERRY, end=PARK, date=date(2026, 3, 15), rounds=0, minutes=6)
     _run_plan(submission, tmp_path / "plans", lambda *message: None)
     (stored,) = (tmp_path / "plans").glob("*/plan.json")
-    assert _caps(Plan.model_validate_json(stored.read_text(encoding="utf-8"))) == (360.0, 400)
+    kept_plan = Plan.model_validate_json(stored.read_text(encoding="utf-8"))
+    assert _caps(kept_plan) == (360.0, 400)
+    assert kept_plan.manifest.caps["router_calls"] == 2000
 
 
 @pytest.mark.parametrize("minutes", ["0.5", "0", "-3", "11", "nan", "inf"])

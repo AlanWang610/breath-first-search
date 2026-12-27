@@ -186,7 +186,8 @@ def stopped_improving(attempts: Sequence[Attempt], why: str) -> str:
 def longer(budget: Budget, *, on_page: str | None) -> str:
     """How a runner who would wait gives the search longer, for the end of the note above.
 
-    More time brings more outside calls with it, so it is the same answer where those ran out.
+    More time brings more calls with it, outside and to this machine's router, so it is the same
+    answer where either ran out.
     `on_page` is where the page asks for it, as it names it. It does not for a line drawn between
     two ends and then repaired: that is done from a shell or a chat client alone.
     """

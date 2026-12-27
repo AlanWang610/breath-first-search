@@ -591,7 +591,8 @@ def freeze_cassette(
     )
     for line in [*(adapters or []), *(routes or [])]:
         typer.echo(f"  {line}")
-    typer.echo(f"wrote {out}: {recorded} key(s), {ctx.budget.api_calls_used} API call(s)")
+    asked = ctx.budget.api_calls_used + ctx.budget.router_calls_used
+    typer.echo(f"wrote {out}: {recorded} key(s), {asked} API call(s)")
     if not forecast.answered and not air.answered:
         typer.echo("error: nothing was recorded", err=True)
         raise typer.Exit(code=1)

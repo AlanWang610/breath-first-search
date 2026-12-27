@@ -93,6 +93,9 @@ class Manifest(BaseModel):
     snapshot: SnapshotPins = SnapshotPins()
     tool_calls: list[ToolCall] = Field(default_factory=list)
     api_calls_used: int = 0
+    #: Requests to a router on this machine, which no outside service answered (ADR 0154). A plan
+    #: stored before that counted them above, and has no cap for them in `caps`.
+    router_calls_used: int = 0
     imagery_tiles_used: int = 0
     #: Scope 6.4 names no model budget - the scope defines no token cost anywhere - but a
     #: plan that cannot say what it spent on a model is the scope 3.6 failure in a new

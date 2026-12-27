@@ -77,7 +77,16 @@ class DeadlineExceeded(BudgetExceeded):
 
 
 #: What a budget holds, beside its counts, that is about the line being scored.
-_OF_ONE_LINE = frozenset({"held_s", "reserve_s", "reserve_calls", "hung_until_s", "started_at"})
+_OF_ONE_LINE = frozenset(
+    {
+        "held_s",
+        "reserve_s",
+        "reserve_calls",
+        "reserve_router_calls",
+        "hung_until_s",
+        "started_at",
+    }
+)
 
 
 @dataclass
@@ -96,6 +105,10 @@ class Budget:
     #: replaced a `deadline: datetime` in M5.2 that nothing called and nothing could.
     latency_budget_s: float | None = None
     api_calls_max: int = 200
+    #: Requests to a router on this machine, which is no outside service (ADR 0154). Its own pool,
+    #: so that shaping a long loop does not take the weather's calls nor a feed the detours'. A
+    #: hard cap all the same, set where the plan's clock is what ends a search of 100 km.
+    router_calls_max: int = 1000
     imagery_tiles_max: int = 10
     #: Windowed COG reads over `/vsicurl/`. Metered separately from API calls because
     #: they are a different kind of cost - content-addressed, immutable, and cached by
@@ -133,6 +146,7 @@ class Budget:
     #: counted here because it is of one line and the registry may answer for several.
     fetches_used: dict[str, int] = field(default_factory=dict)
     api_calls_used: int = 0
+    router_calls_used: int = 0
     imagery_tiles_used: int = 0
     raster_windows_used: int = 0
     model_calls_used: int = 0
@@ -149,8 +163,9 @@ class Budget:
     #: then loses a detour, and running out later loses the deadline (ADR 0090).
     reserve_s: float = 0.0
     #: Calls kept back for the turns, which are asked for last and are what the runner steers by.
-    #: Nothing else may spend them (ADR 0114).
+    #: Nothing else may spend them (ADR 0114). Of the pool the router that draws them is charged to.
     reserve_calls: int = 0
+    reserve_router_calls: int = 0
     #: Where this plan has already asked each provider, so a line that moves 200 m does not
     #: ask again for the weather 200 m away. `forecast.sites_for` owns it.
     asked_at: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
@@ -219,8 +234,34 @@ class Budget:
 
     def spend_api_call(self, n: int = 1) -> None:
         if n > self.api_calls_left:
-            raise BudgetExceeded(f"external API budget exhausted ({self.api_calls_max} calls)")
+            raise BudgetExceeded(self._api_spent)
         self.api_calls_used += n
+
+    @property
+    def router_calls_left(self) -> int:
+        """`api_calls_left`, of the router on this machine."""
+        return max(0, self.router_calls_max - self.reserve_router_calls - self.router_calls_used)
+
+    def spend_router_call(self, n: int = 1) -> None:
+        """Charge a request to the router on this machine (ADR 0154)."""
+        if n > self.router_calls_left:
+            raise BudgetExceeded(self._router_spent)
+        self.router_calls_used += n
+
+    @property
+    def calls_spent(self) -> str | None:
+        """Which calls there are none left of, as a refusal says it."""
+        if not self.api_calls_left:
+            return self._api_spent
+        return None if self.router_calls_left else self._router_spent
+
+    @property
+    def _api_spent(self) -> str:
+        return f"external API budget exhausted ({self.api_calls_max} calls)"
+
+    @property
+    def _router_spent(self) -> str:
+        return f"budget for this machine's router exhausted ({self.router_calls_max} calls)"
 
     def spend_raster_window(self, n: int = 1) -> None:
         """Charge a remote windowed raster read (scope 6.4)."""

@@ -863,8 +863,14 @@ def _manifest_section(plan: Plan) -> list[str]:
     # the manifest on the sheet, and "this plan replayed a cassette and called nothing" is
     # the more interesting of the two readings - a number that only appears when it is
     # non-zero cannot report that.
+    # A plan stored before the router on this machine had a count of its own has it in the first.
+    router = (
+        f"{manifest.router_calls_used}{_of(manifest, 'router_calls')} to this machine's router, "
+        if "router_calls" in manifest.caps
+        else ""
+    )
     out.append(
-        f"- {manifest.api_calls_used}{_of(manifest, 'api_calls')} external API call(s), "
+        f"- {manifest.api_calls_used}{_of(manifest, 'api_calls')} external API call(s), {router}"
         f"{manifest.imagery_tiles_used}{_of(manifest, 'imagery_tiles')} imagery tile(s), "
         f"{manifest.model_calls_used}{_of(manifest, 'model_calls')} model call(s)"
     )

@@ -34,7 +34,9 @@ import itertools
 import re
 import time
 from bisect import bisect_right
+from ipaddress import ip_address
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from longrun.core.data.cache import CacheMiss
 from longrun.core.geo.gpx import DEFAULT_DEDUPE_M, cumulative_after_normalize, densify, normalize
@@ -495,6 +497,15 @@ def path_to_route(path: dict[str, Any], route_id: str, source: RouteSource = "ge
     return Route(id=route_id, points=_with_way_ids(points, path, raw), source=source)
 
 
+def on_this_machine(url: str) -> bool:
+    """Whether a URL is a loopback address, by its host as written: no name is looked up."""
+    host = urlsplit(url).hostname or ""
+    try:
+        return host == "localhost" or ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class GraphHopperRouter:
     """`Router` over a GraphHopper server. POST only, flexible mode only."""
 
@@ -506,6 +517,8 @@ class GraphHopperRouter:
     def __init__(self, url: str | None = None, timeout_s: float = TIMEOUT_S) -> None:
         self.url = (url or url_from_env()).rstrip("/")
         self.timeout_s = timeout_s
+        #: Whether asking it is an outside call (scope 6.4, ADR 0154).
+        self.here = on_this_machine(self.url)
 
     # --- the protocol ---------------------------------------------------
 
