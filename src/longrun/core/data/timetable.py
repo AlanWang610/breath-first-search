@@ -938,8 +938,8 @@ def _amend(
     offset = timedelta(hours=offset_hours)
     arrive = (arrive_at - offset).replace(tzinfo=UTC)
     prefix = f"{feed.feed}:"
-    # Asked about every stop and route in the slice rather than this board's, so a plan's
-    # dozen boards are one request and one cache entry.
+    # Asked about every stop and route in the slice rather than this board's, so boards of one
+    # slice are one cache entry. A region's slices differ, and share the download (ADR 0154).
     said: dict[str, Any] = {}
     if feed.realtime_trips or feed.realtime_alerts:
         said = {"live_reason": why} if (why := live.unasked(arrive)) else {}

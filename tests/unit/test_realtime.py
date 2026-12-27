@@ -284,6 +284,22 @@ def test_one_plan_asks_a_feed_once_a_minute(tmp_path: Path) -> None:
     assert agency.asked.count(TRIPS) == 2, "a minute-old prediction is not reused"
 
 
+def test_boards_of_other_stops_share_one_download_of_a_feed(tmp_path: Path) -> None:
+    """A region reads each stop's timetable by itself, so each board asked about other stops than
+    the last and downloaded the whole feed again: 41 times in a 21 km plan of Boston (ADR 0154)."""
+    said = _alert("No trains from here", stop="P1")
+    agency = _Agency(trips=_feed(_update("A", _stop("P1", delay=60))), alerts=_feed(said))
+    clock, budget, cache = [NOW], Budget(), SqliteCache()
+    live = LiveTransit(cache, budget, now=lambda: clock[0], get=agency)
+    assert live.trips(TRIPS, ["P1"]).trips and not live.trips(TRIPS, ["P2"]).trips
+    assert live.alerts(ALERTS, ["P1"], [])[0] and live.alerts(ALERTS, ["P2"], []) == ([], None)
+    assert sorted(agency.asked) == sorted([TRIPS, ALERTS]) and budget.api_calls_used == 2
+    assert len(cache.keys()) == 4, "what is kept is still by what was asked"
+    clock[0] += timedelta(minutes=1)
+    live.alerts(ALERTS, ["P3"], [])
+    assert agency.asked.count(ALERTS) == 2 and budget.api_calls_used == 3
+
+
 @pytest.mark.parametrize(
     ("body", "why"),
     [

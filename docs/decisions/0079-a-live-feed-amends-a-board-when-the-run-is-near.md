@@ -21,6 +21,10 @@ for the next hour or two, and an alert posted days ahead that the station will b
   timetable that says which trip it is.
 - **The minute is in the cache key, and offline never asks.** That is obstacle three: a plan's
   dozen boards share one request, and no prediction can be read back on another day.
+  Amended 2026-12-27 by [ADR 0154](0154-the-router-on-this-machine-is-no-outside-call.md): they did not
+  share it. In a region each stop's timetable is read by itself, so each board asked about other stops, and
+  a 21 km plan of Boston downloaded the MBTA's alerts 41 times in a minute. A plan now downloads a feed once
+  for each URL and minute and is charged once. The cache keys are as they were.
   Amended 2026-12-26 by [ADR 0116](0116-offline-a-plan-reads-this-machines-map.md): a plan has one
   live moment for all its boards, and the same plan made again offline has that moment and its
   answers, dated. Any other offline plan still reads none, and its coverage says so.
