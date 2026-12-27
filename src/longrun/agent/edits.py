@@ -221,7 +221,7 @@ def stay_off(path: Path, name: str, settings: ToolSettings, report: Report) -> P
     from longrun.core.plan.avoided import along_avoided, policy_for, readings
     from longrun.core.plan.edits import how_to_stay_out, told_of
     from longrun.core.plan.refresh import with_names
-    from longrun.core.routing.avoid import not_honoured
+    from longrun.core.routing.avoid import NO_STREETS_SAID, not_honoured
     from longrun.planning import map_for_names
     from longrun.runtime import runners_cache
 
@@ -242,10 +242,16 @@ def stay_off(path: Path, name: str, settings: ToolSettings, report: Report) -> P
         found = [(area, area.get("properties") or {}) for area in policy.avoid_polygons]
         closed = [(area, of) for area, of in found if of.get("asked") == name]
         if any("street" in of for _, of in closed):
+            ground = [area["geometry"] for area, _ in closed]
+            for other in stored.request.avoid_names:
+                has = [area["geometry"] for area, of in found if of.get("asked") == other]
+                if other != name and all(each in has for each in ground):
+                    raise NotAnEdit(f"{name} is {other}, which this plan is to stay off already")
             on = along_avoided(stored.route, [name], ctx.layers, readings(policy))
-            where = on[0] if on else f"This route does not run along {name}."
             edited = with_names(asked, policy, ctx.layers, drawn=False)
-            note = f"staying off {name} from the next repair. {where} {still}"
+            note = f"staying off {name}, which this route does not run along: a repair keeps off it"
+            if on:
+                note = f"staying off {name} from the next repair. {on[0]} {still}"
         else:
             areas = list(stored.request.avoid_polygons)
             kept = [area.get("geometry", area) for area in areas]
@@ -254,6 +260,8 @@ def stay_off(path: Path, name: str, settings: ToolSettings, report: Report) -> P
                     areas.append({**area, "id": f"avoid-{len(areas)}"})
             edited = with_request(stored, avoid_polygons=areas)
             note = f"{name} is a place and not a street, so it is kept as an area to avoid. {still}"
+            if any(NO_STREETS_SAID in each for each in policy.notes if repr(name) in each):
+                note = f"{name} is kept as an area to avoid, as a place. {NO_STREETS_SAID}. {still}"
     return edit_request(path, lambda _: (told_of(edited, budget.looked_up), note), report)
 
 

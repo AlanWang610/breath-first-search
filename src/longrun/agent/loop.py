@@ -577,7 +577,7 @@ def plan_route(
         if fits == 1:
             stretch = _owed_a_try(pad, search) or stretch
 
-        search.say(pad, stretch)
+        search.say(stretch)
         proposals = _propose(pad, router, stretch, search, layers=ctx.layers)[:fits]
         search.tried += (tried := _tries(pad, stretch))
         if stretch.joined:
@@ -792,17 +792,20 @@ class _Search:
     stops: Stops | None = None
     #: Who is told of each try.
     report: Callable[[str], None] = lambda line: None
+    #: How many it was told of.
+    begun: int = 0
 
-    def say(self, pad: Scratchpad, stretch: _Stretch) -> None:
-        """That a try begins, by the number the sheet will list it under."""
+    def say(self, stretch: _Stretch) -> None:
+        """That a try begins. The sheet has its own numbers: one that came to nothing new is not
+        on it."""
+        self.begun += 1
         start, end = stretch.widest
-        way = "another way" if stretch.past is None else f"a way by {stretch.past}"
+        way = f"another way at km {start / 1000:.1f} to {end / 1000:.1f}"
+        if stretch.past is not None:
+            way = f"a way by {stretch.past}"
         asked = {AVOIDED[0]: ", off ground you asked to avoid", ASKED_BY[0]: ""}
         why = asked.get(stretch.scorer, f", for {stretch.scorer.replace('_', ' ')}")
-        self.report(
-            f"try {len(pad.attempts) + 1}: looking for {way} at km {start / 1000:.1f} to "
-            f"{end / 1000:.1f}{why}"
-        )
+        self.report(f"try {self.begun}: looking for {way}{why}")
 
     def saw_pass(self, seconds: float) -> None:
         """Take a candidate's own time over the estimate, then the slowest seen.
@@ -2478,7 +2481,7 @@ def _off_avoided(
         tries += 1
         search.tries += 1
         [part] = stretch.spans
-        search.say(pad, stretch)
+        search.say(stretch)
         ways = _ways_off(pad, router, stretch, search, ctx.layers)
         scored, taken, why = _taken(
             pad,
@@ -2716,7 +2719,7 @@ def _by_points(
         at = next((s for s in pad.segments if s.cum_end_m >= at_m), pad.segments[-1])
         by = named(pad.request.via, number)
         stretch = _Stretch(at.id, ASKED_BY[0], True, Tier.SAFETY, [near], by=by)
-        search.say(pad, stretch)
+        search.say(stretch)
         ways = _ways_by(pad, router, point, places, search, ctx, within_m)
         why = NO_WAY_BY_SAID if misses(pad.route, point) else NO_WAY_NEARER_SAID
         if search.off_target and not ways:
@@ -2889,7 +2892,7 @@ def _verify_rounds(
         asked |= _places_in(pad, check, stretch)
         middle = sum(stretch.widest) / 2
         looked = search.has_tried(middle, shut=not stretch.runnable)
-        search.say(pad, stretch)
+        search.say(stretch)
         # Off the network or across a gap, the ground is not what is wrong - the line is -
         # so nothing is closed and the router simply joins the two sides.
         ways_round = _propose(

@@ -56,7 +56,8 @@ The chat refused it at first, and gave two other ways to have it. Now the name i
 its next repair, by `longrun chat`, the page and MCP's `edit_plan` alike. The page follows it with the repair.
 
 * **The line does not move, and the answer says so**, with how many metres of it are along the street and what moves
-  it. A repair needs a router and may lengthen the run, so nobody gets one for having said a name.
+  it. A repair needs a router and may lengthen the run, so nobody gets one for having said a name. On the page the
+  button that keeps the name is followed by the repair, unless check 13 passes the line as it is.
 * **The name is looked up when it is stored**, on the plan's own map, as a re-route looks it up. One that is no street
   here is refused with the nearest names, and the plan is as it was.
 * **The line is held to it at once.** Check 13 fails where the line is on the street. What an earlier check passed

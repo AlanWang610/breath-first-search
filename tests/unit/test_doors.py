@@ -702,6 +702,15 @@ def test_a_street_that_is_not_there_is_not_kept(house: House) -> None:
     assert house.path.read_text(encoding="utf-8") == before
 
 
+def test_a_street_to_avoid_is_kept_once_however_it_is_written(house: House) -> None:
+    _brought(house)
+    AVOIDS["tool: edit_plan"](house, "Main Street")
+    edit = build_server(ToolSettings.from_env())._tool_manager.get_tool("edit_plan").fn
+    again = edit(plan_path=str(house.path), operation="avoid", place="main st")
+    assert again["checked"] is False and "stay off already" in again["reason"], again
+    assert house.plan().request.avoid_names == ["Main Street"]
+
+
 def test_a_place_to_avoid_is_kept_as_its_ground_which_a_repair_goes_round(
     house: House, geocoder: None
 ) -> None:

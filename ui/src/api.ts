@@ -226,6 +226,8 @@ export interface Plan {
   waypoints?: PlanWaypoint[];
   /** What each round of the loop tried. Absent on a plan stored before it was recorded. */
   attempts?: Attempt[];
+  /** Only what the page asks of a check: whether the line is off what is to be avoided. */
+  verify?: { results: { name: string; status: string }[] } | null;
   /** Only the part of `Manifest` the page reads. Optional: a plan's JSON is hand-typed here. */
   manifest?: {
     drawn_with?: DrawnWith | null;

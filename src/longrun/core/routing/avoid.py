@@ -361,6 +361,9 @@ def _title(place: Place) -> str:
 
 _UNHONOURED = " was not honoured"
 
+#: What is added of a name that was taken for a place where nobody could say it was no street.
+NO_STREETS_SAID = "No map of the streets here is loaded, so no street of that name was looked for"
+
 #: How the reason begins where no street and no place here has the name.
 _NOT_HERE = "no street called "
 
@@ -431,7 +434,8 @@ def _place_area(
         )
     closed = {**area, "properties": {**area["properties"], "asked": name}}
     ctx.budget.looked_up.append(found.coverage(place.name))
-    return [closed], f"closed whole, as a place and not a street: {place.name}"
+    said = f"closed whole, as a place and not a street: {place.name}"
+    return [closed], said if streets else f"{said}. {NO_STREETS_SAID}"
 
 
 def street_area(

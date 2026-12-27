@@ -41,29 +41,45 @@ test("with no key the pane says so, and explains a flag all the same", async ({ 
   await expect(chat(app)).toContainText(`“this” is ${named}`);
 });
 
-test("a street to avoid is kept on a line of the runner's own, and the repair follows it", async ({ app }) => {
-  const { page } = app;
-  await app.open();
-  // The repair needs a router and is the API tests'. What stands in for it is another job on the plan.
-  let repairs = 0;
-  await page.route(`**/api/plans/${app.planId}/repair`, async (route) => {
-    repairs += 1;
-    const response = await route.fetch({
-      url: new URL(`/api/plans/${app.planId}/unlock`, page.url()).href,
-      postData: JSON.stringify({ start_m: 0, end_m: 100 }),
+for (const along of [true, false]) {
+  const what = along ? "the repair follows it" : "nothing is repaired where the line is off it";
+  test(`a street to avoid is kept on a line of the runner's own, and ${what}`, async ({ app }) => {
+    const { page } = app;
+    await app.open();
+    // The repair needs a router and is the API tests'. What stands in for it is another job on the plan.
+    let repairs = 0;
+    await page.route(`**/api/plans/${app.planId}/repair`, async (route) => {
+      repairs += 1;
+      const response = await route.fetch({
+        url: new URL(`/api/plans/${app.planId}/unlock`, page.url()).href,
+        postData: JSON.stringify({ start_m: 0, end_m: 100 }),
+      });
+      await route.fulfill({ response });
     });
-    await route.fulfill({ response });
-  });
-  await say(app, "avoid Hard Crossing Ave");
-  await expect(chat(app).locator(".proposal")).toContainText("the next repair takes it off that ground");
-  expect((await app.stored()).request.avoid_names).toEqual([]);
+    // No named street of this fixture runs along the line. The server's own answer is in test_doors.py.
+    let asked = 0;
+    await page.route(`**/api/plans/${app.planId}`, async (route) => {
+      const response = await route.fetch();
+      const plan = await response.json();
+      for (const check of plan.verify?.results ?? [])
+        if (along && check.name === "off_avoided_ground") check.status = "failed";
+      asked += 1;
+      await route.fulfill({ response, json: plan });
+    });
+    await say(app, "avoid Hard Crossing Ave");
+    await expect(chat(app).locator(".proposal")).toContainText("the next repair takes it off that ground");
+    expect((await app.stored()).request.avoid_names).toEqual([]);
 
-  const answered = page.waitForResponse((response) => response.url().endsWith("/repair"));
-  await app.write(() => chat(app).getByRole("button", { name: "Avoid it" }).click());
-  await answered;
-  expect((await app.stored()).request.avoid_names).toEqual(["Hard Crossing Ave"]);
-  expect(repairs).toBe(1);
-});
+    const before = asked;
+    await app.write(() => chat(app).getByRole("button", { name: "Avoid it" }).click());
+    await expect.poll(async () => (await app.stored()).request.avoid_names).toEqual(["Hard Crossing Ave"]);
+    if (along) await expect.poll(() => repairs).toBe(1);
+    // Asked by the page for itself and by the edit, which then knows what follows.
+    else await expect.poll(() => asked).toBeGreaterThanOrEqual(before + 2);
+    await expect(chat(app).getByRole("textbox")).toBeEnabled();
+    expect(repairs).toBe(along ? 1 : 0);
+  });
+}
 
 test("a message changes nothing until its button is pressed", async ({ app }) => {
   await app.open();

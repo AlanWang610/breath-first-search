@@ -1264,8 +1264,10 @@ def _run_plan(
             wanted = _places_wanted(outcome.scratchpad)
             policy = outcome.scratchpad.policy
             join = joiner(checked, policy.areas, policy.costing())
-            for line in lines[:alternatives]:
+            shared["report"] = lambda line: None
+            for number, line in enumerate(lines[:alternatives], start=1):
                 candidate = without_doubling(without_spurs(line, wanted), join, wanted)
+                report(f"scoring alternative {number}: {candidate.length_m / 1000:.1f} km")
                 other = plan_route(
                     request,
                     ctx,

@@ -254,7 +254,7 @@ export default function App() {
    * A UI that replaced "the polygon covers 11.4 km2, larger than the 4 km2 cap" with
    * "invalid request" would take a sentence a runner can act on and return one they cannot.
    */
-  async function edit(send: (id: string) => Promise<JobView>, line = false) {
+  async function edit(send: (id: string) => Promise<JobView>, line = false, clear = false) {
     if (!planId) return;
     setError(null);
     setBusy(true);
@@ -264,7 +264,15 @@ export default function App() {
       const view = await send(planId);
       setJob(view);
       const follow = line && rerouteAfter;
-      poll(view.job_id, follow ? () => void edit(obey(plan, repairMinutes)) : undefined);
+      const redraw = () => void edit(obey(plan, repairMinutes));
+      // With `clear`, a line that is off what was named already is left as it is.
+      const unless = async () => {
+        const now = await api.plan(planId).catch(() => null);
+        if (now?.verify?.results.some((c) => c.name === "off_avoided_ground" && c.status === "passed"))
+          setBusy(false);
+        else redraw();
+      };
+      poll(view.job_id, follow ? (clear ? () => void unless() : redraw) : undefined);
     } catch (e) {
       setBusy(false);
       setError((e as Error).message);
@@ -379,6 +387,7 @@ export default function App() {
                   void edit(
                     (id) => api.chat.act(id, proposal),
                     ["via", "avoid"].includes(proposal.operation) && !routable(plan),
+                    proposal.operation === "avoid",
                   )
                 }
                 onProfile={setProfile}

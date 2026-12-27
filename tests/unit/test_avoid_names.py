@@ -32,6 +32,7 @@ from longrun.core.preferences.store import load_defaults
 from longrun.core.routing.avoid import (
     MAX_AREA_KM2,
     MAX_STREET_KM,
+    NO_STREETS_SAID,
     area_for,
     polygons_for_names,
 )
@@ -578,7 +579,7 @@ def test_the_nearer_of_two_places_is_the_one_meant(
         _record(cache, "Loose Park", [other, _loose_park()])
         _, notes = polygons_for_names(["Loose Park"], _ctx(tmp_path, cache), near=_near())
 
-    assert notes[0].endswith(": Loose Park")
+    assert f": Loose Park. {NO_STREETS_SAID}" in notes[0]
 
 
 def test_with_no_streets_loaded_the_plan_says_that_is_why(
