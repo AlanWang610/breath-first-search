@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from longrun.core.data.cache import make_private
 from longrun.core.geo.dsm import (
     BUILDINGS_LAYER,
     LIDAR_LAYER,
@@ -154,7 +155,7 @@ class SkylineStore:
         if not skylines:
             return
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
+            make_private(self.path)  # each skyline is filed under a place on a route
             with self._open() as db:
                 old = (self.today - timedelta(days=KEEP_DAYS)).isoformat()
                 for (gone,) in db.execute("SELECT source FROM source WHERE used < ?", (old,)):

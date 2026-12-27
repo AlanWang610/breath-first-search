@@ -193,7 +193,7 @@
         "Ozark National Scenic Riverways",
         "Ozark National Scenic Riverway"
       ],
-      "reason": "state roads only: its own roads and paths were not looked up. tier 1 wzdx.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm)",
+      "reason": "state roads only: its own roads and paths were not looked up. tier 1 wzdx.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm); set it as .env.example says",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.1"
@@ -218,7 +218,7 @@
         "Ozark National Scenic Riverways",
         "Ozark National Scenic Riverway"
       ],
-      "reason": "tier 3 portal.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: pages.yaml refuses padus:NPS for trail_status: script rendered (the Riverways' alerts and hours are drawn by script from the NPS data API, which portal.nps and portal.nps_hours read at tier 3 with LONGRUN_NPS_API_KEY; the HTML states none of them)",
+      "reason": "tier 3 portal.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm); set it as .env.example says. Then tier 4 extraction: pages.yaml refuses padus:NPS for trail_status: script rendered (the Riverways' alerts and hours are drawn by script from the NPS data API, which portal.nps and portal.nps_hours read at tier 3 with LONGRUN_NPS_API_KEY; the HTML states none of them)",
       "source": "trail_status",
       "tier": null,
       "vintage": null
@@ -243,7 +243,7 @@
         "Ozark National Scenic Riverways",
         "Ozark National Scenic Riverway"
       ],
-      "reason": "tier 3 portal.nps_hours: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: pages.yaml refuses padus:NPS for access_hours: script rendered (the Riverways' alerts and hours are drawn by script from the NPS data API, which portal.nps and portal.nps_hours read at tier 3 with LONGRUN_NPS_API_KEY; the HTML states none of them)",
+      "reason": "tier 3 portal.nps_hours: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm); set it as .env.example says. Then tier 4 extraction: pages.yaml refuses padus:NPS for access_hours: script rendered (the Riverways' alerts and hours are drawn by script from the NPS data API, which portal.nps and portal.nps_hours read at tier 3 with LONGRUN_NPS_API_KEY; the HTML states none of them)",
       "source": "access_hours",
       "tier": null,
       "vintage": null
@@ -372,7 +372,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "pm2_5_observed",
-      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com)",
+      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com); set it as .env.example says",
       "source": "purpleair",
       "tier": null,
       "vintage": null

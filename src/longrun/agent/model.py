@@ -19,6 +19,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from longrun.core.models.coverage import HOW_TO_SET
+
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import Budget
 
@@ -73,7 +75,7 @@ class ModelSettings:
         # plan produced without a key, so it has to be counted again whenever one changes.
         return (
             f"{KEY_ENV_VAR} is not set; the five LLM call sites degrade to their "
-            "deterministic paths (ADR 0015)"
+            f"deterministic paths (ADR 0015); {HOW_TO_SET}"
         )
 
 

@@ -232,6 +232,29 @@ def _profile_stays_out_of_home(
     monkeypatch.setenv("LONGRUN_PROFILE_PATH", str(tmp_path / "home" / "profile.yaml"))
 
 
+#: Where a test that asks for the default place finds nothing, and where nothing can be made.
+NOBODYS_CACHE = Path(os.devnull) / "longrun-cache"
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_cache_in_home() -> Iterator[None]:
+    """For a fixture of a whole module, which runs before the one below and may plan a route."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("LONGRUN_CACHE_DIR", "none")
+        patch.setattr("longrun.core.data.cache.USER_CACHE_DIR", NOBODYS_CACHE)
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _cache_stays_out_of_home(_clear_longrun_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep nothing between tests, and nothing in `~/.longrun/cache` (ADR 0145).
+
+    With nothing set a command answers from the runner's own cache: a test would pass on what a
+    person's last plan was told, and leave its made-up answers there for their next one.
+    """
+    monkeypatch.setenv("LONGRUN_CACHE_DIR", "none")
+
+
 @pytest.fixture(scope="session")
 def repo_root() -> Path:
     return Path(__file__).resolve().parent.parent

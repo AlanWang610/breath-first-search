@@ -152,7 +152,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             )
 
         with runners_cache(
-            settings.cache_path or ":memory:", offline=settings.offline, root=settings.root
+            settings.cache_path, offline=settings.offline, root=settings.root
         ) as cache:
             try:
                 tile = fetch_tile(provider, lat, lon, zoom, cache=cache, budget=Budget())
@@ -223,7 +223,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             span = (start_m or 0.0, route.length_m if end_m is None else end_m)
 
         with runners_cache(
-            settings.cache_path or ":memory:", offline=settings.offline, root=settings.root
+            settings.cache_path, offline=settings.offline, root=settings.root
         ) as cache:
             try:
                 drawn = render_route(

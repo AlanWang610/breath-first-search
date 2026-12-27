@@ -38,9 +38,7 @@ def boards_at(
     from longrun.runtime import open_transit, runners_cache
 
     with (
-        runners_cache(
-            settings.cache_path or ":memory:", offline=settings.offline, root=settings.root
-        ) as cache,
+        runners_cache(settings.cache_path, offline=settings.offline, root=settings.root) as cache,
         open_transit(lat, lon, root=settings.root, cache=cache, offline=settings.offline) as (
             layers,
             timetable,

@@ -17,7 +17,8 @@ event - none of them says a road is shut on the day of a run.
   last entered. An event is live because the service still lists it, so it carries no end.
 * Times are Mountain wall clock, with unpadded minutes and seconds and noon written `0:28:52 PM`.
 
-No terms of use are published with the service, so it is read live and nothing is recorded.
+No terms of use are published with the service, so it is read live and nothing is recorded, in a
+cassette or in the runner's own cache (ADR 0145).
 """
 
 from __future__ import annotations
@@ -151,7 +152,13 @@ class NmRoads:
         types = ",".join(str(t) for t in sorted(CATEGORIES))
         try:
             payload = cached_json(
-                URL, self.name, events_args(self.name, day), day, ctx, params={"eventType": types}
+                URL,
+                self.name,
+                events_args(self.name, day),
+                day,
+                ctx,
+                params={"eventType": types},
+                kept=False,
             )
         except Exception as exc:  # noqa: BLE001 - a service that is down is a reason
             return AdapterResult(reason=describe(exc), source_url=SITE)

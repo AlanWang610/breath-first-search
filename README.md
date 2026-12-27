@@ -61,6 +61,34 @@ exits 0 when it made a plan, also one that fails a check: a script reads `verify
 | 5 | `--offline`, and an answer is not on this machine, or the ones that are no longer make the same plan (ADR 0116) |
 | 6 | a limit was reached before the first line was drawn |
 
+### Settings and keys
+
+Nothing has to be set. [`.env.example`](.env.example) lists every setting and every key, with where
+to get one. The program reads no `.env` by itself, so say so when you start it:
+
+```sh
+cp .env.example .env                         # then fill in what you have
+uv run --env-file .env longrun plan ...      # for one command
+export UV_ENV_FILE="$PWD/.env"               # or for every `uv run` in this shell
+```
+
+An `export` in the shell does as well, and goes before the file. An MCP client starts the server
+itself and passes what its own configuration says:
+
+```json
+{"command": "uv", "args": ["run", "longrun", "serve"], "cwd": "/path/to/this/repository",
+ "env": {"LONGRUN_NPS_API_KEY": "...", "LONGRUN_NOMINATIM_USER_AGENT": "..."}}
+```
+
+**What outside services answered is kept for 30 days** in `~/.longrun/cache/`, for the command line,
+the page and the MCP tools alike (ADR 0145). The same plan again asks nobody, and `--offline` makes
+it with no network. An answer about today or later is asked for again after three hours, and a
+weather warning after half an hour. The files say where you run and which places you looked up. They
+stay on this machine, readable by you alone. To be rid of them, delete that directory. `--cache FILE`
+or `LONGRUN_CACHE_DIR` names another place, and `none` for either keeps nothing between runs. The
+closure lists of Michigan, New Mexico and Oklahoma publish no terms of use and are never kept, so a
+plan that used one cannot be made again offline.
+
 `python tests/bench/long_runs.py` times real plans of 20 to 100 km against the live routers and
 exits 1 when one takes over 180 s (ADR 0091). `--list` names the runs.
 `python tests/bench/supplied_lines.py` repairs the lines kept beside it and says how each one's
@@ -141,7 +169,7 @@ ui/            React + MapLibre client (scope 10.3)
 deploy/        GraphHopper and PostGIS containers, per-region config
 tests/         unit, golden routes, adapter contract, human-judged eval set (scope 11)
 docs/          scope, architecture decisions
-data/          region builds and caches; gitignored. Looked for where a command is started
+data/          region builds; gitignored. Looked for where a command is started
                (`--fixtures` names another place), and where the MCP server is
                (LONGRUN_DATA_DIR does for it)
 ```

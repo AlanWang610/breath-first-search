@@ -22,6 +22,7 @@ from longrun.core.data.cache import COORD_PRECISION, fetch, peek
 from longrun.core.data.forecast import ask, describe_failure
 from longrun.core.data.outage import within
 from longrun.core.geo.gpx import haversine_m
+from longrun.core.models.coverage import HOW_TO_SET
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
@@ -124,9 +125,11 @@ def route_purpleair(route: Route, ctx: ScorerContext, day: date) -> PurpleAir:
     args = sensors_args(route)
     key = os.environ.get(KEY_ENV_VAR, "").strip()
     if not key:
-        held = peek(ctx.cache, "purpleair.sensors", args, day)
+        held = peek(ctx.cache, "purpleair.sensors", args, day, any_age=False)
         if held is None:
-            return PurpleAir(reason=f"{KEY_ENV_VAR} is not set (https://develop.purpleair.com)")
+            return PurpleAir(
+                reason=f"{KEY_ENV_VAR} is not set (https://develop.purpleair.com); {HOW_TO_SET}"
+            )
         return _answer(held)
 
     def get() -> Any:

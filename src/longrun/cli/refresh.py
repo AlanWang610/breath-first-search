@@ -20,7 +20,7 @@ import typer
 
 from longrun.agent.edits import todays_profile
 from longrun.cli.repair import say_warnings
-from longrun.core.data.cache import offline_from_env
+from longrun.core.data.cache import CACHE_HELP, offline_from_env
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.plan import Plan
 from longrun.core.plan.edits import scored_at
@@ -64,7 +64,7 @@ def refresh(
         False, "--dry-run", help="Say what would be re-run and carried, then stop."
     ),
     fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer/raster directory."),
-    cache_path: Path | None = typer.Option(None, "--cache", help="Cache/cassette file."),
+    cache_path: Path | None = typer.Option(None, "--cache", help=CACHE_HELP),
     offline: bool = typer.Option(False, "--offline", help="Fail on a cache miss."),
     remote_rasters: bool = typer.Option(
         False, "--remote-rasters", help="Read 3DEP and canopy over the network."

@@ -151,6 +151,7 @@ def fetch_portal(
             meta_args(entry.name, week),
             week,
             client.metadata(entry, ctx),
+            kept=entry.kept,
         )
     except Exception as exc:  # noqa: BLE001 - a portal that is down is a reason
         # A cassette that lacks the metadata lacks the rows too, and says so in the same
@@ -181,6 +182,7 @@ def fetch_portal(
             portal_args(entry.name, bbox, day),
             day,
             client.produce(entry, bbox, day, ctx),
+            kept=entry.kept,
         )
     except Exception as exc:  # noqa: BLE001 - a portal that is down is a reason
         return AdapterResult(reason=describe(exc), source_url=entry.page)

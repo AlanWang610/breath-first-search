@@ -22,7 +22,15 @@ from datetime import time as time_type
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, args_hash, peek
+from longrun.core.data.cache import (
+    COORD_PRECISION,
+    KEPT_DAYS,
+    NEVER_KEPT,
+    STATIC_DAY,
+    CacheMiss,
+    args_hash,
+    peek,
+)
 from longrun.core.data.loads import not_the_same, stands_on
 from longrun.core.data.replay import VERSION, Tape, again, described
 from longrun.core.models.context import (
@@ -1015,6 +1023,8 @@ def run_plan(
         raise
     finally:
         cache.tape = budget.tape = None
+        if trouble := getattr(cache, "trouble", None):
+            report(trouble)
 
 
 @dataclass(frozen=True)
@@ -1099,7 +1109,7 @@ def _run_plan(
             unrouted = tape["unrouted"]
             chosen = None if unrouted is not None else chosen
         elif route is None or (chosen is not None and _was_drawn(cache, placed)):
-            raise _cannot_follow(plan_args, why)
+            raise _cannot_follow(plan_args, why, cache)
         elif chosen is not None:
             # The runner's own line is here, and nobody ever saw a better one made of it.
             chosen, unrouted = None, f"offline, and {why}"
@@ -1460,6 +1470,7 @@ def _check_map(tape: Tape, ctx: ScorerContext, plan_args: dict[str, Any]) -> Non
             plan_args,
             f"the plan of {tape.made_at:%Y-%m-%d %H:%M} UTC was made from map layers that are not "
             f"the ones on this machine now ({'; '.join(other)})",
+            ctx.cache,
         )
 
 
@@ -1472,7 +1483,7 @@ def _check_followed(
     than none: they may have the first one on their watch.
     """
     if (miss := tape.missing) is not None:
-        raise _gone(miss) from miss
+        raise _gone(miss, ctx.cache) from miss
     if tape.renewed:
         # Whatever came of it: the heat, the closures and the air on the sheet are of the new one.
         days: dict[str, set[str]] = {}
@@ -1483,6 +1494,7 @@ def _check_followed(
             plan_args,
             f"the plan of {tape.made_at:%Y-%m-%d %H:%M} UTC was made with answers that a later "
             f"plan has renewed since ({', '.join(sorted(named))})",
+            ctx.cache,
         )
     _check_map(tape, ctx, plan_args)
     if plan is None:
@@ -1496,6 +1508,7 @@ def _check_followed(
         f"what it holds no longer makes the plan of {tape.made_at:%Y-%m-%d %H:%M} UTC again "
         f"(not the same: {', '.join(other) or 'how far it looked'}). Most likely longrun "
         "itself has changed on this machine since",
+        ctx.cache,
     )
 
 
@@ -1526,25 +1539,38 @@ def _keep_failure(cache: Any, tape: Tape, exc: Exception, given: _Given) -> None
     cache.put(PLAN_TOOL, args_hash(tape.of), STATIC_DAY, kept)
 
 
-def _gone(miss: CacheMiss) -> CacheMiss:
+def _gone(miss: CacheMiss, cache: Any) -> CacheMiss:
     of = "" if miss.day == STATIC_DAY else f" for {miss.day}"
+    if miss.never_kept:
+        why = (
+            f"offline, and this plan was made with the answer from {miss.tool}{of}, which is not "
+            f"here: {NEVER_KEPT}. It can only be planned online"
+        )
+        return CacheMiss(miss.tool, miss.args_hash, miss.day, why=why, never_kept=True)
     why = f"the answer from {miss.tool}{of} that this plan was made with is not in it"
-    return CacheMiss(miss.tool, miss.args_hash, miss.day, why=_CANNOT.format(why=why))
+    return CacheMiss(miss.tool, miss.args_hash, miss.day, why=_cannot(why, cache))
 
 
-_CANNOT = (
-    "offline, and this cache cannot make this plan: {why}. Plan it once without --offline, with "
-    "the same --cache"
-)
+def _cannot(why: str, cache: Any) -> str:
+    return f"offline, and this cache cannot make this plan: {why}. {how_to_fill(cache)}"
 
 
-def _cannot_follow(plan_args: dict[str, Any], why: str) -> CacheMiss:
-    return CacheMiss(
-        PLAN_TOOL,
-        args_hash(plan_args),
-        STATIC_DAY,
-        why=_CANNOT.format(why=why),
-    )
+def how_to_fill(cache: Any) -> str:
+    """What to do about a plan that is not kept, by which cache it was looked for in."""
+    from longrun.runtime import is_own_cache
+
+    if getattr(cache, "path", None) is None:
+        return (
+            "Nothing is kept between runs here (the cache is `none`): leave out --cache and "
+            "LONGRUN_CACHE_DIR, or name a place, and plan it once without --offline"
+        )
+    if is_own_cache(cache):
+        return "Plan it once without --offline"
+    return "Plan it once without --offline, with the same --cache"
+
+
+def _cannot_follow(plan_args: dict[str, Any], why: str, cache: Any) -> CacheMiss:
+    return CacheMiss(PLAN_TOOL, args_hash(plan_args), STATIC_DAY, why=_cannot(why, cache))
 
 
 def _not_kept(
@@ -1558,22 +1584,27 @@ def _not_kept(
     if replay:
         return miss
     if cache.tape is not None and cache.tape.following:
-        return _gone(miss)  # the request is one that was planned here: that is not what is wrong
+        # The request is one that was planned here: that is not what is wrong.
+        return _gone(miss, cache)
     return CacheMiss(
         miss.tool,
         miss.args_hash,
         miss.day,
         why=f"offline, and the cache has no answer from {miss.tool} for this: "
-        f"{_why_not_kept(cache, points, where)}. Plan it once without --offline, with the same "
-        "--cache",
+        f"{_why_not_kept(cache, points, where)}. {how_to_fill(cache)}",
     )
 
 
 def _why_not_kept(cache: Any, points: Sequence[LatLon], where: Where) -> str:
+    from longrun.runtime import is_own_cache
+
     drawn = peek(cache, MAP_TOOL, _map_args(points), STATIC_DAY)
     here = _map_named(where)["map"]
+    if drawn is None and getattr(cache, "trouble", None):
+        return str(cache.trouble).partition(",")[0]
     if drawn is None:
-        return "no plan between these points was made with this cache"
+        lately = f" in the last {KEPT_DAYS} days" if is_own_cache(cache) else ""
+        return f"no plan between these points was made with this cache{lately}"
     if drawn["map"] != here:
         return (
             f"the plan kept here was drawn on another build of the map ({drawn['map']}; this "

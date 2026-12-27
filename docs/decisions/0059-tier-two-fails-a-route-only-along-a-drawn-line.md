@@ -117,7 +117,9 @@ every record is a single point, so none can fail a route.
   empty state, and a `network` test reads both live.
 * No terms were found for either (looked for 2026-12-24: `nmroads.com` publishes none and its
   `robots.txt` disallows nothing; `michigan.gov`'s policy page answers 403 to a program). They
-  are read live, once per plan day, and nothing from them is recorded or committed.
+  are read live, once per plan day, and nothing from them is recorded or committed. *(Amended
+  2026-12-27, [ADR 0145](0145-the-answers-of-a-plan-are-kept-by-default-and-no-env-file-is-read.md):
+  a runner's own cache kept them all the same. They are now held for one run.)*
 * Mi Drive gives whole days and leaves a nightly schedule in prose. NMRoads gives one point
   for a closure that runs for miles and an expiry it sets itself, which is not read.
 

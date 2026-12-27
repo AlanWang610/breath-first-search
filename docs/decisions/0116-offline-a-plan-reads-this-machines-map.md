@@ -1,6 +1,8 @@
 # 0116 — Offline, a plan reads this machine's map and says what it lacks
 
-Status: **accepted**, 2026-12-25. Amends
+Status: **accepted**, 2026-12-25. Amended by
+[ADR 0145](0145-the-answers-of-a-plan-are-kept-by-default-and-no-env-file-is-read.md): no `--cache` is
+needed, and a plan that used an answer nobody may keep is refused. Amends
 [ADR 0090](0090-a-long-plan-reads-the-map-it-is-on-and-stays-inside-its-clock.md) and
 [ADR 0017](0017-router-responses-are-metered-and-cached-by-graph.md).
 

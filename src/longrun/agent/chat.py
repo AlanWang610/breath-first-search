@@ -40,6 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from longrun.agent import prompts
 from longrun.agent.model import ask, build_agent, settings_from_env
 from longrun.core.geo.gpx import haversine_m
+from longrun.core.models.coverage import HOW_TO_SET
 from longrun.core.plan.explain import (
     explain_close_calls,
     explain_plan,
@@ -231,8 +232,8 @@ def read_message(
 
 def no_model_note() -> str:
     return (
-        "No language model is configured (ANTHROPIC_API_KEY is not set), so only exact forms "
-        "are read. Say help to see them."
+        f"No language model is configured (ANTHROPIC_API_KEY is not set; {HOW_TO_SET}), so only "
+        "exact forms are read. Say help to see them."
     )
 
 

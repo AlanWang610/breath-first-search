@@ -53,6 +53,11 @@ runs again.
 Region data is built by `longrun build-region` into `data/`, not baked into an image.
 There are no pre-built tiles for the whole country; regions are stood up on demand.
 
+The program finds the database and each region's router with nothing set. To move one, or to give a
+key, see `.env.example` and "Settings and keys" in the main README: no `.env` is read unless the command
+is told to (`uv run --env-file .env longrun ...`, `UV_ENV_FILE`, or an `export`). A service that starts
+`longrun api` or `longrun serve` passes its own environment (`EnvironmentFile=` in a systemd unit).
+
 ## Building a region, and keeping it current
 
 ```bash

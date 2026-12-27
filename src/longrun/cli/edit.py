@@ -33,7 +33,7 @@ from typing import Any
 import typer
 
 from longrun.cli.repair import say_warnings
-from longrun.core.data.cache import offline_from_env
+from longrun.core.data.cache import CACHE_HELP, offline_from_env
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import GpxError, gpx_read
 from longrun.core.models.geometry import LatLon
@@ -235,7 +235,7 @@ def alternatives_command(
     router_url: str | None = typer.Option(None, "--router", help="GraphHopper base URL."),
     region: str | None = typer.Option(None, "--region", help="Region whose graph to route on."),
     fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer/raster directory."),
-    cache_path: Path | None = typer.Option(None, "--cache", help="Cache/cassette file."),
+    cache_path: Path | None = typer.Option(None, "--cache", help=CACHE_HELP),
     offline: bool = typer.Option(False, "--offline", help="Fail on a cache miss."),
     out: Path | None = typer.Option(None, "--out", help="Write each line here as GPX."),
 ) -> None:
@@ -309,7 +309,7 @@ def choose_command(
         None, "--only", help="Comma-separated scorers to re-run; the rest are carried."
     ),
     fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer/raster directory."),
-    cache_path: Path | None = typer.Option(None, "--cache", help="Cache/cassette file."),
+    cache_path: Path | None = typer.Option(None, "--cache", help=CACHE_HELP),
     offline: bool = typer.Option(False, "--offline", help="Fail on a cache miss."),
     out: Path | None = typer.Option(None, "--out", help="Write here instead of over the plan."),
 ) -> None:
@@ -363,7 +363,7 @@ def reroute_command(
     router_url: str | None = typer.Option(None, "--router", help="GraphHopper base URL."),
     region: str | None = typer.Option(None, "--region", help="Region whose graph to route on."),
     fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer/raster directory."),
-    cache_path: Path | None = typer.Option(None, "--cache", help="Cache/cassette file."),
+    cache_path: Path | None = typer.Option(None, "--cache", help=CACHE_HELP),
     offline: bool = typer.Option(False, "--offline", help="Fail on a cache miss."),
     out: Path | None = typer.Option(None, "--out", help="Write here instead of over the plan."),
 ) -> None:
@@ -472,7 +472,7 @@ def reroute_command(
 #: Offline, a redraw is a new question to the router, whose answer no plan had to ask for.
 NOT_DRAWN_BEFORE = (
     "offline, and this cache has no line drawn for this plan as it is now. Redraw it once without "
-    "--offline, with the same --cache"
+    "--offline, with the same --cache if one was named"
 )
 
 

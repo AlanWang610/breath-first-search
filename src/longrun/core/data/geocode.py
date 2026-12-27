@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.data.cache import STATIC_DAY, CacheMiss, args_hash, fetch, peek, said_of_miss
 from longrun.core.data.outage import MAX_SILENCES, ask, within
 from longrun.core.models.context import BudgetExceeded
-from longrun.core.models.coverage import CoverageEntry, CoverageManifest
+from longrun.core.models.coverage import HOW_TO_SET, CoverageEntry, CoverageManifest
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Iterable
@@ -242,7 +242,8 @@ def _looked_up(query: str, ctx: Lookups, limit: int, viewbox: tuple[float, ...] 
             failed=True,
             reason=(
                 f"{USER_AGENT_ENV_VAR} is not set; Nominatim's usage policy requires a "
-                "contact string (https://operations.osmfoundation.org/policies/nominatim/)"
+                "contact string (https://operations.osmfoundation.org/policies/nominatim/); "
+                f"{HOW_TO_SET}"
             ),
         )
 
