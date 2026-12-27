@@ -2653,8 +2653,13 @@ def _by_points(
             break
         places = beside(pad.route, pad.request.via, number, pad.locked)
         if not misses(pad.route, point):
-            # Where the line goes by it, and not from the far side of a lock that is there.
-            places = [place for place in places if place.off_m <= MAX_MISS_M]
+            # Where the line goes by it, and not from the far side of a lock that is there. The
+            # points before and after it can leave out that place, on a way out and back. Then it
+            # is gone by out of their order, and only a lock leaves none.
+            alone = beside(pad.route, [point], 0, pad.locked)
+            places = [place for place in places if place.off_m <= MAX_MISS_M] or [
+                place for place in alone if place.off_m <= MAX_MISS_M
+            ]
         if not places:
             search.still_missed[number] = LOCKED_BESIDE_SAID
             continue

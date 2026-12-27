@@ -165,6 +165,16 @@ def test_a_short_drag_moves_the_line_where_it_was_and_nowhere_else(
     assert all((p.lat, p.lon) in points for p in kept)
 
 
+def test_a_point_the_others_leave_no_place_for_is_gone_by_where_the_line_passes_it(
+    tmp_path: Path, scored: dict[str, Any]
+) -> None:
+    """Said to be locked on a plan with no lock: its place was after that of the point after it."""
+    via = [_at(10, STREET + 0.001), _at(4, STREET)]
+    outcome = _repair(tmp_path, ByRouter(), via)
+    assert all(_miss_m(outcome, point) < 1 for point in via)
+    assert not any("via point" in w for w in _plan_of(outcome).warnings)
+
+
 def test_a_short_drag_in_a_lock_is_not_gone_by_from_beyond_it(
     tmp_path: Path, scored: dict[str, Any]
 ) -> None:
