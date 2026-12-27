@@ -197,6 +197,8 @@ def test_a_danger_is_known_by_its_place_and_its_length() -> None:
     road = of((1_000, 1_240), (1_240, 1_400))
     assert came(of((1_000, 1_150), (1_150, 1_400)), road) == [], "and in other pieces"
     assert came(of((5_000, 5_000)), of((5_010, 5_010))) == [], "the same crossing"
+    assert came(of((1_000, 9_300)), of((1_000, 9_000))) == [], "a dry gap, with a detour in it"
+    assert len(came(of((1_000, 9_300)), of((1_000, 8_000)))) == 1
     assert len(came(of((1_000, 1_900)), old)) == 1, "the same road, and far more of it"
     assert len(came(of((5_000, 5_200)), old)) == 1
     assert len(came(of((1_000, 1_200), code="closed"), old)) == 1

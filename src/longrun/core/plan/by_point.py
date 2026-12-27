@@ -13,8 +13,11 @@ from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from math import ceil
+from math import ceil, cos, radians
 from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import shapely
 
 from longrun.core.data.cache import CacheMiss
 from longrun.core.geo.gpx import haversine_m, nearest_on, off_line_m
@@ -120,6 +123,9 @@ def drawn_by(
 #: A spot this near ground with the same hard flag is on it, however the line is cut into segments.
 SAME_PLACE_M = 25.0
 
+#: The share of a long one that may be on other ground and leave it what it was.
+A_LITTLE = 0.1
+
 #: How far apart the spots are that a hard flag's ground is known by.
 _SPOTS_M = 20.0
 
@@ -135,14 +141,16 @@ class Danger:
     #: Which flag of its line. A road run both ways is two places and one flag.
     flag: int = field(default=0, compare=False)
 
-    def off(self, others: Iterable[Danger]) -> list[RoutePoint]:
-        """The spots of it that are on none of the `others`."""
-        near = [other for other in others if self._reaches(other)]
-        return [
-            p
-            for p in self.ground
-            if all(off_line_m(other.ground, p.lat, p.lon) > SAME_PLACE_M for other in near)
-        ]
+    def off(self, others: Iterable[Danger]) -> float:
+        """How much of it is on none of the `others`, from 0 to 1."""
+        origin = self.ground[0]
+        spots = shapely.points(_flat(self.ground, origin))
+        off = np.ones(len(spots), dtype=bool)
+        for other in others:
+            if self._reaches(other):
+                line = shapely.linestrings(_flat(other.ground, origin))
+                off &= shapely.distance(spots, line) > SAME_PLACE_M
+        return float(off.mean())
 
     def _reaches(self, other: Danger) -> bool:
         """Whether the two can meet at all, which most pairs of 100 km cannot."""
@@ -151,6 +159,16 @@ class Danger:
         here, there = self.ground[0], other.ground[0]
         apart_m = haversine_m(here.lat, here.lon, there.lat, there.lon)
         return apart_m <= self.length_m + other.length_m + SAME_PLACE_M
+
+
+def _flat(ground: Sequence[RoutePoint], origin: RoutePoint) -> Any:
+    """Metres east and north of `origin`. A dry gap can be 60 km, and in Python its spots against
+    another's took 15 s."""
+    a_degree = haversine_m(0.0, 0.0, 1.0, 0.0)
+    east = a_degree * cos(radians(origin.lat))
+    return np.array(
+        [((p.lon - origin.lon) * east, (p.lat - origin.lat) * a_degree) for p in ground]
+    )
 
 
 def dangers(
@@ -185,15 +203,15 @@ def dangers(
 
 def came(now: Sequence[Danger], had: Sequence[Danger]) -> list[Danger]:
     """Those of `now` that are not in `had`: all of it, or more than a little of it, on ground that
-    had none."""
+    had none. A dry gap of 20 km with a detour of 100 m in it is the gap that was there."""
     out = []
     for each in now:
         if not each.ground:
             if all(other.ground or other.code != each.code for other in had):
                 out.append(each)
             continue
-        off = len(each.off(had))
-        if off == len(each.ground) or each.length_m * off / len(each.ground) > ALIKE_M:
+        off = each.off(had)
+        if off == 1.0 or each.length_m * off > max(ALIKE_M, each.length_m * A_LITTLE):
             out.append(each)
     return out
 
@@ -203,9 +221,7 @@ def left_of(brought: Sequence[Danger], now: Sequence[Danger]) -> Counter[str]:
     took a part of is: neither way's note would have named it."""
     whole = {d.code for d in now if not d.ground}
     still = {
-        (d.flag, d.code)
-        for d in brought
-        if (len(d.off(now)) < len(d.ground) if d.ground else d.code in whole)
+        (d.flag, d.code) for d in brought if (d.off(now) < 1.0 if d.ground else d.code in whole)
     }
     return Counter(code for _, code in still)
 
