@@ -259,7 +259,7 @@ Nothing changes until you press the button beside it."""
 _ID = r"s\d{5}(?!\d)"
 _SEG = (
     rf"(?:(?:segments?|seg\.?|stretch)\s*|(?={_ID}))(#?s?\d+)"
-    r"(?:\s*(?:to|-|through)\s*(?:segments?\s*)?(#?s?\d+))?"
+    r"(?:\s*(?:to|-|–|through)\s*(?:segments?\s*)?(#?s?\d+))?"
 )
 _NUM = r"(\d+(?:\.\d+)?)"
 _KM = r"(?:kms?|k|kilometres?|kilometers?)"
@@ -357,7 +357,7 @@ class _Reader:
         self.offers = offers
 
     def exact(self, said: str) -> Reply | None:
-        said = said.replace("`", "")  # the Markdown sheet writes an id as `s00014`
+        said = re.sub(r"`([^`]*)`", r"\1", said)  # the Markdown sheet writes an id as `s00014`
         text = re.sub(r"^(?:please|can you|could you)\s+", "", said.strip(), flags=re.I)
         text = re.sub(
             r"[\s,]+(?:please|pls|thanks|thank you)$", "", text.rstrip(" .!?"), flags=re.I

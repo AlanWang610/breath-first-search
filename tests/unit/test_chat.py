@@ -280,6 +280,7 @@ def test_exact_forms_are_read_without_a_model(said: str, operation: str) -> None
         ("avoid S00014", "avoid segment 14"),
         ("lock s00002 to s00004", "lock segments 2 to 4"),
         ("avoid `s00002 to s00004`", "avoid segments 2 to 4"),
+        ("lock s00002–s00004", "lock segments 2 to 4"),
         ("lock segment s00002 to segment s00004", "lock segments 2 to 4"),
         ("lock s99999", "lock segment s99999"),
         ("avoid s99999", "avoid segment s99999"),
