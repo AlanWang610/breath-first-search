@@ -259,7 +259,7 @@ def _about_shut(
     clear = [row for row in every if not _meets_shut(row)]
     if not clear:
         return (
-            ", and every start in the window meets something shut or under high water, this one: "
+            ", and every start in the window meets something shut or high water, this one: "
             f"{best['on_arrival']}"
         )
     if not _meets_shut(best):

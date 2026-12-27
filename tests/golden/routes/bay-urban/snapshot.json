@@ -9,6 +9,7 @@
   "adapter_versions": {},
   "layer_vintages": {
     "buildings": "overture-2026-08-19.0",
+    "tidal_areas": "2026-12-24T21:21:14Z",
     "ways": "2026-09-04",
     "nodes": "2026-09-04",
     "amenities": "2026-09-04",

@@ -51,15 +51,19 @@ crossings straddle high water there is **no start time** that clears both, and
 the sweep of start times, which asks about the tide too, cannot make a second low water. The
 failure mode differs too: you turn round at a locked gate, and a causeway that floods behind you
 cuts off the way back. That is what `Tier.SAFETY` claims — incommensurability, not magnitude —
-so a conflict on a way a mapper tagged `tidal=yes` is **soft at SAFETY**, the first flag in
-this codebase that is one without the other. A `natural=beach` way is an inference rather
-than a statement and stays at COMFORT. ADR 0042 is the argument in full; ADR 0013's rule
-that a scorer emits HARD flags only where §7.9 gives it a check is why neither is hard.
+so a conflict on ground a mapper tagged `tidal=yes` is **soft at SAFETY**, the first flag in
+this codebase that is one without the other. A beach is an inference rather than a statement and
+stays at COMFORT. ADR 0042 is the argument in full; ADR 0013's rule that a scorer emits HARD flags
+only where §7.9 gives it a check is why neither is hard.
+
+**The ground is asked as well as the way (ADR 0156).** Beaches by the sea and tidal flats are a
+layer of areas, and what counts is where the line is inside one, matched to a way or not. With
+none loaded that is said, and only of a line that comes down to the height of the sea.
 
 **The feature seam does not fit and is not used.** `_place` drops anything past
 `GATE_REACH_M = 200 m`, which is right for a gate and meaningless for a tide station tens
 of kilometres away. Nor is a station a *feature*: it governs a **stretch** of ground, not a
-point beside the route. So the tide path reads the `ways` layer directly through
+point beside the route. So the tide path reads the `ways` and `tidal_areas` layers directly through
 `_coastal.coastal_stretches`, places its flag with `segment_at` on the segment the stretch
 begins at — one flag per stretch, following `surface_profile`'s rule that a 2 km run must
 not outweigh a worse 300 m one just by covering more segments — and lets
@@ -71,8 +75,7 @@ measurement key, no coverage row. "No key" and "zero" read differently — `expe
 already says so for waypoints — so `tidal_stretches` is absent on an inland route and
 present as `2` with `tide_conflicts: 0` on a coastal one that was checked and found benign.
 That is the difference between *not asked*, *asked and unanswerable* (a `checked=False`
-`noaa_coops` row) and *measured as none*. It also means adding this moved no golden: none
-of the seven crosses tidal ground, and none of their `ways` fixtures carries the tags.
+`noaa_coops` row) and *measured as none*.
 """
 
 from __future__ import annotations
@@ -82,6 +85,8 @@ from datetime import datetime, time, timedelta
 from functools import partial
 from typing import TYPE_CHECKING
 
+from shapely.geometry import mapping
+
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.jurisdictions import (
     JurisdictionScan,
@@ -90,20 +95,30 @@ from longrun.core.data.jurisdictions import (
     unqualified_reason,
 )
 from longrun.core.data.tides import HIGH_WATER_WINDOW_MIN, station_tides
+from longrun.core.geo.segments import corridor
 from longrun.core.geo.solar import utc_offset_for
+from longrun.core.geo.unmoved import shared, without
 from longrun.core.models.context import once_a_pass
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
 from longrun.core.models.waypoint import PlanWaypoint
 from longrun.core.pacing.model import eta_at_distance
-from longrun.core.scorers._coastal import CoastalStretch, coastal_stretches
+from longrun.core.scorers._coastal import (
+    CoastalKind,
+    CoastalStretch,
+    coastal_stretches,
+    is_built_over,
+    is_carried_over,
+)
 from longrun.core.scorers._common import (
     ROUTE_SUMMARY_ID,
+    WAY_ID_COLUMN,
     WAYS_LAYER,
     RouteFrame,
     route_frame,
     segment_at,
+    segment_tags,
     vertices,
     way_tags_in_corridor,
 )
@@ -152,7 +167,28 @@ TIDE_UNKNOWN_SEVERITY = 0.35
 #: Arbitration tier per class of coastal evidence (ADR 0042). `tidal=yes` is a categorical
 #: statement that the water covers the way, and nothing below SAFETY buys that back. A beach
 #: is a statement about the ground with the water inferred, so it sits where the gate does.
-TIDE_TIER: dict[str, Tier] = {"tidal": Tier.SAFETY, "beach": Tier.COMFORT}
+TIDE_TIER: dict[str, Tier] = {"tidal": Tier.SAFETY, "flat": Tier.SAFETY, "beach": Tier.COMFORT}
+
+#: How near high water is near, for each. Of a tidal flat it is until half tide, a quarter of the
+#: way round from one high water to the next: what is left bare at low water and covered at high is
+#: under water for about half of the time, and not for the three hours a causeway is (ADR 0156).
+TIDE_WINDOW_MIN: dict[str, float] = {
+    "tidal": HIGH_WATER_WINDOW_MIN,
+    "flat": 2 * HIGH_WATER_WINDOW_MIN,
+    "beach": HIGH_WATER_WINDOW_MIN,
+}
+
+#: How near the middle of a paved way a brought line is on it. One matched to a road from further
+#: off than this, and inside a beach, is on the sand beside the road.
+ON_THE_PAVING_M = 10.0
+
+#: The layer of beaches by the sea and tidal flats (ADR 0156).
+TIDAL_LAYER = "tidal_areas"
+
+#: A line that comes no lower than this is on no beach and no flat of the sea, whether or not
+#: anybody loaded them. High water is under 4 m on the scale terrain is measured on everywhere in
+#: the US but Alaska, and a beach goes some way up from it.
+NEAR_THE_SEA_M = 10.0
 
 
 def shift_to_open(
@@ -570,7 +606,21 @@ def _tides(
         )
         return _TideScan()
 
-    stretches = coastal_stretches(segments, by_way)
+    areas = once_a_pass(ctx, route, TIDAL_LAYER, partial(_on_tidal_ground, route, segments, ctx))
+    lowest = min((p.ele_m for p in route.points if p.ele_m is not None), default=NEAR_THE_SEA_M)
+    if areas is None and lowest < NEAR_THE_SEA_M:
+        result.coverage.append(
+            CoverageEntry(
+                source=TIDAL_LAYER,
+                kind="tidal_ground",
+                checked=False,
+                reason=(
+                    "no beaches or tidal flats are loaded here, so nobody asked whether this line "
+                    "is on one; only ways that are tagged as tidal or as a beach were looked for"
+                ),
+            )
+        )
+    stretches = coastal_stretches(segments, by_way, areas)
     if not stretches:
         return _TideScan()
 
@@ -589,7 +639,9 @@ def _tides(
             ("tides", anchor.lat, anchor.lon, day),
             partial(station_tides, ctx, anchor.lat, anchor.lon, day),
         )
-        result.coverage.append(tides.coverage("tidal_ground", where=f"{stretch.kind} {where}"))
+        result.coverage.append(
+            tides.coverage("tidal_ground", where=f"{_CALLED[stretch.kind]} {where}")
+        )
 
         first = by_id.get(stretch.segment_ids[0])
         segment_id = first.id if first is not None else ROUTE_SUMMARY_ID
@@ -610,14 +662,18 @@ def _tides(
             wait = tides.minutes_to_next_low(arrival)
             if wait is not None and (scan.wait_min is None or wait > scan.wait_min):
                 scan.wait_min = wait
-            near = timedelta(minutes=HIGH_WATER_WINDOW_MIN)
+            near = timedelta(minutes=TIDE_WINDOW_MIN[stretch.kind])
             holds = (extreme.time - near, extreme.time + near)
             height = "" if extreme.height_m is None else f" at {extreme.height_m:.2f} m MLLW"
-            # Clear from the end of the window on, which is hours before the low.
+            when = "less than half a tide from" if stretch.kind == "flat" else "near"
             detail = (
-                f"near high water when you get there, at {arrival:%H:%M}: high water "
-                f"{extreme.time:%H:%M}{height}, taken to be clear from {holds[1]:%H:%M}"
-            ) + (f", {wait:.0f} min to the next low" if wait is not None else "")
+                f"{when} high water when you get there, at {arrival:%H:%M}: high water "
+                f"{extreme.time:%H:%M}{height}"
+            )
+            if stretch.kind != "beach":
+                # Clear from the end of the window on, which is hours before the low.
+                detail += f", taken to be clear from {holds[1]:%H:%M}"
+            detail += f", {wait:.0f} min to the next low" if wait is not None else ""
 
         counts.setdefault(segment_id, {})
         counts[segment_id][code] = counts[segment_id].get(code, 0) + 1
@@ -632,8 +688,8 @@ def _tides(
                 # One flag per stretch, on the segment it begins at. `surface_profile`'s
                 # rule and its reason: a flag per segment would let a 2 km beach outweigh a
                 # worse 300 m causeway purely by covering more of them.
-                detail=f"{stretch.length_m / 1000:.2f} km of {stretch.kind} ground, {detail}",
-                ground_m=((stretch.cum_start_m, stretch.cum_end_m),),
+                detail=_ground_said(stretch, detail),
+                ground_m=stretch.spans,
                 holds=holds,
                 sources=(tides.gauge,) if tides.answered and tides.gauge else (),
             )
@@ -647,7 +703,7 @@ def _tides(
                     # hazards, a stretch under water is one, and widening a closed Literal
                     # would reach both course writers for a symbol they already have.
                     kind="hazard",
-                    label=f"{stretch.kind} ground, {where}",
+                    label=f"{_CALLED[stretch.kind]}, {where}",
                     cum_dist_m=stretch.cum_start_m,
                     scorer=name,
                     offset_m=0.0,
@@ -657,6 +713,72 @@ def _tides(
             )
 
     return scan
+
+
+#: What each is called.
+_CALLED: dict[str, str] = {"tidal": "tidal ground", "flat": "tidal flat", "beach": "beach"}
+
+
+def _on_tidal_ground(
+    route: Route, segments: list[Segment], ctx: ScorerContext
+) -> dict[CoastalKind, list[Span]] | None:
+    """Where the line is on a beach by the sea or a tidal flat, or None with none loaded.
+
+    Inside one, and not near it: a promenade is a few metres from the sand. What crosses one on a
+    bridge or on something built is not on it.
+    """
+    import shapely
+
+    try:
+        found = ctx.layers.lines_crossing(route, TIDAL_LAYER)
+    except (LayerNotFound, FileNotFoundError):
+        return None
+    if not len(found):
+        return {}
+    frame = route_frame(route, ctx)
+    out: dict[CoastalKind, list[Span]] = {}
+    kinds: tuple[tuple[str, CoastalKind], ...] = (("tidal", "flat"), ("beach", "beach"))
+    for loaded_as, kind in kinds:
+        shapes = found.geometry[(found["kind"] == loaded_as).to_numpy()]
+        if len(shapes):
+            # One ground: two outlines that meet are not an edge between them.
+            whole = shapely.union_all([shapely.make_valid(frame.local(each)) for each in shapes])
+            if inside := frame.inside(whole):
+                out[kind] = without(inside, _built_over(route, segments, ctx, kind))
+    return out
+
+
+def _built_over(
+    route: Route, segments: list[Segment], ctx: ScorerContext, kind: CoastalKind
+) -> list[Span]:
+    """Where the line is on a way that is not the ground it crosses."""
+    ways = ctx.layers.ways_in_corridor(corridor(route))
+    ids = [] if ways.empty else ways[WAY_ID_COLUMN].astype(int)
+    drawn = dict(zip(ids, ways.geometry, strict=True))
+    by_way = way_tags_in_corridor(route, ctx)
+    frame = route_frame(route, ctx)
+    out: list[Span] = []
+    for segment in segments:
+        tags = segment_tags(segment, by_way)
+        if not tags:
+            continue
+        span = (segment.cum_start_m, segment.cum_end_m)
+        if is_carried_over(tags):
+            out.append(span)
+        elif is_built_over(tags, kind):
+            paving = drawn.get(segment.way_id or 0)
+            beside = (span,) if paving is None else frame.beside(mapping(paving), ON_THE_PAVING_M)
+            out += shared([span], beside)
+    return out
+
+
+def _ground_said(stretch: CoastalStretch, tide: str) -> str:
+    """How much of what is run, and what the tide does then. A beach is not said to be under water:
+    the map draws all of it, and does not say which part a tide takes."""
+    km = f"{stretch.length_m / 1000:.2f} km"
+    if stretch.kind == "beach":
+        return f"{km} on a beach, {tide}. The map does not say how far up the beach the tide comes"
+    return f"{km} of {_CALLED[stretch.kind]}, {tide}"
 
 
 def _stretch_conflict(
@@ -677,11 +799,11 @@ def _stretch_conflict(
     *segment*, read by segment number from a per-point list - early, and for the exit
     early by the whole last segment (M18).
     """
-    for cum_m in dict.fromkeys((stretch.cum_start_m, stretch.cum_end_m)):
+    for cum_m in dict.fromkeys(at for span in stretch.spans for at in span):
         arrival = _eta_for(route, etas, cum_m)
         if arrival is None:
             continue
-        extreme = tides.high_water_conflict(arrival)
+        extreme = tides.high_water_conflict(arrival, TIDE_WINDOW_MIN[stretch.kind])
         if extreme is not None:
             return arrival, extreme
     return None

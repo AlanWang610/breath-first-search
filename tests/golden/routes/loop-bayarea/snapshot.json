@@ -8,6 +8,7 @@
   },
   "adapter_versions": {},
   "layer_vintages": {
+    "tidal_areas": "2026-12-24T21:21:14Z",
     "ways": "2026-09-04",
     "amenities": "2026-09-04",
     "transit_stops": "gtfs-bart@72",

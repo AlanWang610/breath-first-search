@@ -1,29 +1,23 @@
 """Which stretches of a route the tide governs (scope 7.6).
 
-The prerequisite nobody had. Scope §7.6 asks `access_hours` for *"tide conflicts for beach
-segments"*, and until this module nothing in the codebase could name a beach segment: there
-is no `natural=beach` or `natural=coastline` handling in any scorer, and a tide client with
+Scope §7.6 asks `access_hours` for *"tide conflicts for beach segments"*, and a tide client with
 nothing to point it at is a client that runs on every route or on none.
 
-**What the `ways` layer actually carries is the whole design constraint.**
-`core/data/osm.py::WAY_KEYS` is `highway|railway|footway|cycleway`, and it is passed to
-osmium's C++-side `KeyFilter`, so a `natural=coastline` or `natural=beach` way — the things
-you would reach for first — is **never loaded at all**. Neither is the beach *area*: the
-area pass filters on `AREA_KEYS`, which is the amenity vocabulary. What is loaded is every
-way a runner could be on, with its full tag dict, which `PostGISLayerStore` expands into
-flat columns. So the only coastal evidence available is a tag on a way the route lies on.
+**Two things say it: the ground and the way.** A beach is an area on the map, and so is a tidal
+flat, and they are a layer of their own (`core/data/tidal_areas.py`, ADR 0156). What is asked of it
+is where the *line* is inside one, so a line somebody drew over open sand is asked like any other.
+A way can say it as well, by its own tags. Until ADR 0156 that was all that was read, and of 2.7
+million ways in six regions 4 said so and none was a beach.
 
-**Adding `natural` to `WAY_KEYS` was considered and rejected.** `KeyFilter` is a disjunction,
-so one more key admits every `natural=water`, `natural=ridge`, `natural=tree_row` and
-`natural=cliff` linestring in the extract into `osm.ways` — the table `way_matching`,
-`segment_hostility`, `surface_profile` and `legality` all read as "ways a runner can be on".
-That is a much larger change than a tide check, it costs a full region reload
-(`core/data/osm.py` says so at `WAY_KEYS`), and it would be paid by four scorers to benefit
-one. A `natural=coastline` *layer* of its own is the honest shape if this is ever wanted,
-and §7.6's question — "is the ground under this segment covered at high water" — is a
-question about the way, not about the distance to the nearest coastline.
+**Not everything over an area is on it.** A bridge, a boardwalk and a paved promenade cross a
+beach and are no part of it (`is_carried_over`, `is_built_over`). And nothing is read off being
+*near* one: a promenade 3 m from the sand is dry.
 
-**Two rules, and the third was rejected on evidence.**
+**`natural` is not in `osm.WAY_KEYS`, and stays out.** `KeyFilter` is a disjunction, so one more key
+admits every pond, ridge and cliff into `osm.ways` - the table `way_matching`, `segment_hostility`,
+`surface_profile` and `legality` all read as "ways a runner can be on".
+
+**Of a way's tags, two rules, and the third was rejected on evidence.**
 
 *`tidal=yes` is a categorical statement by whoever mapped it* that the way is covered at
 high water — a tidal causeway, a tidal ford, a strand crossing. ADR 0013's test for what a
@@ -52,20 +46,22 @@ established", belongs to the tide client and not here.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
+
+from longrun.core.data.tidal_areas import TIDAL_VALUES
+from longrun.core.geo.unmoved import Span, joined, without
+from longrun.core.scorers.surface import surface_class
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import Segment
 
-#: What a stretch is. `tidal` is a mapper's statement that the water covers it; `beach` is
-#: a statement about the ground that leaves the water an inference.
-CoastalKind = Literal["tidal", "beach"]
-
-#: Spellings of `tidal=yes` seen in OSM. `1` and `true` are both in use; anything else -
-#: including `tidal=no`, which is a positive statement that the way does *not* flood - is
-#: not a tidal way.
-TIDAL_VALUES: frozenset[str] = frozenset({"yes", "true", "1"})
+#: What a stretch is. `tidal` is a way a mapper says the water covers. `flat` is open ground they
+#: say it of, which lies lower: a way over a flat is built up as far as it could be, and a flat is
+#: what is between the low water and the high. `beach` is a statement about the ground that leaves
+#: the water an inference.
+CoastalKind = Literal["tidal", "flat", "beach"]
 
 #: `natural` values that put a runnable way on the beach. `shoal` is included because a
 #: causeway across one is the same question; `sand` is not, because inland dune tracks
@@ -82,7 +78,28 @@ TIDAL_CONFIDENCE = 0.9
 #: 0.5 for a beach: the ground is beach and the water is an inference from it.
 BEACH_CONFIDENCE = 0.5
 
-_CONFIDENCE: dict[str, float] = {"tidal": TIDAL_CONFIDENCE, "beach": BEACH_CONFIDENCE}
+#: Stretches of one kind with less than this between them are one visit to a shore, and one flag: a
+#: line drawn along a beach goes in and out of its outline. Only what is inside is counted.
+ONE_VISIT_M = 500.0
+
+#: Ways with no surface on the map that are taken for the ground they cross. A road is not among
+#: them, nor a footway over a flat: over water twice a day it is a harbour's walk or a pier, as
+#: Boston's HarborWalk is where it crosses two, and one that is not says `tidal=yes`.
+_BARE_WAYS: dict[CoastalKind, frozenset[str]] = {
+    "flat": frozenset({"path", "track", "bridleway"}),
+    "beach": frozenset({"path", "track", "bridleway", "footway"}),
+}
+
+_CARRIED = ("bridge", "tunnel", "embankment", "man_made")
+
+#: What a boardwalk's surface is called beside the plain `wood` and `metal`.
+_BUILT_OF = ("board", "wood", "metal", "deck")
+
+_CONFIDENCE: dict[str, float] = {
+    "tidal": TIDAL_CONFIDENCE,
+    "flat": TIDAL_CONFIDENCE,
+    "beach": BEACH_CONFIDENCE,
+}
 
 
 def coastal_kind(tags: dict[str, Any] | None) -> CoastalKind | None:
@@ -102,9 +119,27 @@ def coastal_kind(tags: dict[str, Any] | None) -> CoastalKind | None:
     return None
 
 
+def is_carried_over(tags: dict[str, Any]) -> bool:
+    """Whether a way is on a bridge, a pier or a bank, or in a tunnel."""
+    said = {key: str(tags.get(key, "no")).strip().lower() for key in _CARRIED}
+    return said.pop("man_made") == "pier" or any(value != "no" for value in said.values())
+
+
+def is_built_over(tags: dict[str, Any], kind: CoastalKind) -> bool:
+    """Whether a way across a beach or a tidal flat is paved, or boards, and not the ground."""
+    said = {key: str(value).strip().lower() for key, value in tags.items()}
+    if said.get("footway") == "sidewalk" or said.get("tidal") == "no":
+        return True
+    surface = surface_class(tags)
+    if surface is None:
+        built = any(word in said.get("surface", "") for word in _BUILT_OF)
+        return built or said.get("highway") not in _BARE_WAYS[kind]
+    return surface == "paved"
+
+
 @dataclass(frozen=True)
 class CoastalStretch:
-    """A contiguous run of segments the tide governs, with where it starts and ends.
+    """A run of ground the tide governs, with where it starts and ends.
 
     A *stretch* rather than a point, and that is the whole reason this type exists. A gate
     is a point a runner arrives at; a tidal causeway is 800 m of ground that is passable or
@@ -120,10 +155,16 @@ class CoastalStretch:
     #: An index rather than a `LatLon` so this module stays free of geometry and of the
     #: rounding `core.data.cache.COORD_PRECISION` applies at the cache key.
     mid_route_index: int
+    #: What of it is on that ground, where that is not all of it.
+    parts: tuple[Span, ...] = ()
+
+    @property
+    def spans(self) -> tuple[Span, ...]:
+        return self.parts or ((self.cum_start_m, self.cum_end_m),)
 
     @property
     def length_m(self) -> float:
-        return self.cum_end_m - self.cum_start_m
+        return sum(end - start for start, end in self.spans)
 
     @property
     def mid_cum_m(self) -> float:
@@ -135,9 +176,14 @@ class CoastalStretch:
 
 
 def coastal_stretches(
-    segments: list[Segment], by_way: dict[int, dict[str, Any]]
+    segments: list[Segment],
+    by_way: dict[int, dict[str, Any]],
+    areas: Mapping[CoastalKind, Sequence[Span]] | None = None,
 ) -> list[CoastalStretch]:
-    """Contiguous runs of tide-governed segments, in route order.
+    """The stretches of tide-governed ground, in route order.
+
+    `areas` is where the line is on a beach or a tidal flat. With none, they are the runs of
+    segments whose ways say so. With some, both are put together (`_with_areas`).
 
     **A run breaks on any segment that is not the same kind**, including one whose way is
     simply missing from the layer. That is deliberate and it under-claims: a causeway split
@@ -178,7 +224,50 @@ def coastal_stretches(
             run.append(segment)
     flush()
 
-    return stretches
+    if not areas or not any(areas.values()):
+        return stretches
+    return _with_areas(segments, stretches, areas)
+
+
+def _with_areas(
+    segments: list[Segment],
+    said: list[CoastalStretch],
+    areas: Mapping[CoastalKind, Sequence[Span]],
+) -> list[CoastalStretch]:
+    """What the ways say and what the ground says, as one list.
+
+    Ground that is several of them is the one that lies lowest.
+    """
+    kinds: tuple[CoastalKind, ...] = ("flat", "tidal", "beach")
+    ground: dict[CoastalKind, list[Span]] = {}
+    lower: list[Span] = []
+    for kind in kinds:
+        on_ways = [span for stretch in said if stretch.kind == kind for span in stretch.spans]
+        ground[kind] = without(joined([*on_ways, *areas.get(kind, ())]), lower)
+        lower += ground[kind]
+
+    out: list[CoastalStretch] = []
+    for kind, spans in ground.items():
+        visits: list[list[Span]] = []
+        for span in spans:
+            if visits and span[0] - visits[-1][-1][1] < ONE_VISIT_M:
+                visits[-1].append(span)
+            else:
+                visits.append([span])
+        out += [_visit(kind, visit, segments) for visit in visits]
+    return sorted(out, key=lambda stretch: stretch.cum_start_m)
+
+
+def _visit(kind: CoastalKind, spans: list[Span], segments: list[Segment]) -> CoastalStretch:
+    on = [s for s in segments if any(s.cum_start_m < b and a < s.cum_end_m for a, b in spans)]
+    return CoastalStretch(
+        kind=kind,
+        segment_ids=tuple(segment.id for segment in on),
+        cum_start_m=spans[0][0],
+        cum_end_m=spans[-1][1],
+        mid_route_index=on[len(on) // 2].start_idx,
+        parts=tuple(spans),
+    )
 
 
 __all__ = [
@@ -190,4 +279,6 @@ __all__ = [
     "CoastalStretch",
     "coastal_kind",
     "coastal_stretches",
+    "is_built_over",
+    "is_carried_over",
 ]

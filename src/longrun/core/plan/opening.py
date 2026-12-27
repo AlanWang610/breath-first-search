@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Any
 
 from longrun.core.models.geometry import LatLon
-from longrun.core.models.measurement import Flag, ScorerResult
+from longrun.core.models.measurement import Flag, ScorerResult, Tier
 from longrun.core.models.request import PlanRequest
 from longrun.core.plan.constraints import overruns_min, said_of
 from longrun.core.plan.start_time import in_hard_heat, is_warned
@@ -112,6 +112,9 @@ def _advice(
     swept: Mapping[str, Mapping[str, Any]],
 ) -> str:
     open_then = "finds it open" if flag.reason_code.startswith("gate") else "is clear of it"
+    if flag.reason_code == _TIDE and flag.tier is not Tier.SAFETY:
+        # A beach: which part of it is clear of the water at any hour is not known (ADR 0156).
+        open_then = "gets there away from high water"
     if not starts:
         return f"No start was found that day that {open_then}."
     refused = {at: _refused(at, etas, request, place, warned) for at, _ in starts}
