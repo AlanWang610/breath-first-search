@@ -660,7 +660,7 @@ def plan_route(
     pad.status = "complete"
     # Last, because only now is this the line the runner gets.
     cues = cues_for(scored.route, router, ctx.layers, ctx.budget)
-    crewed = with_shown_drives(scored.results, scored.route.length_m, ctx)
+    crewed = with_shown_drives(scored.results, scored.route.length_m, ctx, pad.coverage)
     scored = replace(scored, results=crewed)
     record_spend(manifest, ctx.budget)
     if loose and route is not None:

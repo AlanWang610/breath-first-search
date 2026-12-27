@@ -86,3 +86,9 @@ the plan. A plan recorded before this has no answer to that question, and its ta
 * `kc-say` avoids a street and has a thirteenth check, passed. No other recorded plan moved.
 * `repair` takes `--avoid-polygon`, and MCP `repair` takes `avoid_polygons`, read as `plan` reads them.
 * Check 11 names `longrun edit choose` for a line with no start and end, and says how to draw what it takes.
+
+## Addendum, 2026-12-27: a table without its drives says why
+
+"In the plan's own calls and clock" could leave none for it: the table of an 80 km plan of Boston lost its Drive
+column without a word, and coverage said the drives had been read. The table now says why a drive is missing, whatever the
+reason, and the coverage entry for `crew_drive_time` is not `checked` ([ADR 0154](0154-the-router-on-this-machine-is-no-outside-call.md)).

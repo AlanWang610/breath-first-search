@@ -23,9 +23,9 @@ import numpy as np
 import pytest
 from shapely.geometry import LineString, Point
 
-from longrun.core.data.cache import SqliteCache
+from longrun.core.data.cache import CacheMiss, SqliteCache
 from longrun.core.data.file_store import LayerNotFound
-from longrun.core.models.context import Budget, FrozenClock, ScorerContext
+from longrun.core.models.context import Budget, BudgetExceeded, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.profile import PreferenceProfile
@@ -678,7 +678,9 @@ def test_a_thinned_table_has_the_drive_between_the_points_it_shows() -> None:
     assert len(_meets(result)) > crew.MEET_ROWS
     assert "Drive" not in _table(result, route), "past the points between is another drive"
 
-    [again] = crew.with_shown_drives([result], route.length_m, ctx)
+    plans = CoverageManifest(entries=list(result.coverage))
+    [again] = crew.with_shown_drives([result], route.length_m, ctx, plans)
+    assert _drive_coverage(again).checked and plans.entries == result.coverage
     shown = crew.shown_of(again, route.length_m)
     assert router.asked == [len(_meets(result)), len(shown)], "one more request, for those shown"
     assert "| Drive |" in _table(again, route)
@@ -686,15 +688,41 @@ def test_a_thinned_table_has_the_drive_between_the_points_it_shows() -> None:
     assert "Drive is from the row above" in _table(again, route)
 
 
-def test_a_thinned_table_with_no_answer_is_as_it_was() -> None:
-    """A recorded plan has no answer for a question nobody asked when it was recorded."""
-    from longrun.core.data.cache import CacheMiss
-
+@pytest.mark.parametrize(
+    ("error", "why"),
+    [
+        (CacheMiss("graphhopper.route", "k", "2026-03-15"), "this plan is offline"),
+        (BudgetExceeded("external API budget exhausted (200 calls)"), "exhausted (200 calls)"),
+    ],
+)
+def test_a_thinned_table_with_no_answer_says_why(error: Exception, why: str) -> None:
+    """The column was gone without a word, and coverage said that the drives were read: an 80 km
+    plan of Boston had spent its calls (ADR 0154)."""
     result, route, ctx = _many_car_parks(_Drives())
-    ctx.router = _Drives(error=CacheMiss("graphhopper.route", "k", "2026-03-15"))
-    [again] = crew.with_shown_drives([result], route.length_m, ctx)
-    assert again == result and "Drive" not in _table(again, route)
+    ctx.router = _Drives(error=error)
+    plans = CoverageManifest(entries=list(result.coverage))
+    [again] = crew.with_shown_drives([result], route.length_m, ctx, plans)
+    assert again.measurements == result.measurements
+    [entry] = [each for each in plans.entries if each.kind == "crew_drive_time"]
+    assert entry == _drive_coverage(again) and not entry.checked and why in entry.reason
+    table = _table(again, route)
+    assert "| Drive |" not in table and f"No drive times: {entry.reason}." in table
     assert len(ctx.router.asked) <= crew.MEET_ROWS
+
+
+def test_a_table_says_why_a_drive_is_missing_and_not_where_none_is() -> None:
+    from longrun.core.routing.base import RouterUnavailable
+
+    _, lons = _three_car_parks()
+    assert "No drive time" not in _table(_crew_with(_Drives()), _route())
+    some = _table(_crew_with(_Drives(unreachable=lons[2])), _route())
+    assert "| Drive |" in some and "No drive time where there is a dash: a drive was found" in some
+    down = _table(_crew_with(_Drives(error=RouterUnavailable("no GraphHopper here"))), _route())
+    assert "No drive times: " in down and "no GraphHopper here" in down
+    assert "No drive times: no router" in _table(_crew_with(None), _route())
+    # A plan stored before the reason was kept says that the drives were read.
+    old, route, _ = _many_car_parks(_Drives())
+    assert "No drive times: this plan did not record why." in _table(old, route)
 
 
 def test_a_short_table_asks_for_nothing_more() -> None:
@@ -702,5 +730,6 @@ def test_a_short_table_asks_for_nothing_more() -> None:
     result = _crew_with(router)
     ctx = _ctx(_three_car_parks()[0])
     ctx.router = router
-    assert crew.with_shown_drives([result], _route().length_m, ctx) == [result]
+    plans = CoverageManifest(entries=list(result.coverage))
+    assert crew.with_shown_drives([result], _route().length_m, ctx, plans) == [result]
     assert router.asked == [3]

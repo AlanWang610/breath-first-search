@@ -1459,6 +1459,7 @@ def _logistics_section(plan: Plan) -> list[str]:
         MEET_PREFIX,
         SHOWN_DRIVE_FROM,
         SHOWN_DRIVE_MIN,
+        no_drives,
         shown_of,
     )
 
@@ -1520,6 +1521,8 @@ def _logistics_section(plan: Plan) -> list[str]:
         if after_row and isinstance(minutes, int | float):
             drives[meet.segment_id] = float(minutes)
     driven = bool(drives)
+    # Every row but the first is a drive from another.
+    undriven = len(drives) < len(shown) - 1
 
     def _drive(meet: Any) -> str:
         minutes = drives.get(meet.segment_id)
@@ -1550,5 +1553,8 @@ def _logistics_section(plan: Plan) -> list[str]:
     if driven:
         before_it = "row above" if thinned else "meet point before"
         out += ["", f"Drive is from the {before_it}, with no traffic."]
+    if undriven:
+        which = "No drive time where there is a dash" if driven else "No drive times"
+        out += ["", f"{which}: {no_drives(crew) or 'this plan did not record why'}."]
     out.append("")
     return out
