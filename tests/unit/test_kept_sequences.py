@@ -243,6 +243,12 @@ class World:
                 result.coverage.append(
                     CoverageEntry(source="nodes", kind="traffic_signals", checked=not blind)
                 )
+            else:
+                # Without it this is a plan from before gates were read, and is scored unasked.
+                gates = CoverageEntry(
+                    source="nodes", kind="osm_gate_tags", checked="nodes" in self.up
+                )
+                result.coverage.append(gates)
             result.measurements = [SegmentMeasurement(segment_id=s.id) for s in segments]
             for (scorer, code), (block, _) in MAPPED.items():
                 if scorer != name or blind or not self.said["map", code]:
