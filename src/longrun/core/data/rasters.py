@@ -175,7 +175,7 @@ class StagedTerrain:
 def terrain_root() -> Path:
     """Where a region build stages terrain: `LONGRUN_TERRAIN_DIR`, else `data/terrain` of the
     folder it is started in. A plan reads it from `where.terrain_dir`, which looks further."""
-    return Path(os.environ.get("LONGRUN_TERRAIN_DIR") or TERRAIN_ROOT)
+    return Path(os.environ.get("LONGRUN_TERRAIN_DIR") or TERRAIN_ROOT).expanduser()
 
 
 #: The least of a route a staged region must hold to be the one it is read from.

@@ -54,7 +54,9 @@ path. The chat and `edit_plan` used to refuse. `repair` takes `--via`, and `via`
 
 * The Boston case: 6.4 km to 7.1, 1.1 km of it new, check 11 passed, no new hard flag.
 * No recorded plan has a point on a line that was brought, so none moved.
-* A point within 150 m of the line counts as passed, as check 11 has always had it, and moves nothing.
+* Check 11 passes a point within 150 m, as it always has. That judges a line and is no reason to leave it: 112 m on
+  the page is a drag to the next street. So a line further than 25 m from a point is taken nearer where a way comes
+  at least 10 m nearer. Where none does, the line stays, the check passes, and a warning says how far off it is and why.
 
 ## What would make us revisit it
 

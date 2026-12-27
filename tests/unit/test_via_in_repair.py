@@ -141,6 +141,47 @@ def test_the_stretch_nearest_it_goes_by_it_and_the_rest_is_the_runners(
     assert not any("via point" in w for w in plan.warnings)
 
 
+def test_a_line_dragged_to_the_next_street_goes_there(
+    tmp_path: Path, scored: dict[str, Any]
+) -> None:
+    """112 m is within check 11's 150, so the line stayed and nothing said that it had."""
+    point = _at(10, STREET + 0.001)
+    outcome = _repair(tmp_path, ByRouter(), [point])
+    assert _miss_m(outcome, point) < 1
+    assert "as asked, the line goes by via point 1" in " ".join(_said(outcome))
+    assert not any("was not moved" in w for w in _plan_of(outcome).warnings)
+
+
+@pytest.mark.parametrize("why", ["shut", "no nearer", "locked", "rounds"])
+def test_a_line_that_cannot_be_moved_to_a_point_near_it_says_so(
+    tmp_path: Path, scored: dict[str, Any], why: str
+) -> None:
+    lock = LockedRange(start_m=0, end_m=26_000, reason="mine", source="user")
+    asked = {"locked": [lock]} if why == "locked" else {}
+    router = ByRouter(shut=why == "shut", short_m=105 if why == "no nearer" else 0)
+    first = [_at(4)] if why == "rounds" else []
+    via = [*first, _at(10, STREET + 0.001)]
+    outcome = _repair(tmp_path, router, via, max_rounds=1, **asked)
+    assert _check(outcome).status == "passed"
+    [said] = [w for w in _plan_of(outcome).warnings if "was not moved to it" in w]
+    assert said.startswith(f"Your line passes 111 m from via point {len(via)} (")
+    because = {
+        "locked": loop.LOCKED_BESIDE_SAID,
+        "rounds": "no way nearer to it was looked for, because the rounds were used up",
+    }.get(why, loop.NO_WAY_NEARER_SAID)
+    assert said.endswith(f"{because}.")
+
+
+def test_a_point_beside_the_line_moves_nothing(tmp_path: Path, scored: dict[str, Any]) -> None:
+    router = ByRouter()
+    outcome = _repair(tmp_path, router, [_at(10, STREET + 0.0002)])
+    assert not router.through and "via point" not in " ".join(_plan_of(outcome).warnings)
+
+
+def _said(outcome: LoopOutcome) -> list[str]:
+    return _plan_of(outcome).manifest.degradation
+
+
 def test_what_it_brought_is_a_warning_where_that_is_a_danger(
     tmp_path: Path, scored: dict[str, Any]
 ) -> None:

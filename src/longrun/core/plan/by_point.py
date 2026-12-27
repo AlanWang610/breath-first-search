@@ -52,6 +52,22 @@ def misses(route: Route, point: LatLon) -> bool:
     return off_line_m(route.points, point.lat, point.lon) > MAX_MISS_M
 
 
+#: A line no further from a point than this is by it. Check 11 has 150 m, which is for judging a
+#: line and is a block: somebody who drags theirs to the next street has asked for that street.
+BY_M = 25.0
+
+#: How much nearer a way has to come before a line that is within check 11's 150 m is moved for it.
+NEARER_M = 10.0
+
+
+def wanted_within_m(route: Route, point: LatLon) -> float | None:
+    """How near a way has to come to a point to be taken for it, or None where the line is by it."""
+    off_m = off_line_m(route.points, point.lat, point.lon)
+    if off_m <= BY_M:
+        return None
+    return MAX_MISS_M if off_m > MAX_MISS_M else off_m - NEARER_M
+
+
 def beside(
     route: Route, via: Sequence[LatLon], number: int, locked: Sequence[LockedRange]
 ) -> list[Beside]:
@@ -259,5 +275,6 @@ __all__ = [
     "left_of",
     "misses",
     "named",
+    "wanted_within_m",
     "with_reasons",
 ]

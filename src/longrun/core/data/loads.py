@@ -51,8 +51,14 @@ def of_files(paths: Iterable[Any]) -> Load:
             held = os.stat(path)
         except OSError:
             continue
-        out[str(path)] = stamp(held.st_size, held.st_mtime_ns)
+        out[_file(str(path))] = stamp(held.st_size, held.st_mtime_ns)
     return out
+
+
+def _file(name: str) -> str:
+    """A file by its folder and its own name, `boston/dem.tif`. The whole path is `data/...` for
+    somebody in the checkout and `/home/...` for a chat client, and it is the same file."""
+    return "/".join(name.replace(os.sep, "/").split("/")[-2:])
 
 
 #: The stores of a context that a plan reads its map through.
@@ -95,6 +101,7 @@ def not_the_same(then: Mapping[str, Any], ctx: Any) -> list[str]:
 
 
 def _differs(layer: str, then: Load, now: Load) -> str | None:
+    then = {_file(name): load for name, load in then.items()}  # A path, in older records.
     if then == now:
         return None
     if not then:
@@ -104,7 +111,7 @@ def _differs(layer: str, then: Load, now: Load) -> str | None:
     names = sorted({*then, *now})
     moved = [name for name in names if then.get(name) != now.get(name)]
     # Files are named by where they are, which is no news to whoever put them there.
-    several = len(names) > 1 and not any(os.sep in name for name in names)
+    several = len(names) > 1 and not any("/" in name for name in names)
     return f"{layer}{f' ({", ".join(moved)})' if several else ''} was loaded again since"
 
 

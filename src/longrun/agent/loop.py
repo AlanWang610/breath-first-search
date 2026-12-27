@@ -83,6 +83,7 @@ from longrun.core.plan.avoided import (
 )
 from longrun.core.plan.buildings import through_buildings
 from longrun.core.plan.by_point import (
+    BY_M,
     Beside,
     Danger,
     beside,
@@ -92,6 +93,7 @@ from longrun.core.plan.by_point import (
     left_of,
     misses,
     named,
+    wanted_within_m,
     with_reasons,
 )
 from longrun.core.plan.by_water import (
@@ -248,6 +250,7 @@ MAX_AVOIDED_TRIES = MAX_TRIES // 2
 #: what became of one the line still misses.
 ASKED_BY = ("via", "asked_to_pass")
 NO_WAY_BY_SAID = "a way by it was looked for, and none was found"
+NO_WAY_NEARER_SAID = "a way nearer to it was looked for, and none was found"
 OFF_TARGET_BY_SAID = "every way by it takes the run off the distance asked for"
 LOCKED_BESIDE_SAID = "the line beside it is locked, and a lock is kept first"
 
@@ -757,6 +760,8 @@ class _Search:
     looked_by: bool = False
     went_by: bool = False
     still_missed: dict[int, str] = field(default_factory=dict)
+    #: The points a way was taken for, which goes as near as the router can.
+    gone_by: set[int] = field(default_factory=set)
     #: Each way taken to go by a point: which, the metres it added and the hard flags it brought.
     brought: list[tuple[_Span, str, float, list[Danger]]] = field(default_factory=list)
     #: Why the search for a way off such ground ended before the rounds did.
@@ -2572,9 +2577,11 @@ def _ways_by(
     places: Sequence[Beside],
     search: _Search,
     ctx: ScorerContext,
+    within_m: float,
 ) -> list[tuple[_Proposal, float]]:
-    """Whole lines that go by a point, the shortest first: from where the line comes nearest it,
-    and from further off, which finds a street that goes by it where the first is out and back.
+    """Whole lines that go within `within_m` of a point, the shortest first: from where the line
+    comes nearest it, and from further off, which finds a street that goes by it where the first
+    is out and back.
 
     From the next place where the nearest has none. A way that takes the run off its asked-for
     distance is left out, and kept in `search.off_target`.
@@ -2585,20 +2592,20 @@ def _ways_by(
     out: list[tuple[_Proposal, float]] = []
     try:
         for place in places:
-            for within_m in (0.0, max(LEAVES_WITHIN_M[-1], place.off_m)):
-                start_m = max(place.low_m, place.at_m - within_m - DETOUR_MARGIN_M)
-                end_m = min(place.high_m, place.at_m + within_m + DETOUR_MARGIN_M)
+            for leaves_m in (0.0, max(LEAVES_WITHIN_M[-1], place.off_m)):
+                start_m = max(place.low_m, place.at_m - leaves_m - DETOUR_MARGIN_M)
+                end_m = min(place.high_m, place.at_m + leaves_m + DETOUR_MARGIN_M)
                 route, (a, b) = with_points_at(pad.route, start_m, end_m)
                 if a >= b:
                     continue
                 between = route.model_copy(update={"points": _rebased(route.points[a : b + 1])})
-                for path in drawn_by(router, between, point, areas, costing, ctx):
+                for path in drawn_by(router, between, point, areas, costing, ctx, within_m):
                     if not _meets(between, path):
                         continue
                     line, first_m, last_m = rejoin(
                         route, a, b, path, low_m=place.low_m, high_m=place.high_m
                     )
-                    if misses(line, point):
+                    if _off_line_m(line, point) > within_m:
                         continue
                     if _off_target(pad, line):
                         if not any(_same_line(line, other) for other in search.off_target):
@@ -2634,7 +2641,8 @@ def _by_points(
     search.looked_by = True
     for number, point in enumerate(pad.request.via):
         assert pad.route is not None
-        if not misses(pad.route, point):
+        within_m = wanted_within_m(pad.route, point)
+        if within_m is None:
             continue
         if search.spent is not None or pad.round >= rounds:
             break
@@ -2654,8 +2662,8 @@ def _by_points(
         at = next((s for s in pad.segments if s.cum_end_m >= at_m), pad.segments[-1])
         by = named(pad.request.via, number)
         stretch = _Stretch(at.id, ASKED_BY[0], True, Tier.SAFETY, [near], by=by)
-        ways = _ways_by(pad, router, point, places, search, ctx)
-        why = NO_WAY_BY_SAID
+        ways = _ways_by(pad, router, point, places, search, ctx, within_m)
+        why = NO_WAY_BY_SAID if misses(pad.route, point) else NO_WAY_NEARER_SAID
         if search.off_target and not ways:
             why = OFF_TARGET_BY_SAID
         elif search.spent is not None and not ways:
@@ -2682,6 +2690,7 @@ def _by_points(
             search.still_missed[number] = why
             continue
         search.went_by = True
+        search.gone_by.add(number)
         assert pad.route is not None
         new = came(dangers(pad.route, pad.results, pad.segments), had)
         search.brought.append((taken.came, by, _total(pad) - before_m, new))
@@ -2711,6 +2720,26 @@ def _why_missed(pad: Scratchpad, search: _Search) -> dict[int, str]:
         for number, point in enumerate(pad.request.via)
         if misses(pad.route, point)
     }
+
+
+def _not_nearer(pad: Scratchpad, search: _Search) -> list[str]:
+    """Each point the line goes by at a distance and was not moved to, and why. Check 11 passes
+    there, so nothing else would tell somebody who dragged their line to the next street."""
+    if not search.looked_by:
+        return []
+    unasked = search.spent or search.out_of_time or "the rounds were used up"
+    assert pad.route is not None
+    said = []
+    for number, point in enumerate(pad.request.via):
+        off_m = _off_line_m(pad.route, point)
+        if number in search.gone_by or not BY_M < off_m <= MAX_MISS_M:
+            continue
+        why = search.still_missed.get(
+            number, f"no way nearer to it was looked for, because {unasked}"
+        )
+        by = named(pad.request.via, number)
+        said.append(f"Your line passes {off_m:.0f} m from {by} and was not moved to it: {why}.")
+    return said
 
 
 def _checks_said(made: ScoredRoute, numbers: Iterable[int]) -> str:
@@ -3235,6 +3264,7 @@ def _finish(
             *said_of_drawing(pad.policy),
             *said_of(loose, scored.route),
             *through_buildings(scored.route, ctx.layers),
+            *_not_nearer(pad, search),
             *lengths,
         ],
     )

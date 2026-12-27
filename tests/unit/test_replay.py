@@ -14,7 +14,7 @@ import pytest
 from longrun.adapters.base import describe
 from longrun.adapters.http import FeedRefused
 from longrun.core.data.cache import CacheMiss, SqliteCache, fetch
-from longrun.core.data.loads import Loads, not_the_same, stands_on
+from longrun.core.data.loads import Loads, not_the_same, of_files, stands_on
 from longrun.core.data.offline import dated, given_when
 from longrun.core.data.outage import OutOfReach, ServiceDown, describe_failure, went_silent
 from longrun.core.data.replay import Tape
@@ -320,6 +320,26 @@ def test_a_layer_is_the_load_the_plan_read_or_is_named(
 ) -> None:
     kept = json.loads(json.dumps(stands_on(_Read(THEN, "parks", "transit_stops", "places"))))
     assert not_the_same(kept, _Read(now)) == said
+
+
+def test_a_file_is_the_same_one_whatever_folder_the_program_was_started_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chat client's plan, made from `/`, was refused in the checkout: "dem was loaded again"."""
+    dem = tmp_path / "data/terrain/boston/dem.tif"
+    dem.parent.mkdir(parents=True)
+    dem.write_bytes(b"ground")
+    monkeypatch.chdir(tmp_path)
+    here = {"dem": of_files([Path("data/terrain/boston/dem.tif")])}
+    kept = stands_on(_Read(here, "dem"))
+    assert not_the_same(kept, _Read({"dem": of_files([dem])})) == []
+    # A record from when it was kept by its path.
+    [(_, load)] = here["dem"].items()
+    kept["layers"] = {"dem": {"data/terrain/boston/dem.tif": load}}
+    assert not_the_same(kept, _Read({"dem": of_files([dem])})) == []
+
+    dem.write_bytes(b"other ground")
+    assert not_the_same(kept, _Read({"dem": of_files([dem])})) == ["dem was loaded again since"]
 
 
 def test_a_layer_the_plan_never_read_is_named_when_it_is_read_now() -> None:
