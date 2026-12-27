@@ -46,13 +46,20 @@ from longrun.core.models.request import LockedRange, PlanRequest, TimeConstraint
 from longrun.core.pacing.curves import POPULATION_CURVES, PacingCurves, start_or_usual
 from longrun.core.plan.edits import insert_via
 from longrun.core.plan.jumps import moved, now_at
-from longrun.core.plan.warnings import CORNER_SAID, closed_first, next_day
+from longrun.core.plan.warnings import CORNER_SAID, TWO_STATIONS_SAID, closed_first, next_day
 from longrun.core.routing.base import NoRouteError, RouterUnavailable, RoutingError
 from longrun.core.routing.cached import ROUTE_TOOL, stood_in
 from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
 from longrun.core.scorers.evidence import unanswered
 from longrun.regions.placing import Match, Named
-from longrun.regions.stops import NamedStop, also_named, places_named, stop_taken, with_walks
+from longrun.regions.stops import (
+    NamedStop,
+    also_named,
+    as_likely,
+    places_named,
+    stop_taken,
+    with_walks,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.agent.loop import CallSites, LoopOutcome
@@ -761,6 +768,11 @@ class Places:
                 self.doubts.append(
                     f"{name!r}{CORNER_SAID}: it is part of a street's, and this run is at the "
                     f"stop {best}. If you meant another place, give its lat,lon"
+                )
+            elif other := as_likely(ranked):
+                self.doubts.append(
+                    f"{name!r}{TWO_STATIONS_SAID}: this run is at {best}, and {other} is about as "
+                    "near. If you meant that one, give its lat,lon"
                 )
         return [placed[text] for text in texts]
 

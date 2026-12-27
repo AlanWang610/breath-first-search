@@ -15,7 +15,14 @@ import pytest
 from longrun.core.data.geocode import lookups_in, with_lookups
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
-from longrun.regions.stops import NamedStop, also_named, places_named, stop_taken, with_walks
+from longrun.regions.stops import (
+    NamedStop,
+    also_named,
+    as_likely,
+    places_named,
+    stop_taken,
+    with_walks,
+)
 
 
 def _stop(
@@ -120,6 +127,48 @@ def test_a_busier_station_in_another_town_says_nothing_of_this_one() -> None:
         assert places_named("Airport", stops, [near])[0].label == stops[0].name
 
 
+def test_another_town_s_station_that_is_about_as_near_is_a_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """From Beaverton either of two airports may be meant. The planner takes one and says so."""
+    from longrun.core.data.cache import SqliteCache
+    from longrun.core.models.context import Budget
+    from longrun.core.plan.warnings import runner_must_know
+    from longrun.planning import Places, Where, build_request
+
+    stops = [
+        _stop("Portland Int'l Airport MAX Station", 45.5876, -122.5931, "Red", "tram"),
+        _stop("Hillsboro Airport/Fairgrounds MAX Station", 45.5270, -122.9458, "Red,Blue", "tram"),
+    ]
+    beaverton = LatLon(lat=45.4871, lon=-122.8037)
+    found = places_named("Airport", stops, [beaverton])
+    assert found[0].label == stops[0].name and as_likely(found) is found[1]
+    assert as_likely(places_named("Airport", stops, [stops[0].at])) is None
+
+    monkeypatch.setattr(
+        "longrun.regions.routers.region_specs", lambda *a: _spec(-123.2, 45.2, -122.3, 45.8)
+    )
+    monkeypatch.setattr(Places, "_stops_near", lambda self, area: stops)
+    fields = {"from": "45.4871,-122.8037", "to": "stop:Airport", "date": "2026-12-29"}
+    with SqliteCache(offline=True) as cache:
+        asked = build_request(fields, place=Places(Where(), cache, Budget(), lambda line: None))
+    [doubt] = asked.read_as
+    assert doubt.startswith("'Airport' is the name of more than one station here: this run is at P")
+    assert "Hillsboro Airport" in doubt and runner_must_know(doubt)
+
+
+def test_a_city_is_not_its_airport() -> None:
+    """`stop:San Francisco` from Daly City was SFO, which is nearer and out of the city."""
+    stops = [
+        _stop("San Francisco International Airport", 37.6160, -122.3920, "R,Y", "subway", "SFIA"),
+        _stop("San Francisco Caltrain Station", 37.7764, -122.3947, "L", "rail", "SF Caltrain"),
+    ]
+    daly_city = LatLon(lat=37.6879, lon=-122.4702)
+    assert places_named("San Francisco", stops, [daly_city])[0].at == stops[1].at
+    assert places_named("San Francisco Airport", stops, [daly_city]) == []
+    assert places_named("Airport", stops, [daly_city])[0].at == stops[0].at
+
+
 def test_a_station_with_two_names_is_no_street_corner() -> None:
     """`stop:Civic Center` from San Francisco was San Jose's, 66 km away, for the other's slash."""
     here = _stop("Civic Center / UN Plaza", 37.7794, -122.4138, "R,B,G,Y", "subway", "CIVC")
@@ -190,12 +239,12 @@ def test_the_walk_from_the_stop_to_the_line_is_said_where_there_is_one() -> None
     assert entry.looked_up["Off"] == "the stop 'Off' is Off B; 50 m from the line as it was drawn"
 
 
-def _spec() -> Any:
+def _spec(*around: float) -> Any:
     from shapely.geometry import box
 
     class _Region:
         def shape(self) -> Any:
-            return box(-122.6, 37.2, -121.6, 38.0)
+            return box(*(around or (-122.6, 37.2, -121.6, 38.0)))
 
     return {"bayarea": _Region()}
 

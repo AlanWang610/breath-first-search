@@ -9,10 +9,11 @@ places they are, and the places are ranked by what the feeds know of them:
 2. A station before a stop at a corner: rail or a boat calls there, or the feed gives it a
    station of its own (`parent_station`), or its name says that it is one.
 3. A name that begins with the words before one that has them further on.
-4. The nearest to the run's other points, and what is no more than a town's width further off.
-5. Of stations in one town, those with more than half as many lines as the one with most.
-6. The middle of the place, where the name says so, and one that is not called after a crossing.
-7. The nearest to the run's other points.
+4. One that is no airport, where the words do not say airport: San Francisco is not SFO.
+5. The nearest to the run's other points, and what is no more than a town's width further off.
+6. Of stations in one town, those with more than half as many lines as the one with most.
+7. The middle of the place, where the name says so, and one that is not called after a crossing.
+8. The nearest to the run's other points.
 """
 
 from __future__ import annotations
@@ -50,6 +51,8 @@ _STREET_WORD = (
 )
 _STREET = re.compile(rf"\s+{_STREET_WORD}\b", re.I)
 _A_STREET = re.compile(rf"\w\s+{_STREET_WORD}\b", re.I)
+
+_AIRPORT = re.compile(r"\bairport\b", re.I)
 
 #: What says that a station is the one in the middle, of several that have the place's name.
 _MIDDLE = re.compile(r"\b(center|centre|central|downtown|tc)\b", re.I)
@@ -124,6 +127,10 @@ class StopPlace:
     #: Its name has the words as a street's, or is two streets'.
     is_corner: bool
     stops: list[NamedStop]
+    #: As `is_corner`, and one of its names is a street's: it does not say where a town is.
+    at_a_street: bool = False
+    #: Its name says that it is an airport, and the words asked for do not.
+    an_airport: bool = False
     lines: set[str] = field(default_factory=set)
     #: How many stops of the feeds have the name here: two sides of a street are one place.
     held: int = 0
@@ -150,6 +157,7 @@ class StopPlace:
     def rank(self) -> tuple[object, ...]:
         return (
             self.standing,
+            self.an_airport,
             self.elsewhere,
             self.lesser,
             not (self.is_station and _MIDDLE.search(self.label)),
@@ -188,10 +196,11 @@ def places_named(
         place = held.get(key)
         if place is None:
             named = stop.station if fit(wanted, stop.station) is not None else stop.name
+            crossing, street = bool(_CORNER.search(named)), _is_street(wanted, named)
+            place = held[key] = StopPlace(named, how, station, crossing or street, [])
             # A station can have two names: "Civic Center / UN Plaza" is no crossing.
-            crossing = _CORNER.search(named) and (not station or _A_STREET.search(named))
-            corner = bool(crossing) or _is_street(wanted, named)
-            place = held[key] = StopPlace(named, how, station, corner, [])
+            place.at_a_street = street or (crossing and bool(_A_STREET.search(named)))
+            place.an_airport = bool(_AIRPORT.search(named)) and not _AIRPORT.search(wanted)
         place.fit = min(place.fit, how)
         place.stops.append(stop)
         place.held += 1
@@ -204,7 +213,7 @@ def places_named(
     # Avenue, and Glendale is past it.
     first_m: dict[int, float] = {}
     for place in found:
-        if not place.is_corner:
+        if not (place.at_a_street or place.an_airport):
             first_m[place.standing] = min(first_m.get(place.standing, inf), place.away_m)
     for place in found:
         place.elsewhere = place.away_m > first_m.get(place.standing, inf) + _ONE_TOWN_M
@@ -275,6 +284,23 @@ def also_named(found: Sequence[StopPlace]) -> str:
     return f"also of that name: {', '.join(map(str, alike[:_NAMED]))}{more}"
 
 
+def as_likely(found: Sequence[StopPlace]) -> StopPlace | None:
+    """A station in another town that a name could as well have meant, or nothing where the one that
+    was taken is much the nearer. From Beaverton both of Portland's airports are "the airport"."""
+    taken = found[0]
+    return next(
+        (
+            each
+            for each in found[1:]
+            if each.standing == taken.standing
+            and not (each.at_a_street or each.an_airport)
+            and _apart_m(each, taken) > _ONE_TOWN_M
+            and each.away_m <= 2 * taken.away_m
+        ),
+        None,
+    )
+
+
 def _said(name: str, taken: str) -> str:
     return f"the stop {name!r} is {taken}"
 
@@ -302,4 +328,12 @@ def with_walks(
     return with_lookups(coverage, walks) if walks else coverage
 
 
-__all__ = ["NamedStop", "StopPlace", "also_named", "places_named", "stop_taken", "with_walks"]
+__all__ = [
+    "NamedStop",
+    "StopPlace",
+    "also_named",
+    "as_likely",
+    "places_named",
+    "stop_taken",
+    "with_walks",
+]

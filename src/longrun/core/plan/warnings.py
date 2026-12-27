@@ -261,6 +261,9 @@ SEVERAL_SAID = " is in more than one region, and nothing else asked for says whi
 #: How a stop that only has the name of a street is said (`planning.Places`), for as long.
 CORNER_SAID = " is the name of no station here"
 
+#: How a name is said that stations of two towns have, and one was taken (`planning.Places`).
+TWO_STATIONS_SAID = " is the name of more than one station here"
+
 #: How a chosen stretch that does not reach the line is said (`plan.jumps`).
 JUMPS_SAID = "The line jumps "
 
@@ -304,6 +307,7 @@ def _of_the_request(note: str) -> bool:
         or "avoid-by-name lookups were made" in note
         or SEVERAL_SAID in note
         or CORNER_SAID in note
+        or TWO_STATIONS_SAID in note
     )
 
 
@@ -1139,6 +1143,7 @@ __all__ = [
     "PAST_SAID",
     "REFUSED_SAID",
     "SEVERAL_SAID",
+    "TWO_STATIONS_SAID",
     "SHUT_SAID",
     "SKIPPED_SAID",
     "STOPPED_SAID",

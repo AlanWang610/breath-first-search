@@ -68,14 +68,15 @@ says so. A route has dozens of the first, and each would be a request.
    it is called one. TriMet's bus stations have no `parent_station`, so the name has to do for those.
 3. A stop before a street corner, or a street of that name.
 4. A name that begins with the words before one that has them further on.
-5. The nearest to the run's other points, and any no more than 10 km further off. None of what follows is
+5. One that is no airport, where the words do not say airport. From Daly City, San Francisco was SFO.
+6. The nearest to the run's other points, and any no more than 10 km further off. None of what follows is
    enough to go to another town for: `stop:Civic Center` from San Francisco was San Jose's, 66 km away,
    because the near one is "Civic Center / UN Plaza" (review #293). A station at a street of the name does
    not count as the nearest: Phoenix has a Glendale Avenue, and Glendale is past it.
-6. Of stations within 10 km of each other, those with more than half as many lines as the busiest. This
+7. Of stations within 10 km of each other, those with more than half as many lines as the busiest. This
    is what tells Tempe's transportation centre from its shopping centre. Farther apart it says nothing:
    Portland's airport has one line, and an airfield 28 km from it is on two (review #282).
-7. The one whose name says it is the middle, then one not called after a crossing, then the nearest to
+8. The one whose name says it is the middle, then one not called after a crossing, then the nearest to
    the run's other points.
 
 Stations within 150 m of each other are one place, as on a board: a railway's and the bus station beside
@@ -87,6 +88,11 @@ A name is matched from where a word begins, so SFO is not the Salesforce Transit
 stop, its coordinates, up to three others of as good a name, and how far it is from the line if that is
 10 m or more. It is a coverage entry of the stop layer, so it is on every sheet and page and in
 `plan.json`, and edits, repairs and refreshes carry it on.
+
+**Two towns' stations about as near are a warning.** No order gets every name right: from Beaverton either
+of Portland's two airports is "the airport". So where another station of as good a name is over 10 km from the
+one that was taken, and no more than twice as far from the run's other points, the plan says so at its top and
+how to have that one (review #296).
 
 **A name that is only a street's is a warning too.** Olathe, Kansas has no stop with its name in the
 feeds, and Olathe Boulevard is 25 km from it. The stop there is taken, since the planner never asks
