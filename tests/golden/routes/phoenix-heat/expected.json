@@ -493,7 +493,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "0fbd130e7a0485dd12797cb238e3e25d43df8131d2aa5d9531e5ad48d897a293",
+  "measurements_sha256": "997f7f84a35c3fee13ba93bfc8461d456c0dfefc40585a95e0547e99d30c7e47",
   "pacing": {
     "duration_s": 2254.2,
     "finish": "2026-07-15T12:37:34"
@@ -1913,14 +1913,22 @@
       "measured_segments": 92,
       "summary": {
         "carry_capacity_ml": 500.0,
+        "food_known_open": 8,
+        "food_places": 38,
+        "food_without_hours": 30,
         "max_dry_gap_min": 25.834,
+        "max_food_gap_known_open_min": 15.561,
         "max_food_gap_min": 6.645,
         "max_toilet_gap_min": 23.106,
         "refills_needed": 0,
         "services_with_unreadable_hours": 0,
         "suggested_carry_ml": 258.344,
+        "toilet_places": 1,
+        "toilet_without_hours": 1,
         "water_hard_threshold_min": 75.0,
+        "water_places": 4,
         "water_soft_threshold_min": 45.0,
+        "water_without_hours": 4,
         "wbgt_used_c": 33.735
       },
       "waypoints": {
