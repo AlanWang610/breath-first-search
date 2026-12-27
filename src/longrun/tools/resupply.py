@@ -28,14 +28,18 @@ def services(
     buffer_m: float | None = None,
     types: list[str] | None = None,
     day: str | None = None,
+    start: str | None = None,
 ) -> dict[str, Any]:
     """`services_along` over one route, for the tool and the command alike.
 
-    `day` is today, where the route is, unless somebody says otherwise. Opening
-    hours are not read here, and the day still matters: a city's own list of fountains is
-    fetched for one, and kept for it.
+    `day` is today, where the route is, unless somebody says otherwise: a city's own list of
+    fountains is fetched for one, and kept for it. With a `start` urgent care is read at the hour
+    the run passes it, and one that is shut then is named only as shut. Without one no hours are
+    read, and those of the rest are `resupply_schedule`'s in either case.
     """
+    from longrun.core.geo.dem import sample_elevation
     from longrun.core.geo.segments import segment_route
+    from longrun.core.pacing.on_route import pace_route
     from longrun.core.scorers.services import DEFAULT_BUFFER_M, SERVICE_CATEGORIES, services_along
     from longrun.runtime import today_at
 
@@ -49,12 +53,18 @@ def services(
     if not 0 < reach <= MAX_BUFFER_M:
         return unavailable("services_along", f"buffer_m must be over 0 and at most {MAX_BUFFER_M}")
     route = read_route(gpx_path)
-    start = start_of(day or today_at(route.points[0]).isoformat())
-    with scoring_context(settings, route, start) as ctx:
+    start_at = start_of(day or today_at(route.points[0]).isoformat(), start)
+    with scoring_context(settings, route, start_at) as ctx:
+        segments = segment_route(route)
+        etas = None
+        if start:
+            heights = sample_elevation(route, ctx.rasters)
+            etas = pace_route(route, segments, ctx, start_at, heights).etas
         result = services_along(
             route,
-            segment_route(route),
+            segments,
             ctx,
+            etas,
             buffer_m=reach,
             types={category for category in SERVICE_CATEGORIES if category in types}
             if types
@@ -79,7 +89,8 @@ def register(server: Any, settings: ToolSettings) -> None:
             "Overture Places and a city's own list where it has one, with the distance to the "
             "next of each. types is any of water, toilet, food, medical (default all); "
             "buffer_m is how far off the route to look (default 200). Urgent care is always "
-            "looked for within 2 km."
+            "looked for within 2 km; with start (HH:MM) it is read at the hour the run passes, "
+            "and resupply_schedule reads the hours of the rest."
         ),
     )
     def _services_along(
@@ -89,9 +100,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         date: str | None = None,
         start: str | None = None,
     ) -> dict[str, Any]:
-        """`start` is accepted because every other scorer tool takes it, and unused because
-        nothing here changes with the hour."""
-        return services(settings, gpx_path, buffer_m, types, date)
+        return services(settings, gpx_path, buffer_m, types, date, start)
 
 
 __all__ = ["MAX_BUFFER_M", "TOOLS", "register", "services"]

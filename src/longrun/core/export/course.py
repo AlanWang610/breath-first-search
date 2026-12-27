@@ -356,10 +356,11 @@ def _by_group[Point: (PlanWaypoint, CoursePoint)](
 def _one_a_spot[Point: (PlanWaypoint, CoursePoint)](places: list[Point]) -> list[Point]:
     """One of the places at each spot: one with nothing against it, and then the nearest."""
 
-    def use(place: Point) -> tuple[int, float]:
-        less = _LESS_USE if place.kind == "water" else (*_LESS_USE, _NO_HOURS)
-        against = sum(words in (place.detail or "") for words in less)
-        return against, place.offset_m or 0.0
+    def use(place: Point) -> tuple[int, bool, float]:
+        said = place.detail or ""
+        against = sum(words in said for words in _LESS_USE)
+        # After those: a toilet for anybody is more use than a cafe's, whatever the map lacks.
+        return against, place.kind != "water" and _NO_HOURS in said, place.offset_m or 0.0
 
     spots: list[list[Point]] = []
     for place in places:

@@ -1418,18 +1418,12 @@ def _urgent_care_line(plan: Plan) -> list[str]:
     if read is None or "medical_count" not in read:
         return ["Urgent care: not established."]
     shut = int(read.get("medical_shut_count") or 0)
-    first_shut = (
-        f"{_named(str(read.get('nearest_shut_medical')))}, "
-        f"{float(read.get('nearest_shut_medical_m') or 0.0):.0f} m from the route, "
-        f"is shut when you pass at {read.get('nearest_shut_medical_at')}"
-        if shut
-        else ""
-    )
-    near = min(
+    first_shut = _shut_care(read) if shut else ""
+    marked = sorted(
         (w for w in plan.waypoints if w.kind == "medical" and w.offset_m is not None),
         key=lambda w: (w.offset_m or 0.0, w.cum_dist_m),
-        default=None,
     )
+    near = marked[0] if marked else None
     if near is None or near.offset_m is None:
         if shut:
             none = f"**No urgent care {within} is open when you pass.**"
@@ -1442,11 +1436,33 @@ def _urgent_care_line(plan: Plan) -> list[str]:
     every = (OPEN_IN_PASSING, NO_HOURS, UNREAD_HOURS)
     hours = next((f", {said}" for said in every if said in (near.detail or "")), "")
     nearer = float(read.get("nearest_shut_medical_m") or 0.0) < near.offset_m if shut else False
+    known = next((w for w in marked if OPEN_IN_PASSING in (w.detail or "")), None)
+    surer = (
+        f" The nearest known to be open when you pass: {_named(known.label)}"
+        f"{who_for(known.label)}, {known.offset_m or 0.0:.0f} m from the route at "
+        f"{known.cum_dist_m / 1000:.1f} km."
+        if known and known is not near
+        else ""
+    )
     return [
         f"**Nearest urgent care:** {_named(near.label)}{who_for(near.label)}, "
         f"{near.offset_m:.0f} m from the route at {near.cum_dist_m / 1000:.1f} km{hours}{more}."
+        + surer
         + (f" Nearer, {first_shut}." if nearer else "")
     ]
+
+
+def _shut_care(read: Mapping[str, Any]) -> str:
+    """The nearest urgent care that is shut: where it is, when it is passed, and when it opens."""
+    at = read.get("nearest_shut_medical_cum_m")
+    opens = read.get("nearest_shut_medical_opens")
+    return (
+        f"{_named(str(read.get('nearest_shut_medical')))}, "
+        f"{float(read.get('nearest_shut_medical_m') or 0.0):.0f} m from the route"
+        + (f" at {at / 1000:.1f} km" if isinstance(at, int | float) else "")
+        + f", is shut when you pass at {read.get('nearest_shut_medical_at')}"
+        + (f" and opens at {opens}" if opens else "")
+    )
 
 
 def _named(label: str) -> str:

@@ -623,7 +623,10 @@ def without_hours_said(values: Mapping[str, Any]) -> str | None:
             said.append(f"{missing} of {of} {one if of == 1 else several}")
     if not said:
         return None
-    return f"No hours on the map for {', '.join(said)}: counted as open unless said otherwise"
+    return (
+        f"No hours on the map for {', '.join(said)}: they may be shut, and are counted as open "
+        "except where this says otherwise"
+    )
 
 
 score = resupply_schedule

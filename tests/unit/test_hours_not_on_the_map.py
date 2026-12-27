@@ -104,8 +104,8 @@ def test_at_night_nothing_without_hours_is_called_open_on_any_surface(tmp_path: 
     assert (values["food_places"], values["food_without_hours"]) == (10, 9)
     assert values["max_food_gap_min"] < 10 < 30 < values["max_food_gap_known_open_min"]
     counted = (
-        "No hours on the map for 1 of 1 tap, 1 of 2 toilets, 9 of 10 places selling food: counted "
-        "as open unless said otherwise"
+        "No hours on the map for 1 of 1 tap, 1 of 2 toilets, 9 of 10 places selling food: they "
+        "may be shut, and are counted as open except where this says otherwise"
     )
     far, near = values["max_food_gap_known_open_min"], values["max_food_gap_min"]
     food = (
@@ -201,8 +201,8 @@ def test_an_urgent_care_that_is_shut_is_not_the_nearest(
     assert marked["Quiet Clinic"].endswith(f"; {NO_HOURS}")
     if shut:
         assert "route, 1 of them shut when you pass." in line
-        nearer = "Nearer, Near Clinic, 100 m from the route, is shut when you pass at 03:0"
-        assert nearer in line
+        nearer = "Nearer, Near Clinic, 100 m from the route at 1.0 km, is shut when you pass at "
+        assert nearer in line and line.endswith(" and opens at 08:00.")
     else:
         assert "shut" not in line
 
@@ -214,9 +214,56 @@ def test_with_every_urgent_care_shut_the_sheet_says_so_and_names_the_nearest(
     _map(tmp_path, ("urgent_care", 1_000, 100, DAY), layer="places", names=["Near Clinic"])
     plan, sheet, _ = _score(tmp_path, "03:00")
     assert (
-        "**No urgent care within 2 km of the route is open when you pass.** The nearest, " in sheet
+        "**No urgent care within 2 km of the route is open when you pass.** The nearest, "
+        "Near Clinic, 100 m from the route at 1.0 km, is shut when you pass at 03:0" in sheet
     )
+    assert " and opens at 08:00." in sheet
     assert _said(plan, "medical") == [] and _summary(plan, "services_along")["medical_count"] == 1
+
+
+@pytest.mark.parametrize("quiet", [1, 7])
+def test_the_nearest_known_to_be_open_is_named_past_those_without_hours(
+    tmp_path: Path, quiet: int
+) -> None:
+    """At three in the morning a clinic that may be shut is not all the sheet has to say, and
+    the hospital is on the map however many of those are nearer."""
+    clinics = [("urgent_care", 1_000.0 + i * 500, 100.0 + i * 50, None) for i in range(quiet)]
+    _map(tmp_path, ("toilets", 100, 0, None))
+    _map(
+        tmp_path,
+        *clinics,
+        ("urgent_care", 6_000, 900, "24/7"),
+        layer="places",
+        names=[*(f"Quiet {i}" for i in range(quiet)), "Far ER"],
+    )
+    plan, sheet, _ = _score(tmp_path, "03:00")
+    [line] = [each for each in sheet.splitlines() if "Nearest urgent care" in each]
+    assert line.startswith("**Nearest urgent care:** Quiet 0, ") and NO_HOURS in line
+    assert line.endswith(
+        " The nearest known to be open when you pass: Far ER, 901 m from the route at 6.0 km."
+    )
+    marked = [w.label for w in plan.waypoints if w.kind == "medical"]
+    assert "Far ER" in marked and len(marked) == min(quiet + 1, 5)
+
+
+def test_the_tool_reads_urgent_care_at_the_start_it_is_given(tmp_path: Path) -> None:
+    from longrun.tools.base import ToolSettings
+    from longrun.tools.resupply import services
+
+    _map(tmp_path, ("toilets", 100, 0, None))
+    _map(tmp_path, ("urgent_care", 1_000, 100, DAY), layer="places", names=["Near Clinic"])
+    settings, gpx = ToolSettings(root=tmp_path, offline=True), str(_gpx(tmp_path, 10_000))
+
+    def asked(start: str | None) -> tuple[list[str], dict[str, Any]]:
+        found = services(settings, gpx, types=["medical"], day="2026-03-15", start=start)
+        [summary] = [m for m in found["measurements"] if m["segment_id"] == ROUTE_SUMMARY_ID]
+        return [w["detail"] for w in found["waypoints"]], summary["values"]
+
+    details, values = asked("03:00")
+    assert details == [] and values["nearest_shut_medical"] == "Near Clinic"
+    assert values["nearest_shut_medical_opens"] == "08:00"
+    assert asked("12:00")[0] == [f"urgent care, 100 m from the route; {OPEN_IN_PASSING}"]
+    assert asked(None)[0] == ["urgent care, 100 m from the route"]
 
 
 def test_with_no_hour_to_ask_about_only_missing_hours_are_said(tmp_path: Path) -> None:

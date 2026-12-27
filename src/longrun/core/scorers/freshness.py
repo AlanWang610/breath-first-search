@@ -32,7 +32,7 @@ TIME_DEPENDENT = frozenset(
         "heat_stress",  # WBGT at arrival; reads sun_exposure through `prior`
         "lighting",  # solar elevation against civil twilight
         "air_quality",  # hourly AQI at arrival
-        "services_along",  # a city's fountain list is an adapter fetch, and some close for winter
+        "services_along",  # urgent care's hours at arrival; a city's fountain list is a fetch
         "resupply_schedule",  # opening_hours at arrival; reads heat_stress through `prior`
         "hazards",  # seasonal snow only, via etas[0].date() - but that is enough
         "closures",  # adapter fetch on the clock's date; flag timing on the ETA

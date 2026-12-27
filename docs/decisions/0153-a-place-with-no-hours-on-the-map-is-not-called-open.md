@@ -42,10 +42,12 @@ toilet off the line that ends a gap says that it has no hours.
 
 **Urgent care is read at the hour the run is nearest to it.** One that is shut then is counted, is not on the
 map or the watch, and is named in the sheet only as shut, where it is nearer than the one named or where all
-are. With no start, as in `longrun services`, only missing hours are said.
+are, with the hour it opens that day. Where the nearest has no hours, the nearest known to be open is named
+beside it, and is always on the map. With no start, as in `longrun services`, only missing hours are said.
 
-**A watch keeps the toilet or clinic known to be open, of two at a spot.** Not the tap: the nearest one is
-better than one 40 m further with hours.
+**A watch keeps the toilet or clinic known to be open, of two at a spot.** Not over one that anybody can use:
+a cafe's toilet or a children's hospital still comes second. And not the tap: the nearest one is better than
+one 40 m further with hours.
 
 `open_when` answers `None` for no hours, and `no_hours` says which kind of `None` it is. `is_open` still reads
 absent hours as open, since a gate is asked by it.

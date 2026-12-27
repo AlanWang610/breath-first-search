@@ -63,7 +63,7 @@ from longrun.core.scorers._common import (
     route_frame,
     tagged_rows,
 )
-from longrun.core.scorers._hours import is_open, sun_at
+from longrun.core.scorers._hours import is_open, next_open, sun_at
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.crossings import NODES_LAYER
 
@@ -753,7 +753,21 @@ def _add_medical(
         summary["nearest_shut_medical"] = nearest.label
         summary["nearest_shut_medical_m"] = round(nearest.offset_m, 1)
         summary["nearest_shut_medical_at"] = f"{passed:%H:%M}"
-    result.waypoints.extend(not_shut[:MEDICAL_WAYPOINTS])
+        summary["nearest_shut_medical_cum_m"] = round(nearest.cum_m, 1)
+        opens = next_open(str(nearest.tags.get("opening_hours") or ""), passed, sun)
+        # Not where the season is what shuts it, or where it is another day's business.
+        if opens and opens.date() == passed.date() and open_when(nearest.tags, opens, sun):
+            summary["nearest_shut_medical_opens"] = f"{opens:%H:%M}"
+    marked = not_shut[:MEDICAL_WAYPOINTS]
+    if not any(_known_open(each) for each in marked):
+        # The nearest known to be open has a place, however many without hours are nearer.
+        known = next((each for each in not_shut if _known_open(each)), None)
+        marked = [*marked[: MEDICAL_WAYPOINTS - 1], known] if known else marked
+    result.waypoints.extend(marked)
+
+
+def _known_open(place: PlanWaypoint) -> bool:
+    return OPEN_IN_PASSING in (place.detail or "")
 
 
 def who_for(label: str) -> str:

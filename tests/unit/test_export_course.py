@@ -606,6 +606,9 @@ def test_dangers_and_water_are_never_thinned_to_make_room() -> None:
         ("water", "open at arrival; for customers", NO_HOURS),
         ("toilet", NO_HOURS, "open at arrival"),
         ("medical", f"urgent care, 18 m from the route; {NO_HOURS}", OPEN_IN_PASSING),
+        # What anybody can use comes first, though the map has hours for the other alone.
+        ("toilet", "open at arrival; for customers", NO_HOURS),
+        ("medical", f"{who_for('Mercy Childrens Hospital')}; {OPEN_IN_PASSING}", NO_HOURS),
     ],
 )
 def test_of_two_at_a_spot_the_one_anybody_can_use_is_kept(kind: Any, near: str, far: str) -> None:
