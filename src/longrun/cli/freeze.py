@@ -73,6 +73,7 @@ DEFAULT_LAYERS: tuple[str, ...] = (
     "places",
     "parks",
     "railways",
+    "tidal_areas",
     "flowlines",
     "transit_stops",
     "transit_timetable",

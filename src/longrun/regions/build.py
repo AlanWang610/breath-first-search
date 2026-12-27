@@ -372,6 +372,15 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     else:
         blocked.append("osm (no extract)")
 
+    if (ctx.wants("osm") or ctx.wants("tidal_areas")) and (
+        ctx.spec.osm_extract and ctx.spec.osm_extract.exists()
+    ):
+        from longrun.core.data.tidal_areas import load_tidal_areas
+
+        tidal = load_tidal_areas(ctx.spec.osm_extract, ctx.connection, region=ctx.spec.name)
+        counts["tidal_areas"] = tidal.total
+        ctx.log(f"  tidal areas: {tidal.line()}")
+
     year = newest_tiger_year(datetime.now(UTC).year) if "tiger" in ctx.refresh else str(TIGER_YEAR)
 
     def touched() -> list[str]:

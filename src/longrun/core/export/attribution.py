@@ -529,6 +529,7 @@ def _layer_sources() -> dict[str, str]:
 #: stops it coming back a third time.
 DERIVED_SOURCES: dict[str, str] = {
     "way_matching": "osm",
+    "tidal_areas": "osm",
     "dem": "3dep",
     "elevation": "3dep",
     "canopy_raster": "canopy",
