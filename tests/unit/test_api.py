@@ -702,7 +702,7 @@ def test_a_drawn_polygon_is_rounded_server_side(client: Any, runner: Any, scored
     assert all(value == round(value, 6) for point in ring for value in point)
     messages = " ".join(event.message for event in runner.events(job_id))
     assert "drawn without it" in messages, "the frozen policy is admitted, not papered over"
-    assert "ask for other ways past the stretch" in messages and "re-route" not in messages
+    assert "Repair on the page, or longrun repair" in messages and "re-route" not in messages
 
 
 def test_two_drawn_areas_get_two_ids(client: Any, runner: Any, scored: Path) -> None:
