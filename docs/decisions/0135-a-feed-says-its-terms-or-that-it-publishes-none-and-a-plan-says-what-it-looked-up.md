@@ -42,7 +42,8 @@ read and the file gives its date. No terms were accepted, and nothing was signed
   credit: in the GPX's description and not in `<copyright>`, which names one licence, the map's. A FIT
   carries no departures and no credit.
 * `longrun region-terms` writes a region file's terms over the loaded ones. A build does too, but it loads
-  every timetable again to do it.
+  every timetable again to do it. Since 2026-12-27 it writes where each feed publishes GTFS-realtime as
+  well (ADR 0079).
 
 ADR 0066 says GTFS has nowhere to carry a licence. The standard still has not, and two of these files try:
 San Francisco Bay Ferry's has a `licenses.txt`, and Trillium's have an empty `feed_license` column. The

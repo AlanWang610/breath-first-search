@@ -56,3 +56,37 @@ for the next hour or two, and an alert posted days ahead that the station will b
 On 2026-12-24 MBTA's feed held 1,897 trips and all 1,897 were in the loaded timetable. BART's
 held 80 and none were, because the timetable BART publishes that day begins 2027-01-11: a plan
 for that date is told its date is outside the calendar, not given a wrong train.
+
+## Addendum, 2026-12-27: every keyless feed is asked, where its ids are the timetable's
+
+BART and MBTA were the only ones named. The scope says "where published", so every live feed the Mobility
+Database lists for a loaded agency was looked at, each asked once or twice, and its ids compared with
+`gtfs.departures`, `gtfs.stations` and `gtfs.routes`.
+
+| Feed | Trips | Alerts | What was seen |
+|---|---|---|---|
+| Santa Cruz METRO | yes | yes | 90 of 90 trips, 558 of 558 stops; the alerts' 6 stops and 10 routes too |
+| Emery Go-Round | yes | yes | 15 of 15 trips |
+| MVgo | yes | yes | both empty on a Saturday evening |
+| Mountain View Community Shuttle | yes | yes | no trip running; both stops of its alerts |
+| SMART, Wilsonville | yes | yes | 2 of 2 trips |
+| Yamhill County | yes | yes | 2 of 2 trips |
+| ClackCo Connects, Clackamas | **no** | yes | the live trips are of the vendor's own timetable: 0 of its 67 trips, 169 stops and 4 routes are in the loaded one |
+| Sandy Area Metro | **no** | yes | the same: 0 of 130 trips, 259 stops and 6 routes |
+| Washington Park Shuttle | needs a key | yes | empty |
+
+- **A trip feed whose ids are another timetable's is not named.** It answers, and can amend nothing. Its
+  alerts are named where they are for the whole agency, as all five seen were. One for a stop or a route
+  would be left out, because the id is not known here.
+- **Left out because they need a key**: VTA, San Francisco Bay Ferry, VINE, RideKC and Tillamook (the
+  vendor's), Muni, Caltrain and Tri Delta (511.org's), TriMet with the Portland Streetcar, and Marin
+  Transit. **Valley Metro**, Phoenix's only agency, is listed as needing none, and its address carries an
+  `apiKey` that no page of the agency's was found to give out. It was not called and is not committed.
+- **Left out because it is down**: C-TRAN's trip updates answered 521.
+- For every other loaded agency the Database lists no live feed.
+- `longrun region-terms` writes the addresses into a loaded region. A build does too, and loads every
+  timetable again.
+- **`live_at` was set when the feed amended any departure of three days, on the board or not.** A bus that
+  had already gone made the scheduled times after it "live", which reads as on time. It is now set only
+  for a time that is on the board, or a cancellation. Otherwise the board says "scheduled times: the live
+  feed names none of these departures", which is also what a feed with other ids gets.

@@ -426,3 +426,98 @@ def test_an_undated_update_about_a_run_that_is_not_here_amends_nothing(tmp_path:
     board = _daily_board(tmp_path, _update("A", _stop("P1", time=morning), day=""))
     assert [f"{t:%H:%M}" for t in board.lines[0].next] == ["18:28", "18:48", "19:08"]
     assert board.live_at is None
+
+
+# --- a feed that is live and not about this timetable ---------------------------------------
+
+
+def test_a_feed_with_another_timetables_ids_says_so_and_not_that_buses_are_on_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sandy's and Clackamas's live trips are of the vendor's own copy of the timetable. Such a
+    feed answers, is fresh, and knows neither the trips nor the stops here."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from longrun.tools.base import ToolSettings
+    from longrun.tools.server import build_server
+
+    due = datetime(2026, 9, 13, 1, 28, tzinfo=UTC)
+    agency = _Agency(
+        trips=_feed(_update("1017198", _stop("9001", time=due)), _update("1017199", relation=3)),
+        alerts=_feed(_alert("Buses are on detour")),
+    )
+    monkeypatch.setattr(
+        "longrun.runtime.live_transit",
+        lambda cache, budget=None, *, offline=False: LiveTransit(
+            cache, budget, offline=offline, now=lambda: NOW, get=agency
+        ),
+    )
+    write_slice(_slice(), tmp_path / SLICE_FILE)
+    gpd.GeoDataFrame(
+        {"stop_key": ["t:P1"], "feed": ["t"], "name": ["Embarcadero"]},
+        geometry=[Point(-122.39, 37.79)],
+        crs="EPSG:4326",
+    ).to_file(tmp_path / "transit_stops.gpkg", driver="GPKG")
+    server = build_server(ToolSettings(root=tmp_path))
+    tool = next(t for t in server._tool_manager.list_tools() if t.name == "transit_at")
+
+    (board,) = tool.fn(lat=37.79, lon=-122.39, date="2026-09-12", time="18:20")["boards"]
+    assert TRIPS in agency.asked
+    assert board["live_at"] is None
+    assert board["live_reason"] == "the live feed names none of these departures"
+    assert board["summary"].startswith("Red to Millbrae 18:28, 18:48, 19:08")
+    assert [line["late_min"] for line in board["lines"]] == [[]]
+    # An alert for the whole agency needs no id, and is why such a feed is still worth asking.
+    assert [alert["header"] for alert in board["alerts"]] == ["Buses are on detour"]
+
+
+def test_a_bus_that_has_gone_does_not_make_the_ones_after_it_live(tmp_path: Path) -> None:
+    """The feed named the 18:28, which the runner had missed. The board said "live: 18:48", a time
+    nothing live had been said of."""
+    gone = datetime(2026, 9, 13, 1, 30, tzinfo=UTC)
+    agency = _Agency(trips=_feed(_update("A", _stop("P1", time=gone))))
+    board = _board(tmp_path, agency, HERE + timedelta(minutes=20))
+    assert [f"{t:%H:%M}" for t in board.lines[0].next] == ["18:48", "19:08"]
+    assert board.live_at is None and "names none of these" in board.live_reason
+    assert not board.summary().startswith("live") and board.lines[0].late_min == []
+
+
+def test_the_regions_ask_every_keyless_feed_whose_ids_are_the_timetables() -> None:
+    """Scope 7.7, "GTFS-RT where published". Which publish, and which are left out and why, is
+    ADR 0079's addendum."""
+    from urllib.parse import parse_qs, urlsplit
+
+    from longrun.regions.build import RegionSpec
+
+    regions = Path(__file__).resolve().parents[2] / "deploy" / "regions"
+    feeds = {
+        name: source
+        for path in regions.glob("*.yaml")
+        if path.name != "routers.yaml"
+        for name, source in RegionSpec.load(path).gtfs.items()
+    }
+    alerted = {name for name, source in feeds.items() if source.realtime_alerts}
+    predicted = {name for name, source in feeds.items() if source.realtime_trips}
+    assert predicted == {
+        "bart",
+        "mbta",
+        "santa-cruz-metro",
+        "emery-go-round",
+        "mvgo",
+        "mountain-view-community",
+        "smart-wilsonville",
+        "yamhill-county-transit",
+    }
+    # Live trips with another timetable's ids, and one with no live trips to ask for without a key.
+    assert alerted - predicted == {
+        "clackamas-county",
+        "sandy-area-metro",
+        "washington-park-shuttle",
+    }
+    assert predicted <= alerted
+    for name in alerted:
+        for url in filter(None, (feeds[name].realtime_trips, feeds[name].realtime_alerts)):
+            parts = urlsplit(url)
+            assert parts.scheme == "https" and parts.username is None, name
+            assert set(parse_qs(parts.query)) <= {"types"}, f"{name} is asked with a key"

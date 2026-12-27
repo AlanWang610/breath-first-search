@@ -364,3 +364,32 @@ def test_a_specs_terms_are_written_over_a_loaded_feeds_and_nothing_else_is(
     assert after == replace(before, **terms)
     assert record_feed_terms(conn, REGION, spec, schema=SCHEMA) == ([], ["unloaded"])
     assert record_feed_terms(conn, "elsewhere", spec, schema=SCHEMA) == ([], ["alpha", "unloaded"])
+
+
+def test_a_specs_live_addresses_are_written_without_loading_a_timetable_again(
+    conn: Any, tmp_path: Path
+) -> None:
+    """ADR 0079: nine feeds were found to publish live after their timetables were loaded. A region
+    loaded before there were columns for them takes them as well."""
+    from longrun.core.data.gtfs import record_feed_terms
+
+    path = _feed(tmp_path, "alpha", "a-1", 37.79)
+    bare = FeedSource(path=path, licence="The terms")
+    load_gtfs(conn, REGION, {"alpha": path}, schema=SCHEMA, sources={"alpha": bare})
+    [before] = [r for r in read_feed_records(conn, REGION, schema=SCHEMA) if r.feed == "alpha"]
+    conn.execute(
+        f"ALTER TABLE {SCHEMA}.feeds DROP COLUMN realtime_trips, DROP COLUMN realtime_alerts"
+    )
+
+    live = {"realtime_trips": "https://a.example/t.pb", "realtime_alerts": "https://a.example/a.pb"}
+    spec = {"alpha": bare.model_copy(update=live)}
+    assert record_feed_terms(conn, REGION, spec, schema=SCHEMA) == (["alpha"], [])
+    [after] = [r for r in read_feed_records(conn, REGION, schema=SCHEMA) if r.feed == "alpha"]
+    assert after == replace(before, **live)
+    assert record_feed_terms(conn, REGION, spec, schema=SCHEMA) == ([], [])
+    # A feed that stopped publishing is no longer asked.
+    assert record_feed_terms(conn, REGION, {"alpha": bare}, schema=SCHEMA) == (["alpha"], [])
+    [gone] = [r for r in read_feed_records(conn, REGION, schema=SCHEMA) if r.feed == "alpha"]
+    assert gone == before
+    # A region with no transit has nothing to write, and may have no table to write it in.
+    assert record_feed_terms(conn, REGION, {}, schema="no_such_schema") == ([], [])

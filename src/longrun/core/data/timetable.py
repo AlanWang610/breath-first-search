@@ -87,6 +87,10 @@ NIGHT_ENDS = time(4, 0)
 #: `core/scorers`.
 WALK_TO_STOP_M_PER_S = 1.2
 
+#: What a board says of a live feed that was read and has nothing about its times: its trips are
+#: other ones, or have ids this timetable does not.
+SILENT = "the live feed names none of these departures"
+
 #: Boards `boards_near` returns at most, nearest station first.
 NEAR_LIMIT = 5
 
@@ -788,6 +792,16 @@ def board_of_one(
             )
         )
     lines.sort(key=lambda line: (line.next[0], line.route, line.headsign))
+    if (
+        answered.live_at
+        and lines
+        and not answered.cancelled
+        and not any(minutes is not None for line in lines for minutes in line.late_min)
+    ):
+        # What the feed amended is not on the board: a bus that has gone, or tomorrow's. These
+        # times are the schedule's, and called live they read as on time.
+        lines = [line.model_copy(update={"late_min": []}) for line in lines]
+        answered = answered.model_copy(update={"live_at": None, "live_reason": SILENT})
     if not lines:
         return answered.model_copy(
             update={
@@ -965,7 +979,7 @@ def _amend(
                 if departures and not cancelled and all(d.late_min is None for d in departures):
                     # Read, and it speaks about none of these: the times stay the schedule's
                     # and must not be shown as live ones.
-                    said = {"live_reason": "the live feed names none of these departures"}
+                    said = {"live_reason": SILENT}
                 horizon = arrive_at + timedelta(minutes=HORIZON_MIN)
                 said["cancelled"] = [
                     text for when, text in sorted(cancelled) if arrive_at <= when <= horizon
