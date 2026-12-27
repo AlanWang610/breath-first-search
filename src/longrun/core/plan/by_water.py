@@ -28,7 +28,7 @@ import shapely
 
 from longrun.core.data.cache import CacheMiss
 from longrun.core.geo.gpx import haversine_m, off_line_m
-from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.geometry import LatLon, Pin, Route
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
 from longrun.core.models.plan import TOO_SMALL_TO_SAY, Attempt
 from longrun.core.routing.avoid import drawn_ground
@@ -333,7 +333,7 @@ def drawn_through(
     the place than the scorer counts, which is what a tap inside a fence looks like.
     """
     first, last = between.points[0], between.points[-1]
-    ends = [LatLon(lat=p.lat, lon=p.lon) for p in (first, last)]
+    ends = [Pin(lat=p.lat, lon=p.lon) for p in (first, last)]
     try:
         way = router.route(
             [ends[0], stop.position, ends[1]], avoid_polygons=areas or None, custom_model=costing

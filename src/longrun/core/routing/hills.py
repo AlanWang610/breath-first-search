@@ -98,7 +98,7 @@ class CheckedHills:
                 avoid_polygons=avoid_polygons,
                 custom_model=custom_model,
             )
-        from longrun.core.models.geometry import LatLon
+        from longrun.core.models.geometry import Pin
         from longrun.core.routing.detour import detour_area, detour_waypoints
 
         areas = list(avoid_polygons or [])
@@ -106,7 +106,7 @@ class CheckedHills:
             return []
         if around is None:
             ends = (gpx.points[0], gpx.points[-1])
-            waypoints = [LatLon(lat=p.lat, lon=p.lon) for p in ends]
+            waypoints: list[LatLon] = [Pin(lat=p.lat, lon=p.lon) for p in ends]
         else:
             waypoints = detour_waypoints(gpx, *around)
             if len(waypoints) < 2:

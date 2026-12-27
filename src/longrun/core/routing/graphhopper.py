@@ -38,7 +38,8 @@ from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import CacheMiss
 from longrun.core.geo.gpx import DEFAULT_DEDUPE_M, cumulative_after_normalize, densify, normalize
-from longrun.core.models.geometry import LatLon, Route, RoutePoint, RouteSource
+from longrun.core.models.context import BudgetExceeded
+from longrun.core.models.geometry import LatLon, Pin, Route, RoutePoint, RouteSource
 from longrun.core.models.routing import (
     FERRY,
     FERRY_SIGN,
@@ -206,13 +207,104 @@ def route_body(
         body["custom_model"] = model
     if alternatives > 0:
         body["algorithm"] = "alternative_route"
-        body["alternative_route.max_paths"] = alternatives
+        body[MAX_PATHS] = alternatives
     if details:
         # Per-interval values of the named encoded values, indexed into `points`. Absent
         # unless asked for, and keyed in `cached.route_args` only when present, so every
         # request recorded before M23 hashes as it always did.
         body["details"] = list(details)
     return body
+
+
+MAX_PATHS = "alternative_route.max_paths"
+
+#: How far a place somebody gave may be moved before it is asked whether it was on a bridge or in
+#: a tunnel, and how near one it then has to be (ADR 0139). Of 937 mapped places within 40 m of
+#: one, two were taken onto it; of the bridges whose middle was moved that far, every one. The
+#: width of a deck is in the second: its walkway is up to 12 m from the middle of the road.
+GIVEN_FAR_M = 50.0
+NEAR_M = 15.0
+
+#: The same for a pin, which is on its line exactly where the line was drawn and as near as a
+#: watch where it was supplied. Between `PIN_FAR_M` and `NEAR_M` only the first kind is moved:
+#: a noisy line on a street over a tunnel is as near the tunnel as it is the street.
+PIN_FAR_M = 5.0
+PIN_ON_M = 1.0
+
+#: What is still kept off when a point is asked for where it is. A boat, always, and a tunnel for
+#: a car: a crew is met on the ground over it.
+KEPT_OFF: dict[str, list[str]] = {FOOT_PROFILE: ["ferry"], CAR_PROFILE: ["ferry", "tunnel"]}
+
+
+def where_asked(
+    ask: Callable[[dict[str, Any], list[LatLon]], list[dict[str, Any]]],
+    body: dict[str, Any],
+    waypoints: Sequence[LatLon],
+) -> list[dict[str, Any]]:
+    """The router's answer, with no point moved off the bridge or out of the tunnel it is on.
+
+    Every region's router is configured to take a point to the nearest way that is neither
+    (`routing.snap_preventions_default`), and says where it took it. That is right for a place
+    beside or over one: a corner above a tunnel must not begin inside it. So the router is asked
+    without that rule only where it moved a point far, and the answer is used only where that puts
+    the point back. The rule holds for a whole request, so a point that is not in question is asked
+    for where the first answer had it.
+
+    The first answer stands where another cannot be had.
+    """
+    first = ask(body, list(waypoints))
+    kept_off = {"snap_preventions": KEPT_OFF[body["profile"]]}
+    alone = {key: body[key] for key in body if key not in ("details", "algorithm", MAX_PATHS)}
+
+    def is_on_one(point: LatLon, was_m: float) -> bool:
+        """Asked of the point by itself. A place in a park is as far from any way, and there the
+        line, which can be 100 km, is not asked for twice to find that out."""
+        at = [point.lon, point.lat]
+        found = ask({**alone, "instructions": False, "points": [at, at], **kept_off}, [point] * 2)
+        return any(_is_back(point, was_m, now_m) for now_m in _moved_m(found, [point] * 2))
+
+    try:
+        moved = [
+            i
+            for i, (point, was_m) in enumerate(
+                zip(waypoints, _moved_m(first, waypoints), strict=False)
+            )
+            if _is_far(point, was_m) and is_on_one(point, was_m)
+        ]
+        if not moved:
+            return first
+        there = first[0]["snapped_waypoints"]["coordinates"]
+        points = [
+            point if i in moved else LatLon(lat=float(there[i][1]), lon=float(there[i][0]))
+            for i, point in enumerate(waypoints)
+        ]
+        again = [[point.lon, point.lat] for point in points]
+        return ask({**body, "points": again, **kept_off}, points)
+    except (NoRouteError, RouterUnavailable, BudgetExceeded):
+        return first
+
+
+def _moved_m(paths: list[dict[str, Any]], waypoints: Sequence[LatLon]) -> list[float]:
+    """How far the router took each point to reach a way, or nothing where it did not say."""
+    from longrun.core.geo.gpx import haversine_m
+
+    there = ((paths[0].get("snapped_waypoints") or {}) if paths else {}).get("coordinates") or []
+    if len(there) != len(waypoints):
+        return []
+    return [
+        haversine_m(p.lat, p.lon, float(at[1]), float(at[0]))
+        for p, at in zip(waypoints, there, strict=True)
+    ]
+
+
+def _is_far(point: LatLon, moved_m: float) -> bool:
+    return moved_m > (PIN_FAR_M if isinstance(point, Pin) else GIVEN_FAR_M)
+
+
+def _is_back(point: LatLon, was_m: float, now_m: float) -> bool:
+    if isinstance(point, Pin) and was_m <= NEAR_M:
+        return now_m <= PIN_ON_M
+    return now_m <= NEAR_M
 
 
 def path_way_classes(path: dict[str, Any]) -> list[tuple[WayClass, float]]:
@@ -427,7 +519,7 @@ class GraphHopperRouter:
         body = route_body(
             waypoints, profile, avoid_polygons, custom_model, details=(WAY_ID_DETAIL,)
         )
-        return path_to_route(self.paths(body, waypoints)[0], route_id="generated")
+        return path_to_route(where_asked(self.paths, body, waypoints)[0], route_id="generated")
 
     def route_cues(
         self,
@@ -445,7 +537,7 @@ class GraphHopperRouter:
             instructions=True,
             details=(WAY_ID_DETAIL,),
         )
-        paths = self.paths(body, waypoints)
+        paths = where_asked(self.paths, body, waypoints)
         return path_to_route(paths[0], route_id="generated"), cue_sheet_of(paths[0])
 
     def route_summaries(
@@ -473,11 +565,11 @@ class GraphHopperRouter:
             alternatives=alternatives if len(waypoints) == 2 else 0,
             details=(*summary_details(has_lts=has_lts), WAY_ID_DETAIL),
         )
-        return summaries_of(self.paths(body, waypoints), name)
+        return summaries_of(where_asked(self.paths, body, waypoints), name)
 
     def drive_legs(self, waypoints: list[LatLon]) -> list[DriveLeg]:
         """The drive between each two consecutive points, on the car profile (scope 7.7)."""
-        return legs_of(self.paths(drive_body(waypoints), waypoints)[0])
+        return legs_of(where_asked(self.paths, drive_body(waypoints), waypoints)[0])
 
     def alternatives(
         self,
@@ -520,9 +612,9 @@ class GraphHopperRouter:
             return []
 
         if around is None:
-            waypoints = [
-                LatLon(lat=gpx.points[0].lat, lon=gpx.points[0].lon),
-                LatLon(lat=gpx.points[-1].lat, lon=gpx.points[-1].lon),
+            waypoints: list[LatLon] = [
+                Pin(lat=gpx.points[0].lat, lon=gpx.points[0].lon),
+                Pin(lat=gpx.points[-1].lat, lon=gpx.points[-1].lon),
             ]
             areas = list(avoid_polygons or [])
         else:
@@ -545,7 +637,7 @@ class GraphHopperRouter:
             details=(WAY_ID_DETAIL,),
         )
         try:
-            paths = self.paths(body, waypoints)
+            paths = where_asked(self.paths, body, waypoints)
         except (RouterUnavailable, NoRouteError):
             # An alternatives failure degrades scope 8.1 step 6 to flag-but-don't-fix,
             # exactly as `NullRouter` does. It must never take a plan down.
@@ -923,6 +1015,7 @@ __all__ = [
     "path_to_route",
     "route_body",
     "url_from_env",
+    "where_asked",
 ]
 
 

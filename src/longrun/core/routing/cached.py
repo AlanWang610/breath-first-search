@@ -43,11 +43,12 @@ Three rules, each of which fails silently if broken:
 from __future__ import annotations
 
 from collections.abc import Sequence
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, args_hash, fetch, peek
 from longrun.core.geo.gpx import haversine_m
-from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.geometry import LatLon, Pin, Route
 from longrun.core.models.routing import CueSheet
 from longrun.core.routing.base import CostingModel, NoRouteError, RouterUnavailable
 from longrun.core.routing.detour import detour_area, detour_waypoints, round_coordinates
@@ -66,6 +67,7 @@ from longrun.core.routing.graphhopper import (
     route_body,
     summaries_of,
     summary_details,
+    where_asked,
 )
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -198,7 +200,7 @@ class CachedRouter:
             waypoints, profile, avoid_polygons, custom_model, details=(WAY_ID_DETAIL,)
         )
         wait_s = max(TIMEOUT_S, min(LINE_WAIT_S, LINE_SHARE * self.budget.time_left_s))
-        paths = self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints, wait_s))
+        paths = self._paths(body, waypoints, wait_s)
         return path_to_route(paths[0], route_id="generated")
 
     def route_cues(
@@ -222,7 +224,7 @@ class CachedRouter:
             instructions=True,
             details=(WAY_ID_DETAIL,),
         )
-        paths = self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints))
+        paths = self._paths(body, waypoints)
         return path_to_route(paths[0], route_id="generated"), cue_sheet_of(paths[0])
 
     def route_summaries(
@@ -246,12 +248,12 @@ class CachedRouter:
             alternatives=alternatives if len(waypoints) == 2 else 0,
             details=(*summary_details(has_lts=has_lts), WAY_ID_DETAIL),
         )
-        paths = self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints))
+        paths = self._paths(body, waypoints)
         return summaries_of(paths, name)
 
     def drive_legs(self, waypoints: list[LatLon]) -> list[DriveLeg]:
         body = drive_body(waypoints)
-        return legs_of(self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints))[0])
+        return legs_of(self._paths(body, waypoints)[0])
 
     def alternatives(
         self,
@@ -271,9 +273,9 @@ class CachedRouter:
         outage out of the cassette.
         """
         if around is None:
-            waypoints = [
-                LatLon(lat=gpx.points[0].lat, lon=gpx.points[0].lon),
-                LatLon(lat=gpx.points[-1].lat, lon=gpx.points[-1].lon),
+            waypoints: list[LatLon] = [
+                Pin(lat=gpx.points[0].lat, lon=gpx.points[0].lon),
+                Pin(lat=gpx.points[-1].lat, lon=gpx.points[-1].lon),
             ]
             areas = list(avoid_polygons or [])
         else:
@@ -289,7 +291,7 @@ class CachedRouter:
             details=(WAY_ID_DETAIL,),
         )
         try:
-            paths = self._paths(body, waypoints, lambda: self.inner_paths(body, waypoints))
+            paths = self._paths(body, waypoints)
         except (RouterUnavailable, NoRouteError):
             return []
         return lines_of(paths, "alt")
@@ -435,16 +437,20 @@ class CachedRouter:
         return value if lines and all(_joins(line, *ends) for line in lines) else None
 
     def _paths(
-        self,
-        body: dict[str, Any],
-        waypoints: list[LatLon],
-        producer: Any,
+        self, body: dict[str, Any], waypoints: list[LatLon], wait_s: float = TIMEOUT_S
+    ) -> list[dict[str, Any]]:
+        """The answer to a request, and to the second one it may need (`where_asked`), each
+        recorded as the question it is."""
+        return where_asked(partial(self._answered, wait_s=wait_s), body, waypoints)
+
+    def _answered(
+        self, body: dict[str, Any], waypoints: list[LatLon], *, wait_s: float
     ) -> list[dict[str, Any]]:
         args = route_args(body, waypoints, self.graph)
 
         def answer() -> dict[str, Any]:
             try:
-                return {"paths": producer()}
+                return {"paths": self.inner_paths(body, waypoints, wait_s)}
             except NoRouteError as exc:
                 if exc.elsewhere(waypoints):
                     raise  # another city's router, whatever graph this one was said to be
@@ -543,6 +549,9 @@ def route_args(
     details = [name for name in body.get("details") or [] if name != WAY_ID_DETAIL]
     if details:
         args["details"] = details
+    # And the same again: only a point asked for on a bridge or in a tunnel is asked for so.
+    if "snap_preventions" in body:
+        args["snap_preventions"] = body["snap_preventions"]
     return args
 
 

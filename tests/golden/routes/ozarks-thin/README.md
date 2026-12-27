@@ -162,7 +162,13 @@ uv run longrun plan --from "37.1508,-91.3576" --to "37.1497,-91.4436" \
     --router http://localhost:8997 --out $env:TEMP/ozarks-online
 ```
 
-`snapshot.json` carries `graph: "2026-09-13+lts1"` and `region: "ozarks"`, so the route cache
+**The router's answers were recorded again on 27 December 2026**, with `tests.golden.rerecord` on the
+graph `2026-12-24T21:21:14Z+lts3+aadtMO2025.7d732323`, because the start is 103 m from any way and
+such a place is now asked about by itself (ADR 0139); the September graph no longer exists. The line,
+its flags and its checks are the same. What moved is the drives between meeting places, which the old
+recording did not have.
+
+`snapshot.json` carries that graph and `region: "ozarks"`, so the route cache
 key is the extract *and* the LTS rules; `--graph` on the freeze and `graph_identity` on the
 replay must agree or the cassette misses loudly.
 

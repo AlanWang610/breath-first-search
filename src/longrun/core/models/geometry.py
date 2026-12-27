@@ -33,6 +33,14 @@ class LatLon(BaseModel):
     lon: Longitude
 
 
+class Pin(LatLon):
+    """A place cut from a line there already is, and not one somebody gave.
+
+    It is on that line by construction, so on the bridge or in the tunnel if the line is. The
+    router is told by the type, because what it may do with the two differs (ADR 0139).
+    """
+
+
 class RoutePoint(BaseModel):
     """One point on a route, carrying its distance from the start.
 

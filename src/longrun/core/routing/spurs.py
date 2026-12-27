@@ -33,7 +33,7 @@ import numpy as np
 
 from longrun.core.geo.gpx import haversine_m, joined, off_line_m
 from longrun.core.models.context import BudgetExceeded
-from longrun.core.models.geometry import LatLon, Route, RoutePoint
+from longrun.core.models.geometry import LatLon, Pin, Route, RoutePoint
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -315,7 +315,7 @@ class _Ground:
             float(np.interp(at_m, self.cum, [getattr(p, axis) for p in self.points]))
             for axis in ("lat", "lon")
         )
-        return LatLon(lat=round(lat, 6), lon=round(lon, 6))
+        return Pin(lat=round(lat, 6), lon=round(lon, 6))
 
     def along_an_edge(self, from_m: float, to_m: float) -> float:
         """The middle of the longest edge between two distances: a corner is on several ways."""

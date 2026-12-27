@@ -315,3 +315,23 @@ def test_matching_a_drawn_line_gives_the_turns_it_was_drawn_with(
     assert sheet.checked
     assert abs(len(sheet.cues) - len(drawn.cues)) <= len(drawn.cues) // 10
     assert sheet.frame_shift_m < 20.0
+
+
+# --- a point on a bridge (ADR 0139) ------------------------------------------
+
+
+def test_a_run_to_the_middle_of_a_bridge_ends_there_and_not_over_a_tunnel_in_it(
+    router: GraphHopperRouter,
+) -> None:
+    """The router's own configuration takes the first 909 m away, and the second must stay on the
+    street that is 5 m from the middle of the Broadway tunnel."""
+    from longrun.core.geo.gpx import haversine_m
+
+    bridge, above = LatLon(lat=37.8199, lon=-122.4785), LatLon(lat=37.796839, lon=-122.41457)
+    line = router.route([LatLon(lat=37.8069, lon=-122.4750), bridge])
+    end = line.points[-1]
+    assert haversine_m(end.lat, end.lon, bridge.lat, bridge.lon) < 15
+    assert line.length_m < 2000
+
+    end = router.route([FERRY, above]).points[-1]
+    assert 3 < haversine_m(end.lat, end.lon, above.lat, above.lon) < 15
