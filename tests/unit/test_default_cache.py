@@ -122,14 +122,14 @@ def test_a_refresh_is_told_what_changed_since_the_plan(tmp_path: Path) -> None:
     path = tmp_path / "c.sqlite"
     day = TODAY + timedelta(days=1)
     with SqliteCache(path) as cache:
-        for tool, about in (("closures", day), ("nws.alerts", day), ("routes", STATIC_DAY)):
+        for tool, about in (("closures", day), ("nws.alerts", day), ("nws.points", STATIC_DAY)):
             cache.put(tool, "k", str(about), "then")
         _given(path, "-5 minutes")
         assert cache.get("closures", "k", str(day)) == "then"
         cache.ask_again()
         assert cache.get("closures", "k", str(day)) is cache.get("nws.alerts", "k", str(day))
         assert cache.get("closures", "k", str(day)) is None
-        assert cache.get("routes", "k", STATIC_DAY) == "then", "a street has no news"
+        assert cache.get("nws.points", "k", STATIC_DAY) == "then", "a place has no news"
         assert cache.kept("closures", "k", str(day)) == "then", "for when nobody answers"
         cache.put("closures", "k", str(day), "now")
         assert cache.get("closures", "k", str(day)) == "now"

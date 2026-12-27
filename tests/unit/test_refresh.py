@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, time, timedelta
 from pathlib import Path
+from typing import Any
 
 import geopandas as gpd
 import pytest
@@ -36,9 +37,11 @@ from longrun.core.models.plan import (
     Plan,
     SnapshotPins,
     StartChoice,
+    ToolCall,
     TradeOff,
 )
 from longrun.core.models.request import PlanRequest, TimeConstraints, TimeWindow
+from longrun.core.plan import pipeline
 from longrun.core.plan.edits import scored_at
 from longrun.core.plan.pipeline import build_plan, score_once
 from longrun.core.plan.refresh import affected_scorers, line_moved, rescore_plan
@@ -274,6 +277,26 @@ def test_a_refresh_re_runs_the_date_sensitive_scorers_and_carries_the_rest(
     assert {r.name for r in out.plan.results if r.carried} == TIME_INDEPENDENT
     assert set(out.delta.carried) == TIME_INDEPENDENT
     assert not set(out.delta.rescored) & TIME_INDEPENDENT
+
+
+def test_an_old_answer_a_refresh_had_to_go_by_is_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The feed was down, and last week's closures were in the plan as if asked today."""
+    stored = _stored_plan(tmp_path)
+    ctx = _ctx(tmp_path, REFRESHED_AT)
+    scoring = pipeline._score_pass
+
+    def with_the_feed_down(*a: Any, **k: Any) -> Any:
+        ctx.cache.calls.append(
+            ToolCall(tool="wzdx.modot", elapsed_s=0.0, cached=True, as_of="2026-09-13 06:00:00")
+        )
+        return scoring(*a, **k)
+
+    monkeypatch.setattr(pipeline, "_score_pass", with_the_feed_down)
+    out = rescore_plan(stored, ctx, start_at=REFRESHED_AT)
+    said = "did not answer this time; used what it said on 2026-09-13 06:00 UTC"
+    assert [w for w in out.plan.warnings if said in w] and said in render_markdown(out.plan)
 
 
 def test_a_carried_result_says_how_stale_it_is(tmp_path: Path) -> None:

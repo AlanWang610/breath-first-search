@@ -51,7 +51,7 @@ def of_files(paths: Iterable[Any]) -> Load:
             held = os.stat(path)
         except OSError:
             continue
-        out[_file(str(path))] = stamp(held.st_size, held.st_mtime_ns)
+        out[_file(os.path.abspath(path))] = stamp(held.st_size, held.st_mtime_ns)
     return out
 
 

@@ -344,7 +344,8 @@ class SqliteCache:
         # Days are ISO dates, so they compare as text; `STATIC_DAY` sorts after every one.
         minutes = FRESH_MINUTES.get(tool, FRESH_HOURS * 60)
         lasts = day == STATIC_DAY and tool not in FRESH_MINUTES
-        since = f"'{self._since}'" if self._since else f"datetime('now', '-{minutes} minutes')"
+        news = self._since is not None and day != STATIC_DAY  # A gauge is where it was.
+        since = f"'{self._since}'" if news else f"datetime('now', '-{minutes} minutes')"
         # None from later than now: a clock that was ahead would keep it fresh until then.
         fresh = (
             ""

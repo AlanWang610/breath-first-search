@@ -183,6 +183,8 @@ def score_once(
             # belongs to the plan and outlives the pass - scope 8.1 step 6 runs several.
             for call in list(getattr(ctx.cache, "calls", ()))[external_before:]:
                 manifest.record(call)
+            # After the calls: an old answer that was used is told by what is recorded of it.
+            record_spend(manifest, ctx.budget)
         return replace(scored, coverage=ctx.coverage)
     finally:
         ctx.coverage = outer
@@ -327,7 +329,6 @@ def _score_pass(
 
     scored = as_scored(results, cut=cut)
     if manifest is not None:
-        record_spend(manifest, ctx.budget)
         versions = getattr(ctx.features, "versions", None)
         if versions is not None:
             manifest.snapshot.adapter_versions.update(versions())
