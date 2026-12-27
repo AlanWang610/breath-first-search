@@ -123,6 +123,11 @@ SIDES: dict[str, tuple[str, str]] = {
         "the way at km 0.1 to 0.8 was taken to keep off ground you asked to avoid, and it is "
         "less safe: 1 more hard safety flag",
     ),
+    "the way {} was taken to go by {}: {} m, and {} ({})": (
+        WARNING,
+        "the way at km 2.9 to 4.1 was taken to go by via point 1 (42.36010, -71.09420): +768 m, "
+        "and 1 new hard flag (1 dangerous crossing)",
+    ),
     "what you said after earlier runs could not be read and is not counted: {} is where it was "
     "put. Mend it and name it {}, or delete it": (
         WARNING,
@@ -145,6 +150,11 @@ SIDES: dict[str, tuple[str, str]] = {
         "closures had an answer for this line and none for that one",
     ),
     # No plan is made, and the command fails with it.
+    "as asked, the line goes by {} {}: {} m, and no new hard flag": (
+        NOTE,
+        "as asked, the line goes by via point 1 (42.36010, -71.09420) at km 2.9 to 4.1: +768 m, "
+        "and no new hard flag",
+    ),
     "no route: {}": (NOTE, "no route: the router has no way between these points"),
     # `attempts.tries`, then why.
     "stopped improving after {}: {}": (
