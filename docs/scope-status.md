@@ -91,7 +91,7 @@ date; `longrun build-region NAME --refresh SOURCE` renews it.
 | HIST | `ingest-history --save` on a made-up Strava zip and on a folder of files: 6 runs, one named as a race |
 | MCP | every tool the server lists, called on the BOS course |
 | API | `longrun api`: every read endpoint except the labels', a plan and a start change as jobs, a message |
-| GEST | the browser tests in `ui/gestures`, against a real server: 75 of 75 on this tree |
+| GEST | the browser tests in `ui/gestures`, against a real server: 86 of 86 on 27 December |
 | SUITE | every test that needs no network, in shards; and against PostGIS 96 passed |
 
 SFSJ, SF and the runs down to API are from before the last merges. SFSJ and SF had 0 improvement rounds: scoring used up
