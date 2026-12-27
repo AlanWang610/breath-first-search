@@ -116,7 +116,7 @@ Respected: no navigation, lodging, training plan, sharing, watch app or push to 
 |---|---|---|
 | 3.1 The model does not draw routes | met | nothing in `core/` imports `agent/` (`tests/unit/test_layering.py`); a chat proposal names a request field and never a line |
 | 3.2 Scorers measure, preferences cost | met | `sun_exposure` gives a shaded fraction and energy with no sign; `--set sun.cool=0.5` changes flags only |
-| 3.3 Everything at the time you get there | met | EDIT: moving BOS from 16:30 to 15:00 re-scored the 15 scorers that read the clock and carried 8 |
+| 3.3 Everything at the time you get there | met | EDIT: moving BOS from 16:30 to 15:00 re-scored the 15 scorers that read the clock and carried 8. Hours that the map does not have are said to be missing, and not that the place is open (new here, ADR 0153) |
 | 3.4 Worst N with reasons, no total | met | the sheet's "Flagged segments" |
 | 3.5 Late is worse | test | `test_arbitrate.py`, `core/plan/weighting.py` |
 | 3.6 Say what was not checked | met | BOS lists 21 sources not checked, each with a reason; every MCP tool answers with a reason. Where no region file or no terrain was found, the plan, the refusal and the tool name the folder and the variable; it used to say that no region was built there (ADR 0148) |
@@ -228,8 +228,8 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 7.4 `microclimate`, several points | met | MCP; NWS first |
 | 7.4 `air_quality` | met | MCP; AirNow and Open-Meteo. PurpleAir: person |
 | 7.4 `lighting` | met | MCP; BOS has minutes in the dark. The sheet says how much dark ground is tagged lit, tagged unlit and not tagged, and the last is a warning (ADR 0119) |
-| 7.5 `services_along` | met | MCP and CLI: every kind, "in Boston Common" for park fountains |
-| 7.5 `resupply_schedule` | met | MCP; SF: 42 min without water, 420 ml. A gap past its limit says how far the nearest open water or toilet off the line is, or that none is mapped within 2 km (ADR 0137) |
+| 7.5 `services_along` | met | MCP and CLI: every kind, "in Boston Common" for park fountains. Urgent care is read at the hour the run is nearest to it: at 06:00 in Malden the one 38 m off the line is said to be shut, and at noon it is the nearest and open (new here, ADR 0153) |
+| 7.5 `resupply_schedule` | met | MCP; SF: 42 min without water, 420 ml. A gap past its limit says how far the nearest open water or toilet off the line is, or that none is mapped within 2 km (ADR 0137). A place with no hours on the map counts, and says so in place of "open at arrival": 157 of 158 on 11 km of Boston at 03:00, where food was 10 min apart and is 69 between places known to be open. The sheet has both, and one figure at noon (new here, ADR 0153, `test_hours_not_on_the_map.py`) |
 | 7.6 `closures`, four tiers, per jurisdiction | met | SF flags tier-3 street permits; BOS names seven places whose closures nobody could check. A nearby one says its road, distance and dates (ADR 0119). Every source says whose roads it covers, and a town where only a state's feed was read says `state roads only`, as does one that has stopped sending to a feed it shares. A feed whose own date is over 14 days old clears nowhere (ADR 0120) |
 | 7.6 `trail_status`, `access_hours`, tides | met | MCP, each saying which agency publishes nothing. A park is asked about under its own manager, and every park the line enters is named. No park's hours were read on six routes of 26 December: they want the parks service's key, or a model to read a page (ADR 0121, `test_park_managers.py`). Tides: `test_scorer_access.py`. A gate on the line that has `opening_hours` on the map is asked at the arrival, and hours nobody can read are said to be unread (new here, ADR 0150, `test_gates.py`) |
 | 7.6 `legality` | met | MCP. A flag on a supplied line is checked against the router's match first; what that does with a noisy one is measured below. A gate the line goes through is read off its own node, `foot` first: a locked one was passed with no word. Shut is a hard flag; one that may be open on foot, as a locked one on a trail or a road may, or that shuts only the way leading off there, is said and flags nothing; the only gate out of where a run begins is taken for the runner's own. A gate beside the line is not told: none of 9 within 15 m on 64 drawn runs was (new here, ADR 0150). Chains, blocks, turnstiles and fences are read once a region's nodes are loaded again |
@@ -299,7 +299,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | Distance, gain, duration, finish | met | LIVE |
 | Elevation profile and grades | met | LIVE: a drawn profile, the range, the longest climb and a table of grades |
 | Worst N and what was tried | met | BOS |
-| Water and toilet gaps, carry | met | SF |
+| Water and toilet gaps, carry | met | SF. With how many taps, toilets and places selling food have no hours on the map, and what the carry is without the shops that have none (new here, ADR 0153) |
 | Sun, heat by hour, daylight | met | SF, BOS |
 | Start-time table | met | SF, REQ. Where the run has a time limit each start says that it is kept, or which one it breaks and by how much, and the coolest and shadiest are of those that keep them. Where none does, it says so. Boston at 16:30, done by 18:00: 17:00 is the coolest, where the sheet had said 19:30. Transit is that of any stop within 1 km of the finish, one question for all the rows: Vancouver's 13 were all "none" and are all "running" (ADR 0146) |
 | Trade-offs in one line | met | BOS |
@@ -349,7 +349,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 
 | Clause | State | Evidence |
 |---|---|---|
-| Missing tags are unknown, and reported | met | SF: "Sidewalk data is missing on 0.5 of 21.9 km (2%) ... unknown, not safe". Lighting has the same warning (ADR 0119), and so has a road with no sidewalk whose shoulder is not mapped: Powisset Street, "Shoulder data is missing on 2.4 of 2.4 km (100%), on roads with no sidewalk". A fountain that does not say it is for drinking is not counted as water (ADR 0078), and the sheet does not mention it: of the 230 in the six regions that say, 228 are not |
+| Missing tags are unknown, and reported | met | SF: "Sidewalk data is missing on 0.5 of 21.9 km (2%) ... unknown, not safe". Lighting has the same warning (ADR 0119), and so has a road with no sidewalk whose shoulder is not mapped: Powisset Street, "Shoulder data is missing on 2.4 of 2.4 km (100%), on roads with no sidewalk". A fountain that does not say it is for drinking is not counted as water (ADR 0078), and the sheet does not mention it: of the 230 in the six regions that say, 228 are not. Opening hours that are missing are counted and said, apart from those that cannot be read (new here, ADR 0153) |
 | Local streets default to low volume | met | with no volume, a residential street is LTS 1 and a tertiary 2, at confidence 0.55 (`lts_from_tags`); `test_scorers_lts_extra.py` |
 | Unchecked closures reported | met | BOS |
 | Extrapolated pace labelled | met | SF, HIST |

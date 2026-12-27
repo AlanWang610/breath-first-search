@@ -1,6 +1,7 @@
 # 0078 — Services come from OSM and Overture together, and water means drinking water
 
-Status: **accepted**, 2026-12-24. Amends ADR 0009.
+Status: **accepted**, 2026-12-24. Amends ADR 0009. Amended by
+[ADR 0153](0153-a-place-with-no-hours-on-the-map-is-not-called-open.md), 2026-12-27.
 
 ## Context
 
@@ -35,7 +36,8 @@ Two faults were found on the way:
   Portland's restrooms do not say when they were last updated, which the catalog refuses, and
   New York's fountains were last updated in July 2024.
 - **Overture publishes no opening hours**, so a place only it knows is "hours unknown" at the
-  ETA, never open.
+  ETA, never open. (Not so until ADR 0153: it was "open at arrival" at any hour. Since then it counts
+  as before and says "hours not on the map".)
 - **Medical** is hospitals, clinics and urgent care within 2 km. With no places layer it is a
   coverage row that was not checked, since an OSM extract loaded earlier kept no clinics.
 - **A release is resolved, not pinned.** The default is used while it exists and the newest
