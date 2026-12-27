@@ -579,10 +579,33 @@ def dsn_from_env(env: Mapping[str, str] | None = None) -> str:
     return source.get(DSN_ENV_VAR, "").strip() or DEFAULT_DSN
 
 
+def why_not_connected(dsn: str, exc: Exception) -> str:
+    """Why there is no connection to `dsn`, with no password in it.
+
+    An address that does not parse is quoted by psycopg, and one with an `@` in its password is
+    split there: the rest of the password is taken for the host, and the host is named.
+    """
+    import psycopg
+    from psycopg.conninfo import conninfo_to_dict
+
+    unread = f"its address does not parse (`{DSN_ENV_VAR}`, or `--dsn`)"
+    try:
+        parts = conninfo_to_dict(dsn)
+    except psycopg.Error:
+        return unread
+    if "@" in str(parts.get("host") or "") or isinstance(exc, UnicodeError):
+        return unread
+    said = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+    password = str(parts.get("password") or "")
+    # One that is the user's name too, as the default's is, hides nothing.
+    return said if password in ("", parts.get("user")) else said.replace(password, "...")
+
+
 __all__ = [
     "DEFAULT_DSN",
     "DEFAULT_LAYER_TABLES",
     "DSN_ENV_VAR",
     "PostGISLayerStore",
     "dsn_from_env",
+    "why_not_connected",
 ]

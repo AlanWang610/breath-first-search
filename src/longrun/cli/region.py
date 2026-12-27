@@ -20,7 +20,7 @@ from typing import Any
 
 import typer
 
-from longrun.core.data.postgis import dsn_from_env
+from longrun.core.data.postgis import dsn_from_env, why_not_connected
 
 
 def load_osm(
@@ -61,8 +61,9 @@ def load_osm(
     target = dsn or dsn_from_env()
     try:
         connection = psycopg.connect(target, connect_timeout=10)
-    except psycopg.OperationalError as exc:
-        typer.echo(f"error: could not connect to {target}: {exc}", err=True)
+    except (psycopg.Error, UnicodeError) as exc:
+        why = why_not_connected(target, exc)
+        typer.echo(f"error: could not connect to the database: {why}", err=True)
         raise typer.Exit(code=2) from exc
 
     size_mb = pbf.stat().st_size / 1e6
@@ -99,8 +100,9 @@ def _connect(dsn: str | None) -> Any:
     target = dsn or dsn_from_env()
     try:
         return psycopg.connect(target, connect_timeout=10)
-    except psycopg.OperationalError as exc:
-        typer.echo(f"error: could not connect to {target}: {exc}", err=True)
+    except (psycopg.Error, UnicodeError) as exc:
+        why = why_not_connected(target, exc)
+        typer.echo(f"error: could not connect to the database: {why}", err=True)
         raise typer.Exit(code=2) from exc
 
 

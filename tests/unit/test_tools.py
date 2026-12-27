@@ -1028,11 +1028,44 @@ def test_an_argument_left_empty_is_not_given(
     assert "lock does not use `date`" in edit(**empty, **lock, date="2026-12-28")["reason"]
 
 
-def test_an_address_that_does_not_parse_is_not_quoted() -> None:
+@pytest.mark.parametrize(
+    ("dsn", "says"),
+    [
+        ("postgresql://u:secret@[bad/x", "does not parse"),
+        ("postgresql://u:secret@127.0.0.1:1/x", "127.0.0.1"),
+    ],
+)
+def test_no_password_is_shown_of_a_database_that_is_not_there(
+    dsn: str, says: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """To a chat client, and in the terminal, whose output is what people paste."""
+    from typer.testing import CliRunner
+
+    from longrun.cli.main import app
     from longrun.regions.status import region_statuses_now
 
-    said = {s.now_unknown for s in region_statuses_now(dsn="postgresql://u:secret@[bad/x")}
-    assert said == {"the address in LONGRUN_POSTGIS_DSN is not one of a database"}
+    told = [s.now_unknown or "" for s in region_statuses_now(region="boston", dsn=dsn)]
+    monkeypatch.setenv("LONGRUN_POSTGIS_DSN", dsn)
+    printed = CliRunner().invoke(app, ["region-terms", "deploy/regions/boston.yaml"])
+    assert printed.exit_code == 2, printed.output
+    for said in (*told, printed.output):
+        assert says in said and "secret" not in said
+
+
+def test_what_a_driver_says_of_an_address_is_told_without_its_password() -> None:
+    import psycopg
+
+    from longrun.core.data.postgis import DEFAULT_DSN, why_not_connected
+
+    split = psycopg.OperationalError("failed to resolve host 'ret@localhost'")
+    assert "does not parse" in why_not_connected("postgresql://u:sec@ret@localhost/x", split)
+    label = UnicodeError("label empty or too long")
+    assert "does not parse" in why_not_connected("postgresql://u:secret@a..b/x", label)
+    says = psycopg.OperationalError("no user 'u' with secret\nmore")
+    assert why_not_connected("postgresql://u:secret@h/x", says) == "no user 'u' with ..."
+    # The default's password is its user's name, and is in this file.
+    down = psycopg.OperationalError("longrun was refused")
+    assert why_not_connected(DEFAULT_DSN, down) == "longrun was refused"
 
 
 def test_a_refusal_says_why_where_a_tool_did_not_expect_it() -> None:

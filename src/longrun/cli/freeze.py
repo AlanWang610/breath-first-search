@@ -33,7 +33,12 @@ from longrun.core.data.cache import SqliteCache
 from longrun.core.data.fcc_lte import route_lte
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore, _resolution_m
 from longrun.core.data.forecast import DEFAULT_SPACING_M, route_forecast
-from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, PostGISLayerStore, dsn_from_env
+from longrun.core.data.postgis import (
+    DEFAULT_LAYER_TABLES,
+    PostGISLayerStore,
+    dsn_from_env,
+    why_not_connected,
+)
 from longrun.core.geo.gpx import GpxError, gpx_read
 from longrun.core.geo.segments import corridor
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
@@ -269,8 +274,9 @@ def freeze_fixture(
     target = dsn or dsn_from_env()
     try:
         connection = psycopg.connect(target, connect_timeout=10)
-    except psycopg.OperationalError as exc:
-        typer.echo(f"error: could not connect to {target}: {exc}", err=True)
+    except (psycopg.Error, UnicodeError) as exc:
+        why = why_not_connected(target, exc)
+        typer.echo(f"error: could not connect to the database: {why}", err=True)
         raise typer.Exit(code=2) from exc
 
     out.mkdir(parents=True, exist_ok=True)

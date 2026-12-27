@@ -257,7 +257,7 @@ def region_statuses_now(
     the first two are still worth reading, and the third says why it is not there."""
     import psycopg
 
-    from longrun.core.data.postgis import DSN_ENV_VAR, dsn_from_env
+    from longrun.core.data.postgis import dsn_from_env, why_not_connected
     from longrun.runtime import NO_DATABASE
 
     where = SPECS_DIR if specs is None else specs
@@ -277,11 +277,8 @@ def region_statuses_now(
                     out.append(status.model_copy(update={"now_unknown": _first_line(exc)}))
                 else:
                     out.append(status.at(now))
-    except psycopg.Error as exc:
-        why = f"the database did not answer: {_first_line(exc)}"
-        if isinstance(exc, psycopg.ProgrammingError):
-            # It quotes the address, and with it the password.
-            why = f"the address in {DSN_ENV_VAR} is not one of a database"
+    except (psycopg.Error, UnicodeError) as exc:
+        why = f"the database did not answer: {why_not_connected(target, exc)}"
         out += [s.model_copy(update={"now_unknown": why}) for s in found[len(out) :]]
     return out
 
