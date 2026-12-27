@@ -60,13 +60,15 @@ def _air(monkeypatch: pytest.MonkeyPatch, *, agency: str, model_until: datetime)
 
 
 @pytest.mark.parametrize(
-    ("model_until", "silent"),
+    ("model_until", "silent", "air"),
     [
-        (datetime(2026, 3, 18), "airnow (aqi forecast)"),
+        (datetime(2026, 3, 18), "airnow (aqi forecast)", "Air quality: US AQI up to 20"),
         (
             datetime(2026, 3, 16, 7),
             "air_quality (nothing for the hours of this run: the last hour the model gave is "
             "2026-03-16 00:00 local; no reporting area within 50 km has a forecast for this date)",
+            # The evening's, which is not this run's.
+            "Air quality, as it was for 2026-03-15 23:00: US AQI up to 40",
         ),
     ],
 )
@@ -76,6 +78,7 @@ def test_a_night_keeps_its_earliest_start_when_the_air_is_known_for_the_evening_
     monkeypatch: pytest.MonkeyPatch,
     model_until: datetime,
     silent: str,
+    air: str,
 ) -> None:
     """Boston, 29 December, 23:00-06:00 and not before 05:00: it started at 23:00, "because
     air_quality had no answer", which it had."""
@@ -90,7 +93,8 @@ def test_a_night_keeps_its_earliest_start_when_the_air_is_known_for_the_evening_
     assert next(c for c in plan.verify.results if c.number == 9).status == "passed"
     [said] = [w for w in plan.warnings if w.startswith("A start at")]
     assert f"was taken, and less is known of it: {silent} had no answer for it" in said
-    assert said in (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    sheet = (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    assert said in sheet and air in sheet
 
 
 def test_hours_the_model_has_nothing_for_are_not_down_as_checked(

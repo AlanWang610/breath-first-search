@@ -1215,7 +1215,10 @@ def _air_quality_lines(plan: Plan) -> list[str]:
         said.append(f"{sensor:.1f} ug/m3 at the nearest PurpleAir sensor when this was planned")
     if not said:
         return ["Air quality: not established.", ""]
-    return [f"Air quality: {'; '.join(said)}. Measured only: no score uses it.", ""]
+    # Kept from another start or day, for want of an answer about this one.
+    old = result is not None and result.kept and result.carried_from
+    of = f", as it was for {old:%Y-%m-%d %H:%M}" if old else ""
+    return [f"Air quality{of}: {'; '.join(said)}. Measured only: no score uses it.", ""]
 
 
 #: Whether anything still runs at the finish, as the page says it.
