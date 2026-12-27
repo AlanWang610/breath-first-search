@@ -256,7 +256,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 7 distance | met | SF passes |
 | 8 no dangerous crossing | met | BOS fails it, by name, at 1.63 km |
 | 9 time limits | met | see 6.4 |
-| 10 locks unchanged | met | FIX with two locks. After an edit it is `skipped`: `reroute` itself puts a locked stretch back, or says which it could not keep (OPS) |
+| 10 locks unchanged | met | FIX with two locks. After an edit it is `skipped`: `reroute` itself puts a locked stretch back, keeps what the new line still runs of it, or says which part it could not (OPS) |
 | (ours) 11 passes the points asked for, 12 no weather warning, 13 off the ground to avoid | test | none is in 7.9; `test_weather_warnings` (ADR 0011), `test_avoid_in_repair` (ADR 0134) |
 | 7.9 `imagery_tile`, about 10 a plan | met | MCP: a USGS tile; cap of 10 in the manifest |
 | 7.9 `render` | test | `test_render.py`; CLI and MCP (ADR 0082) |

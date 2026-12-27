@@ -26,7 +26,7 @@ import math
 from collections.abc import Sequence
 from datetime import datetime, time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from longrun.core.geo.follow import Track
 from longrun.core.geo.gpx import haversine_m, joined, off_line_m
@@ -87,6 +87,10 @@ def on_line(route: Route, start_m: float, end_m: float) -> tuple[float, float]:
 #: every redraw, and "200 to 600" released of 200.0 to 600.0000002 left one of no length, which
 #: the next redraw could not keep and said so.
 _LEAST_LOCK_M = 1.0
+
+#: How finely the part of a lock that a new line leaves is told from the rest of it, and the
+#: shortest piece of the rest that is worth a lock of its own.
+_FINEST_M, _LEAST_PART_M = 60.0, 100.0
 
 
 def unlock_range(
@@ -179,24 +183,77 @@ def relocate_locks(
 
     `redraw` pins the router to a locked stretch, so the stretch is normally still there at
     a different distance. When it is not - an avoid area laid over a lock, say - the two
-    requests contradict each other, and the runner is told which lock was lost rather than
-    left with one that names somebody else's street.
+    requests contradict each other: what the new line still runs stays locked, and the runner is
+    told of the rest rather than left with a lock that names somebody else's street.
     """
     track = Track(after)
     grew_m = after.length_m - before.length_m
     kept: list[LockedRange] = []
     lost: list[str] = []
     for lock in locked:
-        held = _stretch_points(before, lock.start_m, lock.end_m)
-        found = _held_again(track, held, grew_m) if held else None
-        if found is None:
+        parts = [
+            part
+            for part in _parts_held(track, before, lock.start_m, lock.end_m, grew_m)
+            if part.now_m[1] - part.now_m[0] >= _LEAST_PART_M or part.was_m == _span(lock)
+        ]
+        kept += [
+            lock.model_copy(update={"start_m": part.now_m[0], "end_m": part.now_m[1]})
+            for part in parts
+        ]
+        if not parts:
             lost.append(
                 f"the lock on {lock.start_m:.0f}-{lock.end_m:.0f} m could not be kept: "
                 "the new line does not run along that stretch"
             )
             continue
-        kept.append(lock.model_copy(update={"start_m": found[0], "end_m": found[1]}))
+        marks = [lock.start_m, *(m for part in parts for m in part.was_m), lock.end_m]
+        gone = [(a, b) for a, b in zip(marks[::2], marks[1::2], strict=True) if b > a]
+        if gone:
+            where = " and ".join(f"{a:.0f}-{b:.0f} m" for a, b in gone)
+            lost.append(
+                f"the lock on {lock.start_m:.0f}-{lock.end_m:.0f} m could not be kept on {where}: "
+                "the new line does not run along there. The rest is still locked"
+            )
+        elif len(parts) > 1:
+            where = " and ".join(f"{part.was_m[1]:.0f} m" for part in parts[:-1])
+            lost.append(
+                f"the lock on {lock.start_m:.0f}-{lock.end_m:.0f} m could not be kept whole: "
+                f"the new line goes off it at {where} and comes back. Both sides are still locked"
+            )
     return kept, lost
+
+
+class _Part(NamedTuple):
+    """A piece of a lock, in the old line's metres and in the new line's."""
+
+    was_m: tuple[float, float]
+    now_m: tuple[float, float]
+
+
+def _span(lock: LockedRange) -> tuple[float, float]:
+    return lock.start_m, lock.end_m
+
+
+def _parts_held(
+    track: Track, before: Route, start_m: float, end_m: float, grew_m: float
+) -> list[_Part]:
+    """What the new line still runs of `start_m`-`end_m`: all of it, or halves of it, and so on."""
+    held = _stretch_points(before, start_m, end_m)
+    if not held:
+        return []
+    if (found := _held_again(track, held, grew_m)) is not None:
+        return [_Part((start_m, end_m), found)]
+    if end_m - start_m < _FINEST_M:
+        return []
+    middle_m = (start_m + end_m) / 2
+    first = _parts_held(track, before, start_m, middle_m, grew_m)
+    then = _parts_held(track, before, middle_m, end_m, grew_m)
+    if first and then:
+        a, b = first[-1], then[0]
+        if a.was_m[1] == b.was_m[0] and abs(a.now_m[1] - b.now_m[0]) <= 1.0:
+            joined = _Part((a.was_m[0], b.was_m[1]), (a.now_m[0], b.now_m[1]))
+            return [*first[:-1], joined, *then[1:]]
+    return [*first, *then]
 
 
 def keep_locks(plan: Plan, pad: Scratchpad, line: Route) -> Plan:

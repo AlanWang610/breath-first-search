@@ -612,6 +612,24 @@ def test_locks_follow_a_redrawn_line_and_a_lost_one_is_named() -> None:
     assert len(lost) == 1 and "could not be kept" in lost[0]
 
 
+def test_a_lock_keeps_what_the_new_line_still_runs_of_it() -> None:
+    """An area of 30 m laid inside a lock of 3 km moved 160 m of the line and freed all of it."""
+    from longrun.core.plan.edits import relocate_locks
+
+    before = _line([39.0] * 41)
+    after = _line([*[39.0] * 20, 39.002, *[39.0] * 20])
+    lock = LockedRange(start_m=1000, end_m=3000, source="user", reason="mine")
+
+    (first, then), (said,) = relocate_locks([lock], before, after)
+
+    grew = after.length_m - before.length_m
+    assert (first.start_m, then.end_m) == pytest.approx((1000, 3000 + grew), abs=1)
+    west, east = before.points[19].cum_dist_m, before.points[21].cum_dist_m
+    assert west - 70 < first.end_m <= west + 30 and east - 30 <= then.start_m - grew < east + 70
+    assert {(part.source, part.reason) for part in (first, then)} == {("user", "mine")}
+    assert "could not be kept on" in said and "The rest is still locked" in said
+
+
 def _there_and_back(steps: int = 20) -> Route:
     """2 km out along one street and home along it: every place on it is passed twice."""
     from longrun.core.geo.gpx import normalize
