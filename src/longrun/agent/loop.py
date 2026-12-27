@@ -82,7 +82,17 @@ from longrun.core.plan.avoided import (
     with_avoided_check,
 )
 from longrun.core.plan.buildings import through_buildings
-from longrun.core.plan.by_point import Beside, beside, drawn_by, misses, named, with_reasons
+from longrun.core.plan.by_point import (
+    Beside,
+    Danger,
+    beside,
+    came,
+    dangers,
+    drawn_by,
+    misses,
+    named,
+    with_reasons,
+)
 from longrun.core.plan.by_water import (
     LEAVES_WITHIN_M,
     Stop,
@@ -616,8 +626,12 @@ def plan_route(
             f"the way at km {start:.1f} to {end:.1f} was taken to keep off ground you asked to "
             f"avoid, and it is less safe: {worse}"
         )
-    for each in search.brought:
-        ctx.budget.note(_brought(*each))
+    if search.brought:
+        ends = dangers(scored.route, scored.results, scored.segments)
+        for span, by, more_m, new in search.brought:
+            # A later way may have taken the line off one of them again.
+            left = [d for d in new if d not in came([d], ends)]
+            ctx.budget.note(_brought(span, by, more_m, Counter(d.code for d in left)))
     observations = _spot_check(pad, ctx, sites, manifest)
     pad.status = "complete"
     # Last, because only now is this the line the runner gets.
@@ -736,7 +750,7 @@ class _Search:
     went_by: bool = False
     still_missed: dict[int, str] = field(default_factory=dict)
     #: Each way taken to go by a point: which, the metres it added and the hard flags it brought.
-    brought: list[tuple[_Span, str, float, Counter[str]]] = field(default_factory=list)
+    brought: list[tuple[_Span, str, float, list[Danger]]] = field(default_factory=list)
     #: Why the search for a way off such ground ended before the rounds did.
     avoided_spent: str | None = None
     #: Whether a way was taken to keep off ground to avoid.
@@ -2636,9 +2650,11 @@ def _by_points(
         why = NO_WAY_BY_SAID
         if search.off_target and not ways:
             why = OFF_TARGET_BY_SAID
+        elif search.spent is not None and not ways:
+            why = f"no way by it was found, because {search.spent}"
         elif pad.policy.avoid_polygons:
             why += " that keeps off what you asked to avoid"
-        had = _hard_codes(pad.results)
+        had = dangers(pad.route, pad.results, pad.segments)
         before_m = _total(pad)
         scored, taken, why = _taken(
             pad,
@@ -2658,13 +2674,10 @@ def _by_points(
             search.still_missed[number] = why
             continue
         search.went_by = True
-        new = _hard_codes(pad.results) - had
+        assert pad.route is not None
+        new = came(dangers(pad.route, pad.results, pad.segments), had)
         search.brought.append((taken.came, by, _total(pad) - before_m, new))
     return scored
-
-
-def _hard_codes(results: Iterable[ScorerResult]) -> Counter[str]:
-    return Counter(f.reason_code for r in results for f in r.flags if f.kind is FlagKind.HARD)
 
 
 def _brought(span: _Span, by: str, more_m: float, new: Counter[str]) -> str:

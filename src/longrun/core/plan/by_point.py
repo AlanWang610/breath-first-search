@@ -9,14 +9,17 @@ router then draws the way there and back to the line, and everything outside it 
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import CacheMiss
 from longrun.core.geo.gpx import haversine_m, nearest_on, off_line_m
-from longrun.core.models.geometry import LatLon, Pin, Route
+from longrun.core.models.geometry import LatLon, Pin, Route, RoutePoint, Segment
+from longrun.core.models.measurement import FlagKind, ScorerResult
 from longrun.core.models.request import TOUCH_M, LockedRange
+from longrun.core.plan.arbitrate import ALIKE_M
 from longrun.core.plan.edits import point_said, via_marks, with_points_at
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
 from longrun.core.routing.spurs import without_spurs
@@ -112,6 +115,64 @@ def drawn_by(
     return [without_spurs(way, keep=[LatLon(lat=near.lat, lon=near.lon)])]
 
 
+#: The middle of a hard flag's ground this near another's is the same place, cut elsewhere.
+SAME_PLACE_M = 25.0
+
+
+@dataclass(frozen=True)
+class Danger:
+    """A hard flag and where it is, so that one that came is not hidden by one that went."""
+
+    code: str
+    #: The ground it is about, and none for a flag about the run as a whole.
+    ground: tuple[RoutePoint, ...] = ()
+    middle: RoutePoint | None = None
+    length_m: float = 0.0
+
+    def meets(self, other: Danger) -> bool:
+        if self.code != other.code or self.middle is None or other.middle is None:
+            return False
+        return any(
+            off_line_m(a.ground, b.middle.lat, b.middle.lon) <= SAME_PLACE_M
+            for a, b in ((self, other), (other, self))
+            if b.middle is not None
+        )
+
+
+def dangers(
+    route: Route, results: Iterable[ScorerResult], segments: Sequence[Segment]
+) -> list[Danger]:
+    """Every hard flag of a line, one for each stretch it is about."""
+    extent = {s.id: ((s.cum_start_m, s.cum_end_m),) for s in segments}
+    out: list[Danger] = []
+    for flag in (f for r in results for f in r.flags if f.kind is FlagKind.HARD):
+        spans = flag.ground_m or extent.get(flag.segment_id, ())
+        for start_m, end_m in spans:
+            last_m = min(max(end_m, start_m + 2 * TOUCH_M), route.length_m)
+            first_m = max(0.0, min(start_m, last_m - 2 * TOUCH_M))
+            line, (a, middle, b) = with_points_at(route, first_m, (first_m + last_m) / 2, last_m)
+            ground = tuple(line.points[a : b + 1])
+            out.append(Danger(flag.reason_code, ground, line.points[middle], last_m - first_m))
+        if not spans:
+            out.append(Danger(flag.reason_code))
+    return out
+
+
+def came(now: Sequence[Danger], had: Sequence[Danger]) -> list[Danger]:
+    """Those of `now` that are not in `had`: at a place that had none, or longer than what was
+    there."""
+    out = []
+    for each in now:
+        if each.middle is None:
+            continue
+        there = [other for other in had if each.meets(other)]
+        if not there or each.length_m > sum(other.length_m for other in there) + ALIKE_M:
+            out.append(each)
+    whole = Counter(d.code for d in now if d.middle is None)
+    whole -= Counter(d.code for d in had if d.middle is None)
+    return out + [Danger(code) for code in whole.elements()]
+
+
 def named(via: Sequence[LatLon], number: int) -> str:
     """A via as check 11 names it: `via point 1 (42.36010, -71.09420)`."""
     return f"via point {number + 1} {point_said(via[number])}"
@@ -135,4 +196,14 @@ def with_reasons(report: VerifyReport | None, why: Mapping[int, str]) -> VerifyR
     return report.model_copy(update={"results": results})
 
 
-__all__ = ["Beside", "beside", "drawn_by", "misses", "named", "with_reasons"]
+__all__ = [
+    "Beside",
+    "Danger",
+    "beside",
+    "came",
+    "dangers",
+    "drawn_by",
+    "misses",
+    "named",
+    "with_reasons",
+]

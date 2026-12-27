@@ -38,7 +38,8 @@ not taken when:
   Boston point is 368 m off a run of 6.4 km and costs 12 %, so that limit would refuse most points on short runs;
 * it fails a check the line passes, but for a crossing, or a scorer had no answer for it.
 
-**What it brought is said**: the metres and each new hard flag, by name. With such a flag it is a warning. Without one
+**What it brought is said**: the metres and each new hard flag, by name. New is by place: a danger that came
+is not made up for by one of its kind that went. With such a flag it is a warning. Without one
 it is a note, because the runner asked for the metres.
 
 **Where the line cannot go by it, check 11 fails and says why**: none was found, the line is locked, the way

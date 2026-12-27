@@ -25,7 +25,7 @@ from longrun.core.models.measurement import Flag, FlagKind, Tier
 from longrun.core.models.plan import Plan
 from longrun.core.models.request import LockedRange
 from longrun.core.models.verification import CheckResult, VerifyReport
-from longrun.core.plan.by_point import beside
+from longrun.core.plan.by_point import Danger, beside, came, dangers
 from longrun.core.routing.base import NoRouteError
 from longrun.core.verify.checks import check_11_passes_through
 
@@ -149,6 +149,57 @@ def test_what_it_brought_is_a_warning_where_that_is_a_danger(
     assert _check(outcome).status == "passed", "a point asked for is not weighed against flags"
     [said] = [w for w in _plan_of(outcome).warnings if "taken to go by via point 1" in w]
     assert said.endswith(" m, and 1 new hard flag (1 lts 4).")
+
+
+def test_a_danger_that_came_is_not_hidden_by_one_that_went(
+    tmp_path: Path, scored: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both were an `lts_4`, so the count was the same and the note said "no new hard flag"."""
+    scored["hard"] = True
+    fake = loop.score_once
+
+    def one_on_the_street(route: Route, *a: Any, **k: Any) -> Any:
+        made = fake(route, *a, **k)
+        if all(p.lat <= STREET + 0.0005 for p in route.points):
+            on = next(s for s in made.segments if s.cum_end_m > 10_000)
+            danger = {"scorer": "segment_hostility", "segment_id": on.id, "severity": 1.0}
+            danger |= {"kind": FlagKind.HARD, "tier": Tier.SAFETY, "reason_code": "lts_4"}
+            made.results[0].flags.append(Flag.model_validate(danger))
+        return made
+
+    monkeypatch.setattr(loop, "score_once", one_on_the_street)
+    outcome = _repair(tmp_path, ByRouter(), [_at(10)], max_rounds=1)
+    [said] = [w for w in _plan_of(outcome).warnings if "taken to go by via point 1" in w]
+    assert said.endswith(" m, and 1 new hard flag (1 lts 4).")
+
+
+def test_a_danger_is_known_by_its_place_and_its_length() -> None:
+    line = _route()
+    made = _scored(line, [])
+
+    def of(*spans: tuple[float, float], code: str = "lts_4") -> list[Danger]:
+        made.results[0].flags[:] = [
+            Flag(
+                scorer="segment_hostility",
+                segment_id="route",
+                kind=FlagKind.HARD,
+                tier=Tier.SAFETY,
+                severity=1.0,
+                reason_code=code,
+                ground_m=(span,) if span[1] else (),
+            )
+            for span in spans
+        ]
+        return dangers(line, made.results, made.segments)
+
+    old = of((1_000, 1_200))
+    assert came(of((1_000, 1_100), (1_100, 1_230)), old) == [], "the same road cut elsewhere"
+    assert came(of((5_000, 5_000)), of((5_010, 5_010))) == [], "the same crossing"
+    assert len(came(of((1_000, 1_900)), old)) == 1, "the same road, and far more of it"
+    assert len(came(of((5_000, 5_200)), old)) == 1
+    assert len(came(of((1_000, 1_200), code="closed"), old)) == 1
+    whole = of((0, 0))
+    assert came(whole, whole) == [] and len(came(whole, old)) == 1
 
 
 def test_a_line_made_longer_by_it_says_that_is_why(tmp_path: Path, scored: dict[str, Any]) -> None:
