@@ -8,12 +8,12 @@ quarter hours, forecasts at six sites, and nine jurisdictions asked about closur
 A loop of 22 to 25 km from 38.9560,-94.6090 in Leawood, Kansas, 2026-12-26 at 07:00 local,
 shipped defaults, two rounds.
 
-- **The line:** 23,460 m, inside the target, all 316 segments joined to a way. The router's
+- **The line:** 22,622 m, inside the target, all 307 segments joined to a way. The router's
   first answers miss the distance; the search that brings it into the range is ADR 0068's,
   and every question it asked is in the cassette.
-- **Two reroutes, one in each round:** 17,808 to 20,188 m, for a crossing of a secondary road
-  with no signal, and 5,097 to 5,549 m, for a watercourse with no bridge on the map. Each records
-  a close call in `trade_offs`, and so does the crossing below, where the line was kept.
+- **Two reroutes, one in each round:** 17,738 to 20,433 m, past a tap, for a stretch too long without
+  water (ADR 0137), and 5,097 to 5,549 m, for a watercourse with no bridge on the map. `trade_offs`
+  has four close calls, one of them the crossing below, where the line was kept.
 - **Verification fails, and should:** check 8 names a crossing of a 35 mph primary road with no
   signal, at 12.2 km, that no detour removed. The run finishes `complete` because the flag was
   tried and is reported, not because it went away.
@@ -38,6 +38,8 @@ shipped defaults, two rounds.
   only the router again and the weather stays as it was; a forecast is served for days ahead
   only, so asking for that too (`--tool`) means another `date`. Look at the line it gives: if it
   leaves the frozen ground (points with no elevation), plan it live and freeze the layers again.
+- **Drawn again on 2026-12-27**, on the graph that reads a sidewalk from each side of a road (ADR 0133).
+  It had been 23,460 m, with its first reroute for a crossing. Only the router was asked.
 - **Asked for 21 to 24 km until 2026-12-26.** A way round that gains nothing is no longer taken
   (ADR 0128), and on the graph with this year's traffic counts that request is rerouted once. One
   kilometre more brings back what this golden is for, a reroute in each of two rounds. The layers,

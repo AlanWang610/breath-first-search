@@ -207,7 +207,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 7.1 `alternatives` | met | MCP on the 20.2 km Boston loop: three ways past 300-900 m, 20.3 km each, the rest of the line as it was, 11 s. CLI: each scored, with the command that takes it. It used to redraw the rest |
 | 7.1 `elevation_profile` | met | MCP on the Phoenix plan: 56 m up, 28 m down, no sample missing |
 | 7.1 `map_match` | met | MCP: 244 of 244 points on a way |
-| 7.1 LTS per way, in the graph | met | `osm_lts.way_lts`; graphs say which rules (`+lts2`) and speeds they hold |
+| 7.1 LTS per way, in the graph | met | `osm_lts.way_lts`; graphs say which rules (`+lts3`) and speeds they hold |
 | 7.1 Six parameters; surface and hills from the profile | met | the sheet's "Drawn with" line names every term sent, scenery and directness too, and says neutral only of none (ADR 0133). Neutral until fitted (ADR 0021) |
 | 7.1 Missing sidewalk on a collector | test | on roads known to have none, where the graph says (`no_sidewalk`). The six graphs here were built before that: until each is built again the term is on every collector, and a plan it draws says so (ADR 0133). At 1.0 until a fit moves it |
 | 7.1 Hard excludes | test | `verify_lts_routing.py`, contract tests |

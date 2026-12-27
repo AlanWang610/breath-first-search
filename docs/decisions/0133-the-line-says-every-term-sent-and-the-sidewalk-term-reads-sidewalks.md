@@ -89,13 +89,17 @@ No recorded plan moves. None has a fit, and the term is 1.0 without one.
 ## Consequences
 
 * The six graphs need building again before the term is about sidewalks. Nothing waits for it: the
-  term is 1.0 for everybody until a fit moves it, and the first one did not.
+  term is 1.0 for everybody until a fit moves it, and the first one did not. Done on 2026-12-27, with
+  the change below.
 * The wrapper has to be built again first, and an import with an old one is refused by name.
 * **A pair still counts every collector.** Both of its lines have to be measured alike, and the 50 there
   are cannot be measured again without their lines (`docs/tuning.md`). A fit that moves this parameter is
   about collectors in general, put to use on those with no sidewalk.
-* `has_sidewalk` reads `sidewalk:left=no` as a sidewalk. That is as it was, for the level too, and
-  changing it means scoring every region again.
+* `has_sidewalk` read `sidewalk:left=no` as a sidewalk, for the level too. `LTS_VERSION` 3 reads each
+  side: one that is there is a sidewalk, "no" on one side and nothing on the other is not known, and
+  "no" and "separate" are none. That pair is how half of a divided road is tagged, 38,600 ways and
+  3,800 km of the six regions. Every region was scored again: of 2,654,825 ways, 28,355 went up a level
+  or two and none went down.
 
 ## What would make us revisit it
 

@@ -82,7 +82,7 @@ replayed from its recording and asked of its own region's router, on graphs of t
 |---|---|---|---|---|---|---|
 | `bay-urban` | Bay Area | 2027 m | 4.2% | 1 | 0.990× | 62% |
 | `boston-winter` | Boston | 2457 m | 0.2% | 1 | 1.005× | 100% |
-| `kc-long-loop` | Kansas City | 23460 m | 0.5% | 0 | — | 100% |
+| `kc-long-loop` | Kansas City | 22622 m | 0.6% | 0 | — | 100% |
 | `kc-reading` | Kansas City | 3195 m | 1.8% | 0 | 0.912× | 76% |
 | `kc-say` | Kansas City | 3857 m | 0.0% | 0 | 1.060× | 100% |
 | `kc-stateline` | Kansas City | 3195 m | 1.8% | 0 | 0.912× | 76% |
@@ -126,6 +126,9 @@ of the length whose way could be scored, not of the route. `loop-bayarea` scored
 length, because it deliberately leaves the corridor its fixtures were frozen for — so its
 0.0% is a statement about 2.3 km, not about 7.8 km. The plan sheet carries the match rate;
 this table repeats it because the fraction is unreadable without it.
+
+`kc-long-loop`, `kc-say` and `loop-bayarea` were drawn again on 2026-12-27, on graphs with
+`LTS_VERSION` 3 (ADR 0133). Only `kc-long-loop` came out as another line, from 23460 m and 0.5%.
 
 *What this table was.* Until 2026-12-26 it was one of 2026-09-13 with five routes, from before
 Kansas City had a graph. The recordings have been made again since on newer streets. The one lesson
