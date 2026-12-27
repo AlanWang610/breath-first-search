@@ -6,10 +6,11 @@ ADR 0043 named four obstacles and ADR 0065 answered one. The other three are ans
   a departure is. A slice frozen since ADR 0079 does (`TimetableSlice.trips`); against an
   older one, updates are not asked for and the board says why.
 * **A day-keyed cache.** A prediction is good for about a minute. The cache key carries the
-  minute it was asked in, so the second board of a plan reuses the first's answer and nothing
-  later than that can. Offline is never asked at all: a recorded prediction replayed on a
-  later day would be a train that left months ago, presented as the next one. The one exception
-  is a plan made again from its own record, which has that plan's minute (ADR 0116).
+  minute it was asked in, so nothing later than that can reuse the answer, and a feed is
+  downloaded once in it for all of a plan's boards (ADR 0154). Offline is never asked at all: a
+  recorded prediction replayed on a later day would be a train that left months ago, presented
+  as the next one. The one exception is a plan made again from its own record, which has that
+  plan's minute (ADR 0116).
 * **Cassettes.** None is ever recorded, for the same reason, so no agency's feed is committed.
 
 **A live feed is asked only when it can answer.** Trip updates describe roughly the next two
@@ -347,6 +348,9 @@ class LiveTransit:
         self._get = get or self._download
         #: Failures kept for the life of the plan, so a dead feed is asked once.
         self._failed: dict[str, str] = {}
+        #: The minute each feed was last read in, and all it said. What is cached is what it says
+        #: of some stops, and the boards of one plan are of different stops (ADR 0154).
+        self._read_at: dict[str, tuple[datetime, bytes]] = {}
 
     def now(self) -> datetime:
         return self._now()
@@ -405,13 +409,18 @@ class LiveTransit:
         if url in self._failed:
             return None, self._failed[url]
 
-        def producer() -> dict[str, Any]:
-            if self._budget is not None:
-                self._budget.check_deadline()
-                self._budget.spend_api_call()
-            return decode(self._get(url))
-
         minute = self.now().replace(second=0, microsecond=0)
+
+        def producer() -> dict[str, Any]:
+            read_at, body = self._read_at.get(url, (None, b""))
+            if read_at != minute:
+                if self._budget is not None:
+                    self._budget.check_deadline()
+                    self._budget.spend_api_call()
+                body = self._get(url)
+                self._read_at[url] = minute, body
+            return decode(body)
+
         try:
             found: dict[str, Any] = fetch(
                 self._cache,

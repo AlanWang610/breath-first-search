@@ -134,8 +134,9 @@ def budget_for(minutes: Any = None) -> Budget:
 
     The one place `--minutes`, the page's field, the API's and the MCP tools' are read. The outside
     calls grow with the time, because a plan of 100 km from an empty cache used all 200 of them
-    before it was through; they stay a hard cap, and the plan's manifest says both. A shorter plan
-    keeps the 200: what it draws and scores first costs the same however long it may go on.
+    before it was through, and so do this machine's router's; both stay a hard cap, and the plan's
+    manifest says each. A shorter plan keeps what three minutes have: what it draws and scores
+    first costs the same however long it may go on.
     """
     from longrun.runtime import PLAN_LATENCY_BUDGET_S
 
@@ -154,6 +155,7 @@ def budget_for(minutes: Any = None) -> Budget:
     budget = Budget(latency_budget_s=asked * 60.0)
     share = max(1.0, asked * 60.0 / PLAN_LATENCY_BUDGET_S)
     budget.api_calls_max = round(budget.api_calls_max * share)
+    budget.router_calls_max = round(budget.router_calls_max * share)
     return budget
 
 

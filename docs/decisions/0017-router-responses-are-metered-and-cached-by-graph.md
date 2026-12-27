@@ -113,3 +113,9 @@ engine, and the key now protects against the same mistake.
 
 The graph's name is read from the region database offline too, so an ordinary plan replays from its own
 cache ([ADR 0116](0116-offline-a-plan-reads-this-machines-map.md)).
+
+## Addendum, 2026-12-27: a router on this machine is charged to a pool of its own
+
+Metering stays unconditional, and stays inside the producer. What it is charged to has changed. Scope 6.4 caps
+external calls, and a router at a loopback address is none, so its requests are counted against
+`router_calls_max`. One at any other address is charged with `spend_api_call()` as above ([ADR 0154](0154-the-router-on-this-machine-is-no-outside-call.md)).

@@ -124,3 +124,9 @@ The two Boston plans are not the lines ADR 0129 measured, and have more flags: t
 
 A line that is matched otherwise with the limit than without it. Nothing here showed one; the check is to
 ask both ways and compare the points and the instructions.
+
+## Addendum, 2026-12-27: the router's calls grow with the minutes too
+
+"200 for each three minutes" is of outside services. A router on this machine has 1,000 for each three, 2,000 at 6
+and 3,333 at 10, and is no longer in the "calls" of the table above, which counted both ([ADR 0154](0154-the-router-on-this-machine-is-no-outside-call.md)).
+A second request for a match is counted in the same pool as the first.

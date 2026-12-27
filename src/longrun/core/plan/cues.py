@@ -41,9 +41,11 @@ TURN_CALLS = 1
 def keep_calls_for_turns(budget: Budget, router: object | None) -> None:
     """Nothing but the turns may spend a plan's last call (ADR 0114). `cues_for` is what spends it,
     and an answer that is held already costs none. The one call there is left, if it is only one,
-    is for a line to have turns."""
-    wanted = isinstance(router, CueSource) and budget.api_calls_left > TURN_CALLS
-    budget.reserve_calls = TURN_CALLS if wanted else 0
+    is for a line to have turns. It is kept in the pool this router is charged to (ADR 0154)."""
+    here = getattr(router, "here", False)
+    left = budget.router_calls_left if here else budget.api_calls_left
+    kept = TURN_CALLS if isinstance(router, CueSource) and left > TURN_CALLS else 0
+    budget.reserve_calls, budget.reserve_router_calls = (0, kept) if here else (kept, 0)
 
 
 def cues_for(
@@ -60,7 +62,7 @@ def cues_for(
     `budget` is the one `keep_calls_for_turns` was told to keep a call in.
     """
     if budget is not None:
-        budget.reserve_calls = 0
+        budget.reserve_calls = budget.reserve_router_calls = 0
     if router is None:
         return CueSheet(reason=NO_ROUTER)
     if not isinstance(router, CueSource):

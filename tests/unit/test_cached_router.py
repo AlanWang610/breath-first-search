@@ -20,9 +20,9 @@ import pytest
 import respx
 
 from longrun.core.data.cache import STATIC_DAY, CacheMiss, SqliteCache, args_hash
-from longrun.core.models.context import Budget
+from longrun.core.models.context import Budget, BudgetExceeded
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
-from longrun.core.plan.cues import cues_for
+from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.routing.base import NoRouteError, RouterTooSlow, RouterUnavailable
 from longrun.core.routing.cached import (
     LEAST_TURNS_WAIT_S,
@@ -707,6 +707,49 @@ def test_a_second_match_is_not_made_past_the_plans_calls(
     sheet = cues_for(_close_set(), router)
     assert not sheet.checked and "budget exhausted" in str(sheet.reason)
     assert len(server.asked) == 1 and cache.keys() == []
+
+
+@pytest.mark.parametrize(
+    ("url", "here"),
+    [
+        ("http://localhost:8995", True),
+        ("http://127.0.0.1:9", True),
+        ("http://127.1.2.3", True),
+        ("http://[::1]:8989/", True),
+        ("http://192.168.1.4:8989", False),
+        ("https://localhost.example.org", False),
+        ("http://router", False),
+        ("nonsense", False),
+    ],
+)
+def test_a_router_on_this_machine_has_calls_of_its_own(
+    cache: Any, monkeypatch: pytest.MonkeyPatch, url: str, here: bool
+) -> None:
+    """Scope 6.4 caps external calls. The second request a match may need is charged alike, and so
+    is what is kept back for the turns (ADR 0154)."""
+    server = MatchServer(reaches=False)
+    monkeypatch.setattr(httpx, "post", server.post)
+    monkeypatch.setattr(GraphHopperRouter, "_bounds", lambda self: None)
+    budget = Budget()
+    router = CachedRouter(GraphHopperRouter(url), cache, budget, graph="g")
+    keep_calls_for_turns(budget, router)
+    assert (budget.reserve_calls, budget.reserve_router_calls) == ((0, 1) if here else (1, 0))
+    cues_for(_close_set(), router, budget=budget)
+    assert (budget.api_calls_used, budget.router_calls_used) == ((0, 2) if here else (2, 0))
+    assert budget.reserve_calls == budget.reserve_router_calls == 0
+
+
+def test_the_router_here_has_a_hard_cap_too(cache: Any) -> None:
+    engine = FakeEngine()
+    engine.here = True  # type: ignore[attr-defined]
+    budget = Budget(api_calls_max=0, router_calls_max=1)
+    router = CachedRouter(engine, cache, budget, graph="g")  # type: ignore[arg-type]
+    router.route([FERRY, DEYOUNG])
+    with pytest.raises(BudgetExceeded, match=r"this machine's router exhausted \(1 calls\)"):
+        router.route([DEYOUNG, FERRY])
+    assert engine.calls == 1 and budget.calls_spent == "external API budget exhausted (0 calls)"
+    budget.api_calls_max = 1
+    assert budget.calls_spent == "budget for this machine's router exhausted (1 calls)"
 
 
 def test_the_turns_are_waited_for_when_the_plans_clock_has_run_out(

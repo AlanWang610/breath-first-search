@@ -550,7 +550,7 @@ def rescore_plan(
     loose = still_loose(stored.loose, scored.route, ctx.layers)
     cues = _cues(stored, scored.route, router, ctx)
     if "crew_points" in wanted:
-        crewed = with_shown_drives(scored.results, scored.route.length_m, ctx)
+        crewed = with_shown_drives(scored.results, scored.route.length_m, ctx, scored.coverage)
         scored = replace(scored, results=crewed)
     checked = with_avoided_check(scored.verify, scored.route, request, ctx.layers, read, unread)
     scored = replace(scored, verify=checked)

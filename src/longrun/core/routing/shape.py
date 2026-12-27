@@ -43,8 +43,8 @@ ENOUGH = 3
 CLEAN = 0.1
 
 #: Lines asked for in one search, drawn or refused. Each is a third of a second at 100 km on a
-#: busy machine and one of the plan's 200 calls, and scoring has the better use for both
-#: (scope 6.4): a 100 km loop spent 171 of them.
+#: busy machine, and scoring has the better use for the time: a 100 km loop drew 171. With a
+#: router elsewhere each is one of the plan's 200 outside calls too (scope 6.4, ADR 0154).
 MAX_DRAWS = 60
 
 #: Loops from one start that may be run one after another, and how many such pairings and

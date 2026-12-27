@@ -67,3 +67,9 @@ pressed against its edge; sizes narrow between one too short and one too long; a
 are asked for. Dead ends are cut out of a line instead of being drawn round. Where no single
 ring is any good, two or three clean loops from the same start are run one after another. A
 line that repeats more than a tenth of itself says so.
+
+## Addendum, 2026-12-27: what shaping spends
+
+"Up to about 50 of its 200 external calls" was not so at length: an 80 km loop of Boston spent 81, with the 19
+requests that were asked again. They are no longer outside calls where the router is on this machine ([ADR 0154](0154-the-router-on-this-machine-is-no-outside-call.md)).
+With a router elsewhere they are, and a long loop still has that much less for the rest.

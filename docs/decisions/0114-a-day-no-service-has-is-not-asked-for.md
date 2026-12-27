@@ -59,3 +59,8 @@ calls: at that load the first passes left no time to score another line (ADR 009
 
 A service changes how far it reaches. If it reaches less, its refusal is remembered and the cost is a
 few calls. If it reaches further, those days are not asked for until the table is changed.
+
+## Addendum, 2026-12-27
+
+The call kept back for the turns is of the pool the router is charged to: this machine's router's own, or the
+outside calls ([ADR 0154](0154-the-router-on-this-machine-is-no-outside-call.md)).

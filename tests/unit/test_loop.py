@@ -1641,6 +1641,32 @@ def test_a_router_nobody_may_ask_again_ends_the_rounds_and_not_the_plan(
     assert "no_alternative" not in [a.outcome for a in outcome.scratchpad.attempts]
 
 
+def test_no_more_ways_are_scored_once_the_outside_calls_have_run_out(tmp_path: Path) -> None:
+    """The router on this machine has calls left when the weather's are gone, and used to be what
+    was refused and ended the rounds. Each way after that was scored for nothing (ADR 0154)."""
+
+    def fake(route: Route, request: Any, ctx: Any, **kw: Any) -> ScoredRoute:
+        scored = _scored(route, [])
+        flags = [_flag(s.id) for s in scored.segments if _on_the_street(route, s)]
+        if len(flags) == len(scored.segments):
+            return _scored(route, flags)  # The line as it came.
+        scored_for_nothing.append(route)
+        ctx.budget.api_calls_used = ctx.budget.api_calls_max
+        return ScoredRoute(route, scored.segments, [], [START] * len(route.points))
+
+    scored_for_nothing: list[Route] = []
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(loop, "score_once", fake)
+        plan = plan_route(
+            _request(), _ctx(tmp_path), start_at=START, route=_route(), router=StubRouter()
+        ).plan
+    assert plan is not None and len(scored_for_nothing) == 1
+    assert any(
+        line.startswith("stopped improving") and "external API budget exhausted (200 calls)" in line
+        for line in plan.manifest.degradation
+    )
+
+
 def test_a_better_hour_the_scoring_did_not_finish_at_is_not_taken(tmp_path: Path) -> None:
     """The line was scored at 05:00 and the plan ran out at 07:00: what is kept is the line
     somebody checked, and the sheet says why it is not the better hour (review #14)."""

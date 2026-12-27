@@ -863,8 +863,14 @@ def _manifest_section(plan: Plan) -> list[str]:
     # the manifest on the sheet, and "this plan replayed a cassette and called nothing" is
     # the more interesting of the two readings - a number that only appears when it is
     # non-zero cannot report that.
+    # A plan stored before the router on this machine had a count of its own has it in the first.
+    router = (
+        f"{manifest.router_calls_used}{_of(manifest, 'router_calls')} to this machine's router, "
+        if "router_calls" in manifest.caps
+        else ""
+    )
     out.append(
-        f"- {manifest.api_calls_used}{_of(manifest, 'api_calls')} external API call(s), "
+        f"- {manifest.api_calls_used}{_of(manifest, 'api_calls')} external API call(s), {router}"
         f"{manifest.imagery_tiles_used}{_of(manifest, 'imagery_tiles')} imagery tile(s), "
         f"{manifest.model_calls_used}{_of(manifest, 'model_calls')} model call(s)"
     )
@@ -1521,6 +1527,7 @@ def _logistics_section(plan: Plan) -> list[str]:
         MEET_PREFIX,
         SHOWN_DRIVE_FROM,
         SHOWN_DRIVE_MIN,
+        no_drives,
         shown_of,
     )
 
@@ -1582,6 +1589,8 @@ def _logistics_section(plan: Plan) -> list[str]:
         if after_row and isinstance(minutes, int | float):
             drives[meet.segment_id] = float(minutes)
     driven = bool(drives)
+    # Every row but the first is a drive from another.
+    undriven = len(drives) < len(shown) - 1
 
     def _drive(meet: Any) -> str:
         minutes = drives.get(meet.segment_id)
@@ -1612,5 +1621,8 @@ def _logistics_section(plan: Plan) -> list[str]:
     if driven:
         before_it = "row above" if thinned else "meet point before"
         out += ["", f"Drive is from the {before_it}, with no traffic."]
+    if undriven:
+        which = "No drive time where there is a dash" if driven else "No drive times"
+        out += ["", f"{which}: {no_drives(crew) or 'this plan did not record why'}."]
     out.append("")
     return out

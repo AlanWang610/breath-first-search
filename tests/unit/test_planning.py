@@ -769,22 +769,26 @@ def test_a_repair_has_its_crews_drives_from_the_router_it_reroutes_on(
     assert "| Drive |" in render_markdown(again)
 
 
-def test_a_plan_with_more_meet_points_than_a_table_shows_has_its_drives(
-    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The table is thinned past twelve, and dropped the column: a drive is from the point before,
-    which it may not show (ADR 0134)."""
+def _eighteen_car_parks(tmp_path: Path) -> list[str]:
+    """More than a table shows, and the ends of a run past them."""
     import geopandas
     from shapely.geometry import Point
 
-    _driving(monkeypatch)
     root = tmp_path / "empty"
     root.mkdir(exist_ok=True)
     at = [Point(-122.4000 + i * 0.0114, 37.7000) for i in range(18)]
     frame = geopandas.GeoDataFrame({"kind": ["parking"] * 18}, geometry=at, crs="EPSG:4326")
     frame.to_file(root / "amenities.gpkg", driver="GPKG")
-    ends = ["--from", "37.7000,-122.4000", "--to", "37.7000,-122.2062"]
-    plan, _ = _plan(tmp_path, *ends, "--start", "08:00", "--rounds", "0")
+    return ["--from", "37.7000,-122.4000", "--to", "37.7000,-122.2062"]
+
+
+def test_a_plan_with_more_meet_points_than_a_table_shows_has_its_drives(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The table is thinned past twelve, and dropped the column: a drive is from the point before,
+    which it may not show (ADR 0134)."""
+    _driving(monkeypatch)
+    plan, _ = _plan(tmp_path, *_eighteen_car_parks(tmp_path), "--start", "08:00", "--rounds", "0")
     assert plan is not None and len(_drives(plan)[0]) + 1 > 12
 
     sheet = (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
@@ -793,6 +797,33 @@ def test_a_plan_with_more_meet_points_than_a_table_shows_has_its_drives(
     assert 1 < len(rows) <= 12
     assert all("| 4 min |" in row for row in rows[1:]), "asked for, and not a sum of the legs"
     assert "Drive is from the row above" in table
+
+
+def test_a_plan_whose_calls_ran_out_says_why_its_crew_has_no_drives(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The drives between those a table shows are asked for last (ADR 0154)."""
+    from longrun.core.export.sheet_html import render_html
+    from longrun.core.models.context import BudgetExceeded
+
+    _driving(monkeypatch)
+    answers = Engine.paths
+
+    def spent(self: Engine, body: dict[str, Any], waypoints: list[LatLon]) -> list[Any]:
+        if "leg_time" in (body.get("details") or []) and len(waypoints) <= 12:
+            raise BudgetExceeded("external API budget exhausted (200 calls)")
+        return answers(self, body, waypoints)
+
+    monkeypatch.setattr(Engine, "paths", spent)
+    plan, _ = _plan(tmp_path, *_eighteen_car_parks(tmp_path), "--start", "08:00", "--rounds", "0")
+    assert plan is not None
+    drives, asked = _drives(plan)
+    assert set(drives) == {4.0} and not asked, "between all of them, and not those shown"
+    [entry] = [e for e in plan.coverage.entries if e.kind == "crew_drive_time"]
+    assert not entry.checked and "exhausted (200 calls)" in str(entry.reason)
+    said = f"No drive times: {entry.reason}."
+    assert said in (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    assert "No drive times: drives between meet points not computed" in render_html(plan)
 
 
 def test_the_crew_tool_asks_the_router_of_the_region(
@@ -993,6 +1024,34 @@ def test_a_spent_call_cap_stops_the_improving_and_keeps_the_plan(
     assert f"{stopped} exhausted (1 calls)" in sheet
 
 
+def test_a_router_on_this_machine_does_not_spend_the_outside_calls(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An 80 km loop of Boston used all 200 at a clock of 82 s, 89 of them on the router beside it,
+    and tried one stretch (ADR 0154)."""
+    from longrun.core.models.context import Budget
+
+    _flag_the_middle(monkeypatch)
+    _capped(monkeypatch, 1)
+    monkeypatch.setattr(Engine, "here", True, raising=False)
+    plan, _ = _plan(tmp_path, *STREET)
+    assert plan is not None and plan.attempts, "it was looked at"
+    asked, manifest = len(Engine.asked), plan.manifest
+    assert manifest.api_calls_used <= 1 < asked <= manifest.router_calls_used
+    assert manifest.caps["router_calls"] == 1000
+    said = f"external API call(s), {manifest.router_calls_used} of 1000 to this machine's router, "
+    assert said in (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    assert not [n for n in manifest.degradation if n.startswith("stopped improving")]
+
+    monkeypatch.setattr(
+        "longrun.planning.Budget", lambda **kw: Budget(**{**kw, "router_calls_max": 1})
+    )
+    plan, _ = _plan(tmp_path, *STREET, "--cache", "none")
+    assert plan is not None and plan.route.length_m > 5_000
+    sheet = (tmp_path / "out" / "sheet.md").read_text(encoding="utf-8")
+    assert "0 rerouted: budget for this machine's router exhausted (1 calls)" in sheet
+
+
 def _caps(plan: Plan | None) -> tuple[float, float]:
     assert plan is not None
     return plan.manifest.caps["seconds"], plan.manifest.caps["api_calls"]
@@ -1032,7 +1091,9 @@ def test_a_runner_who_will_wait_gets_a_longer_search_by_every_door(
     submission = PlanSubmission(start=FERRY, end=PARK, date=date(2026, 3, 15), rounds=0, minutes=6)
     _run_plan(submission, tmp_path / "plans", lambda *message: None)
     (stored,) = (tmp_path / "plans").glob("*/plan.json")
-    assert _caps(Plan.model_validate_json(stored.read_text(encoding="utf-8"))) == (360.0, 400)
+    kept_plan = Plan.model_validate_json(stored.read_text(encoding="utf-8"))
+    assert _caps(kept_plan) == (360.0, 400)
+    assert kept_plan.manifest.caps["router_calls"] == 2000
 
 
 @pytest.mark.parametrize("minutes", ["0.5", "0", "-3", "11", "nan", "inf"])

@@ -425,6 +425,7 @@ def record_spend(manifest: Manifest, budget: Budget) -> None:
     spot-check - because the counters are totals and the last reading is the true one.
     """
     manifest.api_calls_used = budget.api_calls_used
+    manifest.router_calls_used = budget.router_calls_used
     manifest.imagery_tiles_used = budget.imagery_tiles_used
     manifest.raster_windows_used = budget.raster_windows_used
     manifest.elapsed_s = round(budget.elapsed_s, 1)
@@ -440,6 +441,7 @@ def record_spend(manifest: Manifest, budget: Budget) -> None:
     manifest.model_tokens_used = budget.model_tokens_used
     manifest.caps = {
         "api_calls": budget.api_calls_max,
+        "router_calls": budget.router_calls_max,
         "imagery_tiles": budget.imagery_tiles_max,
         "model_calls": budget.model_calls_max
         + budget.extraction_calls_max

@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.geo.segments import corridor
-from longrun.core.models.coverage import CoverageEntry
+from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import LatLon, Route, Segment
 from longrun.core.models.measurement import ScorerResult, SegmentMeasurement
 from longrun.core.models.waypoint import PlanWaypoint
@@ -99,6 +99,9 @@ UNNAMED = "unnamed parking"
 #: which one that was.
 SHOWN_DRIVE_MIN = "shown_drive_min"
 SHOWN_DRIVE_FROM = "shown_drive_from"
+
+#: The coverage entry that says whether the drives were answered.
+DRIVE_KIND = "crew_drive_time"
 
 #: Confidence for a meet point whose road access could not be checked.
 NO_ROADS_CONFIDENCE = 0.5
@@ -265,10 +268,10 @@ def crew_points(
             vintage=ctx.layers.vintage(WAYS_LAYER),
         )
     if no_drive is None:
-        record_coverage(result, source="router", kind="crew_drive_time")
+        record_coverage(result, source="router", kind=DRIVE_KIND)
     else:
         result.coverage.append(
-            CoverageEntry(source="router", kind="crew_drive_time", checked=False, reason=no_drive)
+            CoverageEntry(source="router", kind=DRIVE_KIND, checked=False, reason=no_drive)
         )
     return result
 
@@ -308,18 +311,32 @@ def shown_of(result: ScorerResult, length_m: float) -> list[SegmentMeasurement]:
 
 
 def with_shown_drives(
-    results: Sequence[ScorerResult], length_m: float, ctx: ScorerContext
+    results: Sequence[ScorerResult],
+    length_m: float,
+    ctx: ScorerContext,
+    coverage: CoverageManifest,
 ) -> list[ScorerResult]:
     """`results`, with the drive to each meet point a thinned table shows from the one shown before.
 
     Asked of the router and never added up: the legs between them go by every car park that is not
     shown (ADR 0134). Asked once, of the line that is kept, since no way round is chosen by it.
-    Where there is no answer the results are as they were, and the table has no drives.
+    Where there is no answer the table has no drives, and the result's own coverage and the plan's,
+    `coverage`, say why (ADR 0154).
     """
-    return [_with_shown_drives(r, length_m, ctx) if r.name == name else r for r in results]
+    return [
+        _with_shown_drives(r, length_m, ctx, coverage) if r.name == name else r for r in results
+    ]
 
 
-def _with_shown_drives(result: ScorerResult, length_m: float, ctx: ScorerContext) -> ScorerResult:
+def no_drives(result: ScorerResult) -> str | None:
+    """Why a drive between two meet points is missing, where a plan says so."""
+    said = (entry.reason for entry in result.coverage if entry.kind == DRIVE_KIND)
+    return next((reason for reason in said if reason), None)
+
+
+def _with_shown_drives(
+    result: ScorerResult, length_m: float, ctx: ScorerContext, coverage: CoverageManifest
+) -> ScorerResult:
     meets = [m for m in result.measurements if m.segment_id.startswith(MEET_PREFIX)]
     shown = shown_of(result, length_m)
     if len(shown) == len(meets) or len(result.waypoints) != len(meets):
@@ -328,7 +345,7 @@ def _with_shown_drives(result: ScorerResult, length_m: float, ctx: ScorerContext
         return result  # No router, or none that answered for any two of them.
     at = {m.segment_id: w.position for m, w in zip(meets, result.waypoints, strict=True)}
     stops = [{"lat": at[m.segment_id].lat, "lon": at[m.segment_id].lon} for m in shown]
-    legs, _ = _drive_legs(ctx, stops, singly=MEET_ROWS - 1)
+    legs, missing = _drive_legs(ctx, stops, singly=MEET_ROWS - 1)
     drives = {
         there.segment_id: {
             SHOWN_DRIVE_MIN: round(leg.seconds / 60.0, 1),
@@ -341,7 +358,21 @@ def _with_shown_drives(result: ScorerResult, length_m: float, ctx: ScorerContext
         m.model_copy(update={"values": {**m.values, **drives.get(m.segment_id, {})}})
         for m in result.measurements
     ]
-    return result.model_copy(update={"measurements": measured})
+    result = result.model_copy(update={"measurements": measured})
+    if missing is None:
+        return result
+    unknown = CoverageEntry(
+        source="router",
+        kind=DRIVE_KIND,
+        checked=False,
+        reason=f"{missing} (for the {len(shown)} of {len(meets)} meet points that the table shows)",
+    )
+
+    def said(entries: list[CoverageEntry]) -> list[CoverageEntry]:
+        return [unknown if entry.kind == DRIVE_KIND else entry for entry in entries]
+
+    coverage.entries = said(coverage.entries)
+    return result.model_copy(update={"coverage": said(result.coverage)})
 
 
 def _drive_legs(
@@ -455,6 +486,7 @@ __all__ = [
     "crew_points",
     "is_parking",
     "name",
+    "no_drives",
     "score",
     "shown_of",
     "with_shown_drives",
