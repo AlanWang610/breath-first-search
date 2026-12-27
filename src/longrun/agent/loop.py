@@ -2581,7 +2581,8 @@ def _ways_by(
 ) -> list[tuple[_Proposal, float]]:
     """Whole lines that go within `within_m` of a point, the shortest first: from where the line
     comes nearest it, and from further off, which finds a street that goes by it where the first
-    is out and back.
+    is out and back. Not from further off for a point the line goes by already: a drag to the next
+    street took 1.7 of 3.65 km with it, and the runner had moved the one spot.
 
     From the next place where the nearest has none. A way that takes the run off its asked-for
     distance is left out, and kept in `search.off_target`.
@@ -2592,7 +2593,8 @@ def _ways_by(
     out: list[tuple[_Proposal, float]] = []
     try:
         for place in places:
-            for leaves_m in (0.0, max(LEAVES_WITHIN_M[-1], place.off_m)):
+            further = [max(LEAVES_WITHIN_M[-1], place.off_m)] if place.off_m > MAX_MISS_M else []
+            for leaves_m in (0.0, *further):
                 start_m = max(place.low_m, place.at_m - leaves_m - DETOUR_MARGIN_M)
                 end_m = min(place.high_m, place.at_m + leaves_m + DETOUR_MARGIN_M)
                 route, (a, b) = with_points_at(pad.route, start_m, end_m)
@@ -2650,6 +2652,9 @@ def _by_points(
             search.out_of_time = NO_TIME_SAID
             break
         places = beside(pad.route, pad.request.via, number, pad.locked)
+        if not misses(pad.route, point):
+            # Where the line goes by it, and not from the far side of a lock that is there.
+            places = [place for place in places if place.off_m <= MAX_MISS_M]
         if not places:
             search.still_missed[number] = LOCKED_BESIDE_SAID
             continue

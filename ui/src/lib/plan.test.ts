@@ -201,6 +201,9 @@ describe("whatDiffers", () => {
     expect(whatDiffers({ ...diff, same_line: false, order: "mixed", length_delta_m: 2000 })).toBe(
       "The same streets, +2000 m.",
     );
+    expect(whatDiffers({ ...diff, same_line: false, order: "mixed" })).toBe(
+      "The same streets, not run in the same order, +0 m.",
+    );
   });
 
   it("counts the places", () => {

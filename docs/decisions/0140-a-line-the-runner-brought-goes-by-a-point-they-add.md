@@ -57,6 +57,9 @@ path. The chat and `edit_plan` used to refuse. `repair` takes `--via`, and `via`
 * Check 11 passes a point within 150 m, as it always has. That judges a line and is no reason to leave it: 112 m on
   the page is a drag to the next street. So a line further than 25 m from a point is taken nearer where a way comes
   at least 10 m nearer. Where none does, the line stays, the check passes, and a warning says how far off it is and why.
+  Such a point is only gone to from 250 m either side of it, and not where the line there is locked. The wider
+  way was often the shorter, and four of 28 short drags in Boston took one to two kilometres of the line with them
+  (review #289).
 
 ## What would make us revisit it
 

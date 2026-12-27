@@ -307,6 +307,9 @@ export function lineFromVertices(vertices: Vertex[]): string[] | null {
   return vertices.map((vertex) => `${vertex.lat},${vertex.lng}`);
 }
 
+/** `core.plan.diff.SAME_LINE_M`: two lines no more apart in length than this are one length. */
+const SAME_LENGTH_M = 25;
+
 /** The first line of a comparison: how many places differ, and which way round it is run. */
 export function whatDiffers(
   diff: Pick<PlanDiff, "spans" | "length_delta_m" | "same_line" | "order">,
@@ -315,7 +318,11 @@ export function whatDiffers(
   const places = diff.spans.length;
   const where =
     places === 0 ? "The same streets" : `${places} ${places > 1 ? "places differ" : "place differs"}`;
-  const round = diff.order === "other way" ? ", run the other way" : "";
+  // A lap more puts the order out too, and there the metres say it. Between places that differ, it
+  // is of the rest.
+  const mixed = diff.order === "mixed" && places === 0 && Math.abs(diff.length_delta_m) <= SAME_LENGTH_M;
+  const round =
+    diff.order === "other way" ? ", run the other way" : mixed ? ", not run in the same order" : "";
   const metres = diff.length_delta_m.toFixed(0);
   return `${where}${round}, ${diff.length_delta_m >= 0 ? "+" : ""}${metres} m.`;
 }

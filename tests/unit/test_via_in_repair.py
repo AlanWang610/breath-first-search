@@ -152,6 +152,30 @@ def test_a_line_dragged_to_the_next_street_goes_there(
     assert not any("was not moved" in w for w in _plan_of(outcome).warnings)
 
 
+def test_a_short_drag_moves_the_line_where_it_was_and_nowhere_else(
+    tmp_path: Path, scored: dict[str, Any]
+) -> None:
+    """In Boston a point 74 m off took 1.7 km of 3.65 with it: the way from a kilometre either side
+    was shorter, and the shortest was taken."""
+    router = ByRouter()
+    plan = _plan_of(_repair(tmp_path, router, [_at(10, STREET + 0.001)]))
+    assert len(router.through) == 1
+    kept = [p for p in _route().points if not 9_600 < p.cum_dist_m < 10_400]
+    points = {(p.lat, p.lon) for p in plan.route.points}
+    assert all((p.lat, p.lon) in points for p in kept)
+
+
+def test_a_short_drag_in_a_lock_is_not_gone_by_from_beyond_it(
+    tmp_path: Path, scored: dict[str, Any]
+) -> None:
+    lock = LockedRange(start_m=9_000, end_m=11_000, reason="mine", source="user")
+    router = ByRouter()
+    outcome = _repair(tmp_path, router, [_at(10, STREET + 0.001)], locked=[lock])
+    assert not router.through
+    [said] = [w for w in _plan_of(outcome).warnings if "was not moved to it" in w]
+    assert said.endswith(f"{loop.LOCKED_BESIDE_SAID}.")
+
+
 @pytest.mark.parametrize("why", ["shut", "no nearer", "locked", "rounds"])
 def test_a_line_that_cannot_be_moved_to_a_point_near_it_says_so(
     tmp_path: Path, scored: dict[str, Any], why: str
