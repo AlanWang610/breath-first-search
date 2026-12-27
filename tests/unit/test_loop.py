@@ -1154,8 +1154,9 @@ def test_a_round_that_would_outrun_the_clock_is_not_started(
 
     assert outcome.plan is not None and router.asked == 0
     [note] = [n for n in outcome.plan.manifest.degradation if n.startswith("stopped improving")]
-    # The runner's own line is not one the page's form can be asked for.
-    assert note.endswith("another candidate (`--minutes 2` gives it longer)")
+    # The page's form does not make the runner's own line; its Repair has a box of its own.
+    box = 'or "Minutes for the repair" on the page'
+    assert note.endswith(f"another candidate (`--minutes 2` gives it longer, {box})")
 
 
 def test_the_note_counts_what_the_sheet_and_the_terminal_count(
