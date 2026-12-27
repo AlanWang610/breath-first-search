@@ -107,11 +107,10 @@ class PlanSubmission(Body):
         may take a network call, which belongs to the job, and nothing else in it does.
         """
         from longrun.core.models.geometry import LatLon
-        from longrun.planning import budget_for, build_request
+        from longrun.planning import budget_for, build_request, one_vector
 
         budget_for(self.minutes)
-        if self.neutral and self.avoid_high_stress:
-            raise ValueError("neutral and avoid_high_stress ask for two vectors; give one")
+        one_vector(self.neutral, self.avoid_high_stress)
         if self.total_budget and self.total_budget_min:
             raise ValueError("give total_budget or total_budget_min, not both")
         stands_for = {

@@ -927,3 +927,114 @@ def test_alternatives_stay_off_what_the_plan_behind_the_line_was_to_stay_off(
     assert asked[2] is None, "nothing named, nothing said to the router"
     for answer in (from_plan, from_name):
         assert "avoid 'Main Street': closed to running along it" in answer["notes"][0]
+
+
+# --- an argument a tool does not know (ADR 0138) ------------------------------------------
+
+
+def _called(name: str, **given: Any) -> str:
+    """What the server says to a call it refuses."""
+    import asyncio
+
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from longrun.tools.server import build_server
+
+    with pytest.raises(ToolError) as refused:
+        asyncio.run(build_server().call_tool(name, given))
+    return str(refused.value)
+
+
+def test_every_tool_refuses_an_argument_it_does_not_know() -> None:
+    """`mcp` drops one with no word. Every tool, so that a new one cannot be left out."""
+    import asyncio
+
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from longrun.tools.server import build_server
+
+    server = build_server()
+    listed = asyncio.run(server.list_tools())
+    assert len(listed) > 50
+    for tool in listed:
+        assert tool.input_schema["additionalProperties"] is False, tool.name
+        with pytest.raises(ToolError, match=f"{tool.name} does not know 'bogus_argument'"):
+            asyncio.run(server.call_tool(tool.name, {"bogus_argument": 1}))
+
+
+@pytest.mark.parametrize(
+    ("tool", "wrong", "right"),
+    [
+        ("plan", "arive_by", "arrive_by"),
+        ("plan", "from", "start"),
+        ("plan", "avoid_name", "avoid_names"),
+        ("repair", "start", "start_time"),
+        ("pacing_model", "start_time", "start"),
+        ("heat_stress", "start_time", "start"),
+        ("edit_plan", "start", "start_time"),
+        ("transit_at", "start_time", "time"),
+        # An hour is not a distance, however alike the two are spelled.
+        ("lock_segment", "start_time", None),
+        ("plan", "nonsense", None),
+    ],
+)
+def test_the_refusal_names_the_argument_that_was_meant(
+    tool: str, wrong: str, right: str | None
+) -> None:
+    said = _called(tool, **{wrong: "x"})
+    assert f"{tool} does not know {wrong!r}" in said and "nothing was done" in said
+    assert ("did you mean" in said) == (right is not None)
+    assert right is None or f"did you mean {right}?" in said
+
+
+def test_a_chat_client_reads_the_refusal(tmp_path: Path) -> None:
+    """Over the protocol: an error the model is shown, and no plan."""
+    import asyncio
+
+    from mcp.client import Client
+
+    from longrun.tools.server import build_server
+
+    async def ask() -> Any:
+        async with Client(build_server()) as client:
+            asked = {"start": "42.355,-71.066", "end": "42.374,-71.119", "date": "2026-12-28"}
+            asked |= {"out_dir": str(tmp_path / "out"), "arive_by": "09:05"}
+            return await client.call_tool("plan", asked)
+
+    answer = asyncio.run(ask())
+    assert answer.is_error and "did you mean arrive_by?" in answer.content[0].text
+    assert not (tmp_path / "out").exists()
+
+
+def test_an_hour_a_tool_would_not_use_is_refused(tools: dict[str, Any], tmp_path: Path) -> None:
+    """The arguments are known, and were dropped beside another."""
+    gpx = "tests/golden/routes/synthetic-hazards/route.gpx"
+    both = tools["start_time_optimizer"].fn(gpx, "2026-09-12", window="09:00-11:00", start="16:00")
+    assert both["checked"] is False and "not both" in both["reason"]
+    alone = tools["distance_markers"].fn(gpx, start="16:00")
+    assert alone["checked"] is False and "date" in alone["reason"]
+
+
+def test_a_stored_plans_markers_are_not_asked_for_another_hour(
+    tools: dict[str, Any], tmp_path: Path
+) -> None:
+    from datetime import date, datetime, timedelta
+
+    from longrun.core.geo.gpx import gpx_read
+    from longrun.core.models.plan import Plan
+    from longrun.core.models.request import PlanRequest
+
+    route = gpx_read(Path("tests/golden/routes/synthetic-hazards/route.gpx"))
+    began = datetime(2026, 9, 12, 7)
+    plan = Plan(
+        id="p",
+        request=PlanRequest(mode="repair", date=date(2026, 9, 12)),
+        route=route,
+        etas=[began + timedelta(seconds=30 * i) for i in range(len(route.points))],
+    )
+    path = tmp_path / "plan.json"
+    path.write_text(plan.model_dump_json(), encoding="utf-8")
+    markers = tools["distance_markers"].fn
+    assert markers(str(path), "1km")["markers"][0]["eta"].startswith("2026-09-12T07")
+    refused = markers(str(path), "1km", date="2026-09-13", start="16:00")
+    assert refused["checked"] is False and "refresh_plan" in refused["reason"]

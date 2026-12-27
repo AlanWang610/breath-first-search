@@ -39,7 +39,8 @@ longrun export plans/loop/plan.json --fit --out course.fit
 
 `--from` and `--to` take `lat,lon`, a place name or `stop:NAME` for a transit stop. `--set
 sun.hot=-1` changes a preference for one plan. The MCP tools `plan` and `repair` take the same
-fields. A target distance shapes the line (ADR 0068), and a start window is settled on one hour
+fields for the run, with `start` for the origin and `start_time` for the hour. A tool refuses an argument
+it does not know and names the one it has (ADR 0138). A target distance shapes the line (ADR 0068), and a start window is settled on one hour
 with the reason on the sheet (ADR 0069).
 
 A plan takes about three minutes at most. A run of 80 km or more is often still getting better when

@@ -23,6 +23,18 @@ from typing import Any
 
 from longrun.tools.base import ToolSettings, unavailable
 
+#: What each operation of `edit_plan` reads beside the plan. Anything else given with one is
+#: refused: a `date` sent with a lock was dropped, and the plan stayed on its own day.
+READS = {
+    "lock": {"start_m", "end_m"},
+    "unlock": {"start_m", "end_m", "mine"},
+    "choose": {"start_m", "end_m", "points"},
+    "avoid": {"place"},
+    "via": {"place"},
+    "reroute": set[str](),
+    "refresh": {"date", "start_time"},
+}
+
 
 def register(server: Any, settings: ToolSettings) -> None:
     @server.tool(
@@ -57,7 +69,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         name="read_reply",
         description=(
             "Scope 10.2: read what a runner said about a stored plan and return the operations "
-            "it asks for. Changes nothing; pass one back to `edit_plan` to do it."
+            "it asks for. Changes nothing; pass one back to `edit_plan` to do it, whole or in "
+            "part. A `preference` is `profile_set`'s to save."
         ),
     )
     def read_reply(plan_path: str, message: str) -> dict[str, Any]:
@@ -78,7 +91,9 @@ def register(server: Any, settings: ToolSettings) -> None:
         return {
             "name": "read_reply",
             "checked": reply.read_by != "none",
-            **reply.model_dump(mode="json"),
+            # Without the empty ones: `edit_plan` refuses what it does not know, and a proposal
+            # is handed back to it as it came.
+            **reply.model_dump(mode="json", exclude_none=True),
         }
 
     @server.tool(
@@ -86,7 +101,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         description=(
             "Scope 10.2: do one operation on a stored plan: lock, unlock, choose, avoid, via, "
             "reroute or refresh. Distances are metres from the start; `choose` needs the "
-            "points of the line to use."
+            "points of the line to use. `date` and `start_time` are for refresh only; "
+            "mine=true unlocks only what the runner locked."
         ),
     )
     def edit_plan(
@@ -99,7 +115,11 @@ def register(server: Any, settings: ToolSettings) -> None:
         date: str | None = None,
         start_time: str | None = None,
         line: str | None = None,
+        mine: bool = False,
+        summary: str | None = None,
     ) -> dict[str, Any]:
+        """`line` and `summary` come with what `read_reply` proposed: the line it was measured
+        on, which is checked, and its words, which are not read."""
         from pydantic import ValidationError
 
         from longrun.agent.chat import CannotDo, Proposal, apply
@@ -108,6 +128,19 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.plan.versions import OutOfTime
         from longrun.core.routing.base import RoutingError
 
+        given = {
+            "start_m": start_m,
+            "end_m": end_m,
+            "points": points or None,
+            "place": place,
+            "date": date,
+            "start_time": start_time,
+            "mine": mine or None,
+        }
+        if (reads := READS.get(operation)) is not None:
+            unread = [name for name in given if given[name] is not None and name not in reads]
+            if unread:
+                return unavailable("edit_plan", "; ".join(_unread(operation, n) for n in unread))
         said: list[str] = []
         try:
             proposal = Proposal.model_validate(
@@ -121,6 +154,7 @@ def register(server: Any, settings: ToolSettings) -> None:
                     "date": date,
                     "start_time": start_time,
                     "line": line,
+                    "mine": mine,
                 }
             )
             plan = apply(proposal, Path(plan_path), settings, said.append)
@@ -176,6 +210,11 @@ def register(server: Any, settings: ToolSettings) -> None:
             "checked": True,
             "regions": [s.model_dump(mode="json") for s in found],
         }
+
+
+def _unread(operation: str, name: str) -> str:
+    whose = " and ".join(each for each, reads in READS.items() if name in reads)
+    return f"{operation} does not use `{name}`, which is for {whose}"
 
 
 __all__ = ["register"]

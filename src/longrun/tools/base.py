@@ -214,7 +214,12 @@ def register_scorers(server: Any, settings: ToolSettings, mapping: dict[str, str
 
 
 def _register_one(server: Any, settings: ToolSettings, tool_name: str, scorer: str) -> None:
-    @server.tool(name=tool_name, description=f"Scope 7: {scorer} over a GPX route.")
+    @server.tool(
+        name=tool_name,
+        description=(
+            f"Scope 7: {scorer} over a GPX route. date is YYYY-MM-DD and start the hour, HH:MM."
+        ),
+    )
     def run(gpx_path: str, date: str, start: str | None = None) -> dict[str, Any]:
         return dict(score_with(settings, scorer, gpx_path, date, start))
 

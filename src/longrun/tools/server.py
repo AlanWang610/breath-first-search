@@ -15,6 +15,7 @@ break in production.
 
 from __future__ import annotations
 
+from difflib import get_close_matches
 from typing import TYPE_CHECKING, Any
 
 from longrun.tools import (
@@ -33,7 +34,7 @@ from longrun.tools import (
 from longrun.tools.base import ToolSettings
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
 #: The planner itself, then scope 7's groups in the order the scope lists them, scope 10.2's
 #: conversation, and the scope 6.3 profile.
@@ -53,6 +54,38 @@ GROUPS = (
 
 SERVER_NAME = "longrun"
 
+#: What another tool here, or the command line, calls the same thing. Asked before the spelling
+#: is, and in place of it: `start_time` is spelled most like `start_m`, which is a distance.
+OTHER_NAMES = {
+    "start_time": ("start", "time"),
+    "start": ("start_time", "time"),
+    "from": ("start",),
+    "to": ("end",),
+    "out": ("out_dir", "destination"),
+}
+
+#: How alike two names are before one is offered for the other, of 1.
+ALIKE = 0.7
+
+
+def unknown_arguments(tool: str, given: Collection[str], known: Collection[str]) -> str | None:
+    """What to say of arguments `tool` does not take, or `None` where it takes them all.
+
+    `mcp` drops them, and with them whatever they asked for: a plan with `arive_by` was made
+    with no time limit, and nobody was told (ADR 0138).
+    """
+    said = []
+    for name in sorted(set(given) - set(known)):
+        if name in OTHER_NAMES:
+            near = [other for other in OTHER_NAMES[name] if other in known][:1]
+        else:
+            near = get_close_matches(name, known, n=1, cutoff=ALIKE)
+        said.append(f"{name!r}" + (f" (did you mean {near[0]}?)" if near else ""))
+    if not said:
+        return None
+    takes = ", ".join(known) or "no arguments"
+    return f"{tool} does not know {', '.join(said)}, and nothing was done. It takes {takes}."
+
 
 def build_server(settings: ToolSettings | None = None, modules: Sequence[Any] | None = None) -> Any:
     """Assemble the server without running it, so a test can list its tools.
@@ -61,11 +94,29 @@ def build_server(settings: ToolSettings | None = None, modules: Sequence[Any] | 
     it - the same argument `repair` makes about the adapter registry.
     """
     from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
 
     from longrun import __version__
 
+    class Server(MCPServer):
+        """Refuses what a tool does not take, for every tool, and says so in each schema."""
+
+        async def list_tools(self) -> Any:
+            listed = await super().list_tools()
+            for tool in listed:
+                tool.input_schema = {**tool.input_schema, "additionalProperties": False}
+            return listed
+
+        async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+            tool = self._tool_manager.get_tool(name)
+            if tool is not None:
+                known = tool.parameters.get("properties", {})
+                if refusal := unknown_arguments(name, arguments, known):
+                    raise ToolError(refusal)
+            return await super().call_tool(name, arguments, context)
+
     settings = settings or ToolSettings.from_env()
-    server = MCPServer(
+    server = Server(
         name=SERVER_NAME,
         version=__version__,
         instructions=(
@@ -84,4 +135,4 @@ def serve(settings: ToolSettings | None = None) -> None:  # pragma: no cover - a
     build_server(settings).run("stdio")
 
 
-__all__ = ["GROUPS", "SERVER_NAME", "build_server", "serve"]
+__all__ = ["GROUPS", "SERVER_NAME", "build_server", "serve", "unknown_arguments"]

@@ -498,8 +498,11 @@ def test_no_way_past_a_closure_is_better_while_its_feed_is_silent(house: House) 
     [
         lambda h: h.shell("refresh", str(h.path), "--date", DAY, "--saved-profile"),
         lambda h: h.post("/api/plans/one/refresh", {"date": DAY, "saved_profile": True}),
+        lambda h: h.tool(
+            "refresh_plan", plan_path=str(h.path), date=DAY, saved_profile=True, write=True
+        ),
     ],
-    ids=["shell", "page"],
+    ids=["shell", "page", "tool"],
 )
 def test_a_refresh_against_the_saved_profile_reads_the_one_in_use(
     house: House, door: Callable[[House], Any]

@@ -1681,3 +1681,71 @@ def test_an_alternative_keeps_a_dead_end_the_runner_asked_for() -> None:
         ],
     )
     assert _places_wanted(pad) == [via, *(LatLon(lat=p.lat, lon=p.lon) for p in points[4:6])]
+
+
+def _tools() -> dict[str, Any]:
+    from longrun.tools.server import build_server
+
+    return {t.name: t.fn for t in build_server()._tool_manager.list_tools()}
+
+
+def test_the_mcp_plan_tool_keeps_off_busy_roads_when_asked(engine: Any, tmp_path: Path) -> None:
+    """The form and the command could, and no tool (scope 3.9)."""
+    ends = {"start": FERRY, "end": PARK, "date": DAY, "rounds": 0}
+    made = _tools()["plan"](**ends, out_dir=str(tmp_path / "p"), avoid_high_stress=True)
+    plan = Plan.model_validate_json(Path(made["plan_path"]).read_text(encoding="utf-8"))
+    assert plan.manifest.drawn_with is not None
+    assert plan.manifest.drawn_with.source == "avoid-high-stress"
+    assert "alternatives" not in made
+
+
+def test_two_vectors_are_refused_in_the_same_words_by_every_door(
+    engine: Any, tmp_path: Path
+) -> None:
+    from pydantic import ValidationError
+
+    from longrun.api.app import PlanSubmission
+
+    why = "neutral and avoid-high-stress ask for two vectors; give one"
+    ends = {"start": FERRY, "end": PARK, "date": DAY}
+    both = {"neutral": True, "avoid_high_stress": True}
+    refused = _tools()["plan"](**ends, **both, out_dir=str(tmp_path / "p"))
+    assert refused["checked"] is False and refused["reason"] == why
+    _, said = _plan(tmp_path, *STREET, "--neutral", "--avoid-high-stress", code=2)
+    assert why in " ".join(said.split())
+    with pytest.raises(ValidationError, match=why):
+        PlanSubmission(**ends, **both)
+    assert engine.asked == []
+
+
+def test_the_mcp_plan_tool_scores_the_routers_other_lines(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What `--alternatives` writes, with enough of each to choose which to open."""
+    one = engine.paths
+
+    def paths(self: Any, body: dict[str, Any], waypoints: list[LatLon]) -> list[dict[str, Any]]:
+        found = one(self, body, waypoints)
+        if body.get("algorithm") != "alternative_route":
+            return found
+        middle = LatLon(lat=waypoints[0].lat + 0.002, lon=waypoints[0].lon)
+        return [*found, *one(self, body, [waypoints[0], middle, waypoints[-1]])]
+
+    monkeypatch.setattr(engine, "paths", paths)
+    ends = {"start": FERRY, "end": PARK, "date": DAY, "rounds": 0}
+    made = _tools()["plan"](**ends, out_dir=str(tmp_path / "p"), alternatives=1)
+    (other,) = made["alternatives"]
+    assert Path(other["plan_path"]) == tmp_path / "p" / "alt-0" / "plan.json"
+    stored = Plan.model_validate_json(Path(other["plan_path"]).read_text(encoding="utf-8"))
+    assert other["length_m"] == pytest.approx(stored.route.length_m, abs=0.1)
+    assert other["length_m"] > made["length_m"]
+    assert other["hard_flags"] + other["soft_flags"] == len(stored.residual_flags)
+
+
+def test_the_mcp_repair_tool_takes_the_tolerance_the_command_does(
+    engine: Any, tmp_path: Path
+) -> None:
+    given = {"gpx_path": str(_gpx(tmp_path)), "date": DAY, "score_only": True}
+    made = _tools()["repair"](**given, out_dir=str(tmp_path / "r"), target_km="5", tolerance_pct=3)
+    plan = Plan.model_validate_json(Path(made["plan_path"]).read_text(encoding="utf-8"))
+    assert plan.request.distance_tolerance_pct == 3

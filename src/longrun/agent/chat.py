@@ -126,6 +126,8 @@ class Proposal(BaseModel):
     #: `refresh`: the day and the hour, local.
     date: date_type | None = None
     start_time: time_type | None = None
+    #: `unlock`: only the runner's own locks, as "Unlock mine" on the page.
+    mine: bool = False
     #: `preference`: a scope 6.3 axis, what it would become and what it is.
     key: str | None = None
     value: Any = None
@@ -1048,7 +1050,9 @@ def apply(proposal: Proposal, path: Path, settings: ToolSettings, report: Any) -
             locked = lock_range(plan.request.locked, start_m, end_m, "locked in chat")
             note = f"locked {start_m:.0f}-{end_m:.0f} m"
         else:
-            locked, freed = unlock_range(plan.request.locked, start_m, end_m)
+            locked, freed = unlock_range(
+                plan.request.locked, start_m, end_m, source="user" if proposal.mine else None
+            )
             note = f"released {len(freed)} lock(s) in {start_m:.0f}-{end_m:.0f} m"
         return edits.with_request(plan, locked=locked), note
 

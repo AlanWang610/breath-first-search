@@ -2,8 +2,11 @@
 
 Every other tool in this package answers one question about one route. These two are the
 planner itself, and until M34 a chat client had every measurement and no way to ask for a
-plan. They take what `longrun plan` and `longrun repair` take, under the same names, and are
-read by the same `planning.build_request`.
+plan. They take what `longrun plan` and `longrun repair` take of the run itself, and it is read by
+the same `planning.build_request`. The names differ where a tool's would be two things: `start` is
+the origin here, and the hour is `start_time`. Not here: a request file and `--say`, which a client
+writes out itself, and what belongs to the machine (`--router`, `--profile`, `--cache` and such),
+which is settled when the server starts.
 
 They write the plan and hand back where, with the summary a caller needs to talk about it: a
 100 km plan is megabytes of measurements, and `render_plan_sheet` reads the file.
@@ -17,6 +20,7 @@ from typing import Any
 
 from longrun.core.models.context import PLAN_MINUTES_MAX, PLAN_MINUTES_MIN
 from longrun.core.models.measurement import FlagKind
+from longrun.core.models.plan import Plan
 from longrun.core.plan.attempts import tries
 from longrun.core.plan.versions import store_plan
 from longrun.tools.base import ToolSettings, ends_of, router_for, unavailable
@@ -34,6 +38,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         description=(
             "Scope 8.1: draw a run between points, or a loop of a target distance, improve it, "
             "score it, and write plan.json. Places are 'lat,lon', a name, or 'stop:NAME'. "
+            "avoid_high_stress keeps it off busier roads. alternatives=N scores N of the router's "
+            "other lines between the same two ends as well, each a plan.json of its own. "
             + _MINUTES
         ),
     )
@@ -56,10 +62,15 @@ def register(server: Any, settings: ToolSettings) -> None:
         overrides: dict[str, Any] | None = None,
         utc_offset_hours: float | None = None,
         neutral: bool = False,
+        avoid_high_stress: bool = False,
+        alternatives: int = 0,
         rounds: int = 5,
         minutes: float | None = None,
     ) -> dict[str, Any]:
-        """`overrides` are for this plan only. Nothing here changes the runner's profile."""
+        """`overrides` are for this plan only. Nothing here changes the runner's profile.
+
+        `neutral` and `avoid_high_stress` each replace the runner's own vector, so not both.
+        """
         fields = {
             "from": start,
             "to": end,
@@ -78,7 +89,16 @@ def register(server: Any, settings: ToolSettings) -> None:
             "overrides": overrides,
             "utc_offset_hours": utc_offset_hours,
         }
-        return _run(settings, fields, out_dir, rounds=rounds, neutral=neutral, minutes=minutes)
+        return _run(
+            settings,
+            fields,
+            out_dir,
+            rounds=rounds,
+            neutral=neutral,
+            avoid_high_stress=avoid_high_stress,
+            alternatives=alternatives,
+            minutes=minutes,
+        )
 
     @server.tool(
         name="repair",
@@ -97,6 +117,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         arrive_by: str | None = None,
         total_budget: str | None = None,
         target_km: str | None = None,
+        tolerance_pct: float | None = None,
         locks: list[str] | None = None,
         avoid_names: list[str] | None = None,
         avoid_polygons: list[dict[str, Any]] | None = None,
@@ -114,6 +135,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         `date` is then optional. That is how a `lock_segment` takes effect. A `pin_waypoint` off
         the line only fails check 11 here: `longrun edit reroute` draws a line through it where
         the plan has a start and an end, and `longrun edit choose` puts one into a runner's own.
+        `tolerance_pct` is how far off `target_km` is still on it and, with no target, how much
+        longer the line may get for a danger: 10 when left out.
         The line is taken off `avoid_names` and `avoid_polygons` where there is a way round.
         `forget` names fields of that plan which no longer hold, such as `overrides`.
         """
@@ -125,6 +148,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             "arrive_by": arrive_by,
             "total_budget": total_budget,
             "target_km": target_km,
+            "tolerance_pct": tolerance_pct,
             "locked": locks,
             "avoid_names": avoid_names,
             "avoid_polygons": avoid_polygons,
@@ -182,6 +206,8 @@ def _run(
     rounds: int,
     gpx: str | None = None,
     neutral: bool = False,
+    avoid_high_stress: bool = False,
+    alternatives: int = 0,
     minutes: float | None = None,
     forget: Sequence[str] = (),
 ) -> dict[str, Any]:
@@ -197,6 +223,7 @@ def _run(
         already_there,
         budget_for,
         build_request,
+        one_vector,
         read_line,
         run_plan,
     )
@@ -217,6 +244,7 @@ def _run(
     )
     said: list[str] = []
     try:
+        one_vector(neutral, avoid_high_stress)
         budget = budget_for(minutes)
         profile = profile_in_use()
         route, stored, loose = read_line(Path(gpx), budget) if gpx is not None else (None, None, [])
@@ -242,6 +270,8 @@ def _run(
                 loose=loose,
                 rounds=rounds,
                 neutral=neutral,
+                avoid_high_stress=avoid_high_stress,
+                alternatives=alternatives,
                 report=said.append,
             )
     except (BadRequest, RoutingError, BudgetExceeded, CacheMiss, OSError) as exc:
@@ -254,6 +284,11 @@ def _run(
     plan_path, pad_path = directory / "plan.json", directory / "scratchpad.json"
     store_plan(made, plan_path)
     pad.save(pad_path)
+    others = []
+    for index, each in enumerate(ran.alternatives):
+        assert each.plan is not None
+        store_plan(each.plan, directory / f"alt-{index}" / "plan.json")
+        others.append(_beside(each.plan, directory / f"alt-{index}" / "plan.json"))
     return {
         "checked": True,
         "plan_id": made.id,
@@ -281,6 +316,21 @@ def _run(
         "warnings": list(made.warnings),
         "notes": list(made.manifest.degradation),
         "log": said,
+        **({"alternatives": others} if alternatives > 0 else {}),
+    }
+
+
+def _beside(plan: Plan, path: Path) -> dict[str, Any]:
+    """One of the router's other lines, scored and not compared: `route_diff` does that."""
+    hard = sum(flag.kind is FlagKind.HARD for flag in plan.residual_flags)
+    return {
+        "plan_path": str(path),
+        "length_m": round(plan.route.length_m, 1),
+        "finish": plan.etas[-1].isoformat(timespec="minutes") if plan.etas else None,
+        "hard_flags": hard,
+        "soft_flags": len(plan.residual_flags) - hard,
+        "verify": plan.verify.summary() if plan.verify else None,
+        "warnings": list(plan.warnings),
     }
 
 

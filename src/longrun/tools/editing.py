@@ -168,6 +168,14 @@ def register(server: Any, settings: ToolSettings) -> None:
             return unavailable("distance_markers", str(exc))
         route = _route_of(source)
         etas = source.etas if isinstance(source, Plan) else []
+        if etas and (date or start):
+            return unavailable(
+                "distance_markers",
+                "a stored plan's markers have its own times; `refresh_plan` gives it another day "
+                "or hour",
+            )
+        if start and not date:
+            return unavailable("distance_markers", "give a date with `start`: times need both")
         if not etas and date is not None:
             from longrun.core.geo.dem import sample_elevation
             from longrun.core.pacing.model import pacing_model
@@ -251,13 +259,28 @@ def register(server: Any, settings: ToolSettings) -> None:
         answer = {"checked": True, "media_type": written[0].media_type}
         return {**answer, **files[0]} if len(files) == 1 else {**answer, "files": files}
 
-    @server.tool(name="refresh_plan", description="Scope 7.8: re-score a stored plan.")
+    @server.tool(
+        name="refresh_plan",
+        description=(
+            "Scope 7.8: re-score a stored plan, for its own day and hour or for the date "
+            "(YYYY-MM-DD) and start (HH:MM) given. saved_profile=true scores all of it by the "
+            "runner's saved profile and drops what the plan asked for itself. Writes only with "
+            "write=true."
+        ),
+    )
     def refresh_plan(
-        plan_path: str, date: str | None = None, start: str | None = None, write: bool = False
+        plan_path: str,
+        date: str | None = None,
+        start: str | None = None,
+        saved_profile: bool = False,
+        write: bool = False,
     ) -> dict[str, Any]:
         """The same function `longrun refresh` calls, so the two cannot drift.
 
         Without `date` or `start` it asks again about the plan's own.
+
+        `saved_profile` scores it by the runner's profile as it is saved now, and by all of it:
+        what this plan asked for itself is dropped.
 
         Re-scores the stored *route* rather than re-drawing it: a refresh answers "is this
         still true today", and re-routing would answer a different question.
@@ -278,6 +301,8 @@ def register(server: Any, settings: ToolSettings) -> None:
         from longrun.core.plan.edits import scored_at
         from longrun.core.plan.refresh import rescore_plan
         from longrun.core.plan.versions import OutOfTime, store_rescored
+        from longrun.core.preferences.remarks import profile_in_use
+        from longrun.core.scorers.registry import SCORERS
         from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
 
         stored = Plan.model_validate_json(_Path(plan_path).read_text(encoding="utf-8"))
@@ -290,7 +315,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             root=settings.root,
             snapshot=stored.manifest.snapshot,
             start_at=start_at,
-            profile=todays_profile(stored),
+            profile=profile_in_use() if saved_profile else todays_profile(stored),
             offline=settings.offline,
             cache_path=settings.cache_path,
             utc_offset=stored.request.utc_offset_hours,
@@ -298,7 +323,9 @@ def register(server: Any, settings: ToolSettings) -> None:
             drawn=stored.had_router,
             latency_budget_s=RESCORE_LATENCY_BUDGET_S,
         ) as ctx:
-            out = rescore_plan(stored, ctx, start_at=start_at)
+            out = rescore_plan(
+                stored, ctx, start_at=start_at, only=set(SCORERS) if saved_profile else None
+            )
         if write:
             try:
                 store_rescored(out, _Path(plan_path))

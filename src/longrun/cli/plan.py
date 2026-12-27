@@ -33,6 +33,7 @@ from longrun.planning import (
     Where,
     budget_for,
     build_request,
+    one_vector,
     parse_overrides,
     read_say,
     run_plan,
@@ -151,8 +152,6 @@ def plan(
     except (OSError, ValueError) as exc:
         typer.echo(f"error: could not read {request_file}: {exc}", err=True)
         raise typer.Exit(code=2) from exc
-    if neutral and avoid_high_stress:
-        _refuse("--neutral and --avoid-high-stress ask for two vectors; give one")
 
     options: dict[str, Any] = {
         "from": start_point,
@@ -185,6 +184,7 @@ def plan(
     # are part of the plan: their calls are charged to the plan's budget and their time to
     # the plan's ~180 s (scope 6.4).
     try:
+        one_vector(neutral, avoid_high_stress)
         budget = budget_for(filed.get("minutes") if minutes is None else minutes)
     except BadRequest as exc:
         _refuse(str(exc))

@@ -26,7 +26,7 @@ from longrun.core.models.coverage import CoverageEntry, CoverageManifest
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, Tier
 from longrun.core.models.plan import Plan
-from longrun.core.models.request import PlanRequest
+from longrun.core.models.request import LockedRange, PlanRequest
 from longrun.core.plan.versions import store_plan
 from longrun.core.preferences.store import load_profile
 from longrun.jobs.runner import JobRunner, JobStore
@@ -647,7 +647,9 @@ def test_keep_that_is_saved_from_the_page_the_shell_and_a_chat_client(
     said = {"text": "keep that", "selection": {"start_m": 100, "end_m": 150}}
     page = client.post("/api/plans/p1/messages", json=said).json()["proposals"]
     assert [p["operation"] for p in page] == ["preference", "preference"]
-    assert tools["read_reply"](str(path), "keep that")["proposals"] == page
+    # Without the fields that are empty, so that `edit_plan` can be handed one back whole.
+    filled = [{k: v for k, v in each.items() if v is not None} for each in page]
+    assert tools["read_reply"](str(path), "keep that")["proposals"] == filled
 
     run = CliRunner().invoke
     asked = run(cli, ["chat", str(path), "keep that", "--yes"])
@@ -734,6 +736,58 @@ def test_a_chat_client_can_do_all_of_scope_10_2(
     refused = tools["edit_plan"](str(path), operation="preference")
     assert stated["operation"] == "preference" and "saved to the profile" in refused["reason"]
     assert profile.read_bytes() == kept
+
+
+def test_a_proposal_is_done_when_it_is_handed_back_whole(path: Path) -> None:
+    """Through the server, which refuses an argument `edit_plan` does not know (ADR 0138)."""
+    import asyncio
+
+    from longrun.tools.server import build_server
+
+    def call(name: str, **given: Any) -> dict[str, Any]:
+        answer = asyncio.run(build_server().call_tool(name, {"plan_path": str(path), **given}))
+        found: dict[str, Any] = answer.structured_content
+        return found
+
+    for said, left in (("lock segment 3", 1), ("unlock segment 3", 0)):
+        (proposal,) = call("read_reply", message=said)["proposals"]
+        done = call("edit_plan", **proposal)
+        assert done["checked"] and len(done["locked"]) == left, done
+
+
+def test_unlock_mine_leaves_the_planners_own_lock(tools: dict[str, Any], path: Path) -> None:
+    """The page has "Unlock mine" and the command `--mine`; the tool let go of both."""
+    plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    locks = [
+        LockedRange(start_m=0, end_m=300, source="user"),
+        LockedRange(start_m=300, end_m=600, source="loop"),
+    ]
+    request = plan.request.model_copy(update={"locked": locks})
+    held = plan.model_copy(update={"request": request}).model_dump_json()
+    for mine, left in ((True, ["loop"]), (False, [])):
+        path.write_text(held, encoding="utf-8")
+        done = tools["edit_plan"](str(path), "unlock", start_m=0, end_m=600, mine=mine)
+        assert [lock["source"] for lock in done["locked"]] == left
+
+
+@pytest.mark.parametrize(
+    ("operation", "given", "names"),
+    [
+        ("lock", {"start_m": 0, "end_m": 100, "date": "2027-01-05"}, ["`date`", "for refresh"]),
+        ("reroute", {"start_time": "06:00"}, ["`start_time`", "for refresh"]),
+        ("lock", {"start_m": 0, "end_m": 100, "mine": True}, ["`mine`", "for unlock"]),
+        ("refresh", {"place": "Elm Street"}, ["`place`", "for avoid and via"]),
+    ],
+)
+def test_an_edit_refuses_what_its_operation_does_not_read(
+    tools: dict[str, Any], path: Path, operation: str, given: dict[str, Any], names: list[str]
+) -> None:
+    """`edit_plan` took a date for every operation, and used it for one."""
+    before = path.read_bytes()
+    refused = tools["edit_plan"](str(path), operation, **given)
+    assert refused["checked"] is False
+    assert all(name in refused["reason"] for name in names), refused
+    assert path.read_bytes() == before
 
 
 def test_a_chat_client_is_told_of_a_stretch_that_does_not_reach_the_line(

@@ -111,6 +111,12 @@ class BadRequest(ValueError):
     """Something asked for cannot be read or cannot be true. Exit 2, or a 422."""
 
 
+def one_vector(neutral: bool, avoid_high_stress: bool) -> None:
+    """Refuse the two at once. The command, the API and the MCP tool each ask here."""
+    if neutral and avoid_high_stress:
+        raise BadRequest("neutral and avoid-high-stress ask for two vectors; give one")
+
+
 def budget_for(minutes: Any = None) -> Budget:
     """What one plan may spend: scope 6.4's three minutes, or as long as a runner will wait.
 

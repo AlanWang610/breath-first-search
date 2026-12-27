@@ -80,6 +80,8 @@ def register(server: Any, settings: ToolSettings) -> None:
             asked = read_window(window)
         except BadRequest as exc:
             return unavailable("start_time_optimizer", str(exc))
+        if asked is not None and start:
+            return unavailable("start_time_optimizer", "give `window` or `start`, not both")
         if asked is not None:
             start = f"{asked.earliest:%H:%M}"
         name = "start_time_optimizer"
