@@ -7,7 +7,7 @@ spend beside what it spent.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 import pytest
@@ -34,7 +34,7 @@ from longrun.core.models.plan import (
     ScoreDelta,
     delta_lines,
 )
-from longrun.core.models.request import PlanRequest
+from longrun.core.models.request import PlanRequest, TimeConstraints, TimeWindow
 from longrun.core.models.verification import CheckResult, VerifyReport
 from longrun.core.plan.pipeline import record_spend
 from longrun.core.plan.warnings import (
@@ -861,3 +861,91 @@ def test_a_carrier_whose_map_was_not_read_is_said_to_be_unknown() -> None:
 def test_air_nobody_measured_is_said_to_be_not_established() -> None:
     assert "Air quality: not established." in render_markdown(_plan())
     assert "Air quality: not established." in render_markdown(_plan(results=[_air(us_aqi=None)]))
+
+
+# --- the start-time table and the run's time limits (scope 6.4, 9) ----------
+
+
+def _swept(hours: dict[str, tuple[float, float]], **request: Any) -> Plan:
+    """Each start with its heat and its sun. The run is the twelve minutes `_plan` takes."""
+    rows = [
+        SegmentMeasurement(
+            segment_id=f"start@{at}",
+            values={"start": at, "peak_wbgt_c": heat, "sunlit_fraction": sun},
+        )
+        for at, (heat, sun) in hours.items()
+    ]
+    best = {
+        "coolest_start": min(hours, key=lambda at: hours[at][0]),
+        "shadiest_start": min(hours, key=lambda at: hours[at][1]),
+    }
+    rows.append(SegmentMeasurement(segment_id="route", values=best))
+    plan = _plan(results=[ScorerResult(name="start_time_optimizer", measurements=rows)])
+    return plan.model_copy(update={"request": plan.request.model_copy(update=request)})
+
+
+def _table(sheet: str) -> dict[str, str]:
+    """The last cell of each row of the start-time table, by its start."""
+    part = sheet.split("## If you started at a different time")[1].split("\n## ")[0]
+    rows = [line.strip("| ").split(" | ") for line in part.splitlines() if line.startswith("| ")]
+    return {row[0].removesuffix(" <-"): row[-1] for row in rows[1:]}
+
+
+HOURS = {"06:30": (20.0, 0.1), "07:30": (18.0, 0.4), "08:30": (16.0, 0.0)}
+
+
+def test_a_start_that_breaks_a_time_limit_is_marked_and_is_not_the_best() -> None:
+    limits = TimeConstraints(
+        arrive_by=datetime(2026, 3, 15, 8, 0), earliest_start=datetime(2026, 3, 15, 7, 0)
+    )
+    plan = _swept(HOURS, time_constraints=limits)
+    sheet = render_markdown(plan)
+    assert _table(sheet) == {
+        "06:30": "starts 30 min before the earliest start",
+        "07:30": "kept",
+        "08:30": "finishes 42 min after the arrive-by time",
+    }
+    assert "You asked to start no earlier than 07:00 and finish by 08:00." in sheet
+    best = "of the starts that keep your time limits: coolest 07:30, shadiest 07:30."
+    for each in (sheet, render_html(plan)):
+        assert best in each
+        assert "finishes 42 min after the arrive-by time" in each
+
+
+def test_where_no_start_keeps_the_limits_none_is_the_best() -> None:
+    plan = _swept(HOURS, time_constraints=TimeConstraints(total_budget=timedelta(minutes=10)))
+    sheet = render_markdown(plan)
+    assert set(_table(sheet).values()) == {"takes 2 min longer than the time budget"}
+    assert "take no more than 0:10." in sheet
+    assert "No start here keeps every time limit you gave" in sheet
+    assert "Best on this route" not in sheet
+
+
+def test_a_plan_with_no_limits_or_none_broken_names_the_scorers_own_best() -> None:
+    plain = "Best on this route: coolest 08:30, shadiest 08:30."
+    sheet = render_markdown(_swept(HOURS))
+    assert plain in sheet and "time limit" not in sheet and "You asked to" not in sheet
+    kept = TimeConstraints(arrive_by=datetime(2026, 3, 15, 12, 0))
+    sheet = render_markdown(_swept(HOURS, time_constraints=kept))
+    assert plain in sheet
+    assert set(_table(sheet).values()) == {"kept"}
+
+
+def test_an_hour_after_midnight_is_held_to_the_limits_on_its_own_day() -> None:
+    """The window opens on the evening of the 15th, and 00:30 is on the 16th."""
+    night = {"22:00": (20.0, 0.0), "00:30": (18.0, 0.0), "01:30": (16.0, 0.0)}
+    plan = _swept(
+        night,
+        start_window=TimeWindow(earliest=time(22), latest=time(2)),
+        time_constraints=TimeConstraints(arrive_by=datetime(2026, 3, 16, 1, 0)),
+    )
+    late = datetime(2026, 3, 16, 0, 30)
+    plan = plan.model_copy(update={"etas": [late + timedelta(seconds=36 * i) for i in range(21)]})
+    sheet = render_markdown(plan)
+    assert _table(sheet) == {
+        "22:00": "kept",
+        "00:30": "kept",
+        "01:30": "finishes 42 min after the arrive-by time",
+    }
+    assert "finish by 01:00 on 2026-03-16." in sheet
+    assert "of the starts that keep your time limits: coolest 00:30, shadiest 22:00." in sheet

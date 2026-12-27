@@ -235,7 +235,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 7.7 `bailouts` | met | MCP; stations and pickups marked likely or possible. LIVE: next departures at each |
 | 7.7 `crew_points` | met | MCP; 213 meet points, drive times from the router the run has: a repair, the region's own and `serve --router` as well (ADR 0134) |
 | 7.7 `cell_coverage` | met | MCP; the FCC's 2021 map, and it says so |
-| 7.7 `start_time_optimizer(gpx, date, window)` | met | MCP (new here: it took no window); in a plan with `--start-window`. With no forecast the sun and the dark choose the hour, and the reason says so: 05:30 and not 10:00 for 48 km in Portland in July (ADR 0115) |
+| 7.7 `start_time_optimizer(gpx, date, window)` | met | MCP (new here: it took no window); in a plan with `--start-window`. It takes no time limit, so its coolest start is of every one it swept, and says so: the limits are a plan's (9, start-time table). With no forecast the sun and the dark choose the hour, and the reason says so: 05:30 and not 10:00 for 48 km in Portland in July (ADR 0115) |
 | 7.8 `import_route`, `lock_segment`, `pin_waypoint` | met | MCP; `edit lock`, `edit via` |
 | 7.8 `route_diff` | met | MCP and CLI: "1.98-4.91 km (+310 m): crossings -1 soft; ...". A difference that begins in the middle of a long straight edge is put where it is, and the parts, with "on the rest of the line", make the whole |
 | 7.8 `distance_markers` | met | MCP: miles with times |
@@ -296,7 +296,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | Worst N and what was tried | met | BOS |
 | Water and toilet gaps, carry | met | SF |
 | Sun, heat by hour, daylight | met | SF, BOS |
-| Start-time table | met | SF, REQ |
+| Start-time table | met | SF, REQ. Where the run has a time limit each start says that it is kept, or which one it breaks and by how much, and the coolest and shadiest are of those that keep them. Where none does, it says so. Boston at 16:30, done by 18:00: 17:00 is the coolest, where the sheet had said 19:30 |
 | Trade-offs in one line | met | BOS |
 | Bailout and crew points with times | met | SF, BOS. Of more than 12 meet points the table shows some, with the drive between those shown (ADR 0134) |
 | Cue sheet | met | LIVE: every turn names its street or its kind of way (footpath, sidewalk along ...). 62% to 78% of those in a city have no street name of their own, being on footways |
@@ -322,7 +322,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 10.3 Map, flags by tier, dashed alternatives, markers, overlays | met | GEST: `layers`, `choose`, `select`; `long` for a 55 km run at 1280 and 390 px |
 | 10.3 Choose, drag, lock, draw an area; only what is affected re-runs | met | GEST: `edits`, `drag`, `choose`. A way passed over that goes against what was asked since (an area or a street to avoid, a point to go by) is not offered, and a line put in by hand through a drawn area says how far and where |
 | 10.3 Timeline, all series, scrubbing | met | GEST: `timeline`, `layers` |
-| 10.3 Start slider | met | GEST: `drag`; API moved a start in 39 s. An hour that breaks one of the run's time limits says so before it is used |
+| 10.3 Start slider | met | GEST: `drag`; API moved a start in 39 s. An hour that breaks one of the run's time limits says so before it is used, in the table as well, and is not offered as the coolest or the shadiest |
 | 10.3 Preference panel | met | value, how strongly a surface is wanted, and on request how much each other entry counts; one that is not the usual is always shown. GEST: `library` |
 | 10.3 Chat beside the map | met | GEST: `library`; API answered "why is segment 123 flagged" |
 | 10.3 Plan list, refresh, diff, exports | met | GEST: `library` |

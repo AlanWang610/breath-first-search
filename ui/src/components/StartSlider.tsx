@@ -87,6 +87,9 @@ export function StartSlider({
           );
         })}
       </div>
+      {rows.every((each) => limitsBroken(plan, each).length > 0) && (
+        <p className="muted small">No start here keeps every time limit you gave.</p>
+      )}
       {broken.map((text) => (
         <p key={text} className="bad small">
           {text}
@@ -129,7 +132,12 @@ export function StartSlider({
                   <td>{each.start}</td>
                   <td>
                     {each.finish}
-                    {limitsBroken(plan, each).length > 0 && <span className="bad"> breaks a limit</span>}
+                    {limitsBroken(plan, each).map((text) => (
+                      <span key={text} className="bad">
+                        {" "}
+                        {text}
+                      </span>
+                    ))}
                   </td>
                   {outcomes(each).map(({ label, value }) => (
                     <td key={label}>{value}</td>

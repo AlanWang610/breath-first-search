@@ -109,9 +109,17 @@ export function noSweepReason(plan: Plan): string {
   return reason ?? "this plan carries no start-time sweep";
 }
 
+/** The coolest or the shadiest hour, of those that keep the runner's time limits, as the sheet has it. */
 export function winner(plan: Plan, axis: "coolest_start" | "shadiest_start"): string | null {
   const value = valuesBySegment(plan, "start_time_optimizer").get("route")?.[axis];
-  return typeof value === "string" ? value : null;
+  if (typeof value !== "string") return null;
+  const rows = startRows(plan);
+  const broken = (row: StartRow) => limitsBroken(plan, row).length > 0;
+  // The scorer names it from every hour it swept: it is never told of a limit.
+  if (!rows.some((row) => row.start === value && broken(row))) return value;
+  const of = (row: StartRow) => (axis === "coolest_start" ? row.peakWbgtC : row.sunlitFraction);
+  const kept = rows.filter((row) => of(row) !== null && !broken(row));
+  return kept.length === 0 ? null : kept.reduce((a, b) => (of(b)! < of(a)! ? b : a)).start;
 }
 
 /** The five outcomes scope 7.7 names, each said even when it was not measured. */

@@ -420,6 +420,33 @@ describe("the start-time slider", () => {
     expect(of({ request: night }, "00:30", "01:10")).toEqual(["Finishes 10 min after 01:00, when you have to be done."]);
   });
 
+  it("calls no hour the coolest that breaks a limit", () => {
+    const at = (start: string, peak: number) => ({ ...row(peak), start, finish: "" });
+    const three = [
+      scored("start_time_optimizer", {
+        route: { coolest_start: "08:30", shadiest_start: null },
+        "start@06:30": at("06:30", 20),
+        "start@07:30": at("07:30", 18),
+        "start@08:30": at("08:30", 16),
+      }),
+    ];
+    const within = (time_constraints: object) =>
+      winner({ ...plan(three), request: { date: "2026-09-15", time_constraints } }, "coolest_start");
+    expect(within({})).toBe("08:30");
+    expect(within({ earliest_start: "2026-09-15T07:00:00" })).toBe("08:30");
+    expect(within({ total_budget: "PT25M" })).toBeNull();
+    expect(within({ earliest_start: "2026-09-15T09:00:00" })).toBeNull();
+
+    const late = three.map((each) => ({
+      ...each,
+      measurements: each.measurements?.map((m) =>
+        m.segment_id === "start@08:30" ? { ...m, values: { ...m.values, finish: "09:10" } } : m,
+      ),
+    }));
+    const limited = { date: "2026-09-15", time_constraints: { arrive_by: "2026-09-15T08:30:00" } };
+    expect(winner({ ...plan(late), request: limited }, "coolest_start")).toBe("07:30");
+  });
+
   it("says an outcome was not measured rather than printing a zero", () => {
     const said = outcomes(startRows(swept)[0]);
     expect(said.find((each) => each.label === "Water and food not shut")?.value).toBe("not measured");

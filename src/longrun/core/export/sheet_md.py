@@ -13,7 +13,7 @@ indistinguishable from a route with no water problems.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -26,7 +26,9 @@ from longrun.core.models.plan import TAKEN_SAID, Attempt, Manifest, Plan
 from longrun.core.models.verification import VerifyReport
 from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short, tries, why_stopped
 from longrun.core.plan.by_water import is_gap, no_stop_said, of_a_gap, tried_for
+from longrun.core.plan.constraints import overruns_min, said_of, start_of
 from longrun.core.plan.lengths import a_way_round_clears
+from longrun.core.plan.start_time import moment_of
 from longrun.core.plan.unverified import unverified_in
 from longrun.core.plan.warnings import (
     closed_first,
@@ -1244,6 +1246,8 @@ def _start_time_section(plan: Plan) -> list[str]:
             f"start in it was compared{f' ({why})' if why else ''}.",
             "",
         ]
+    limited = plan.request.time_constraints.any and bool(plan.etas)
+    broken = _limits_broken(plan, [str(row.values["start"]) for row in rows]) if limited else {}
     out = [
         "## If you started at a different time",
         "",
@@ -1251,10 +1255,11 @@ def _start_time_section(plan: Plan) -> list[str]:
         "The optimizer's own sweep around the requested start, not a window you asked for."
         if window is None
         else f"Within the window you gave, {window.earliest:%H:%M} to {window.latest:%H:%M}.",
+        *([f"You asked to {_limits_said(plan)}."] if limited else []),
         "",
         "| Start | Finish | Sunlit | Dark min | Peak WBGT | Food, water not shut | "
-        f"Transit within {HORIZON_MIN // 60} h |",
-        "|---|---|---|---|---|---|---|",
+        f"Transit within {HORIZON_MIN // 60} h |" + (" Your time limits |" if limited else ""),
+        "|---|---|---|---|---|---|---|" + ("---|" if limited else ""),
     ]
     requested = plan.etas[0].strftime("%H:%M") if plan.etas else None
     for row in rows:
@@ -1273,16 +1278,14 @@ def _start_time_section(plan: Plan) -> list[str]:
             f"{_num('sunlit_fraction', '.0f', 100.0)}% | {_num('dark_minutes', '.0f')} | "
             f"{_num('peak_wbgt_c', '.1f')} | {_num('water_open', '.0f')} | "
             f"{_SERVED.get(str(values.get('finish_served')), '-')} |"
+            + (f" {broken.get(start) or 'kept'} |" if limited else "")
         )
 
-    summary = _summary_of(plan, "start_time_optimizer") or {}
-    hints = []
-    if summary.get("coolest_start"):
-        hints.append(f"coolest {summary['coolest_start']}")
-    if summary.get("shadiest_start"):
-        hints.append(f"shadiest {summary['shadiest_start']}")
-    if hints:
-        out += ["", "Best on this route: " + ", ".join(hints) + "."]
+    if broken and len(broken) == len(rows):
+        out += ["", "No start here keeps every time limit you gave, so none is called the best."]
+    elif hints := _best_starts(plan, [r.values for r in rows], broken):
+        among = ", of the starts that keep your time limits" if broken else ""
+        out += ["", f"Best on this route{among}: " + ", ".join(hints) + "."]
     if plan.start_choice is not None:
         # ADR 0067: the planner takes a choice rather than asking about it, and says so.
         chose = plan.start_choice
@@ -1290,6 +1293,54 @@ def _start_time_section(plan: Plan) -> list[str]:
         out += ["", f"This plan starts at {when}: {chose.reason}."]
     out.append("")
     return out
+
+
+def _limits_said(plan: Plan) -> str:
+    """Scope 6.4's limits as they were given, for the table whose rows are held to them."""
+    limits, said = plan.request.time_constraints, []
+    for words, at in (
+        ("start no earlier than", limits.earliest_start),
+        ("finish by", limits.arrive_by),
+    ):
+        if at is not None:
+            said.append(f"{words} {at:%H:%M}{_next_day(plan, at)}")
+    if limits.total_budget is not None:
+        whole = round(limits.total_budget.total_seconds() / 60)
+        said.append(f"take no more than {whole // 60}:{whole % 60:02d}")
+    return " and ".join(said)
+
+
+def _limits_broken(plan: Plan, starts: Sequence[str]) -> dict[str, str]:
+    """The starts of the sweep that break a time limit, each with which and by how much.
+
+    Asked here and not of the scorer, which is never handed the request (ADR 0033). It is asked
+    as `choose_start` asks it, so the table and the hour the planner took cannot disagree.
+    """
+    limits = plan.request.time_constraints
+    takes, place = plan.etas[-1] - plan.etas[0], start_of(plan.route)
+    out = {}
+    for start in starts:
+        at = moment_of({"start": start}, plan.etas[0], plan.request.start_window)
+        if over := overruns_min(limits, at, at + takes, place):
+            out[start] = "; ".join(said_of(code, minutes) for code, minutes in over.items())
+    return out
+
+
+def _best_starts(plan: Plan, rows: Sequence[dict[str, Any]], broken: Collection[str]) -> list[str]:
+    """The coolest and the shadiest start, of those that keep the runner's time limits.
+
+    The scorer's own where nothing is broken. It names them from every hour it swept.
+    """
+    summary = _summary_of(plan, "start_time_optimizer") or {}
+    hints = []
+    for word, axis in (("coolest", "peak_wbgt_c"), ("shadiest", "sunlit_fraction")):
+        best = summary.get(f"{word}_start")
+        if best in broken:
+            kept = [r for r in rows if r["start"] not in broken and r.get(axis) is not None]
+            best = min(kept, key=lambda r: float(r[axis]))["start"] if kept else None
+        if best:
+            hints.append(f"{word} {best}")
+    return hints
 
 
 def _departures_lines(plan: Plan) -> list[str]:

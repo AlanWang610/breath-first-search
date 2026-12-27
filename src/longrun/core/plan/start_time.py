@@ -66,7 +66,9 @@ def choose_start(
         return None
     duration = etas[-1] - etas[0]
     considered = len(rows)
-    clear = [row for row in rows if not _is_warned(_at(row, etas[0], window), duration, warned)]
+    clear = [
+        row for row in rows if not _is_warned(moment_of(row, etas[0], window), duration, warned)
+    ]
     all_warned = not clear
     # After the warned hours are gone: measured beside one of those, a clear hour that lacks a
     # reading would be set aside for it.
@@ -79,7 +81,7 @@ def choose_start(
                 (
                     _key(
                         row,
-                        _at(row, etas[0], window),
+                        moment_of(row, etas[0], window),
                         duration,
                         profile,
                         constraints,
@@ -95,7 +97,7 @@ def choose_start(
         )
 
     key, best = first(remarks=True)
-    start = _at(best, etas[0], window)
+    start = moment_of(best, etas[0], window)
     reason = _why(best, key, constraints, unforecast)
     if best.get("finish_served") and any(row.get("finish_served") is False for row in rows):
         reason += (
@@ -143,7 +145,8 @@ def _measured_alike(rows: Sequence[dict[str, Any]], standing: str | None) -> lis
     return [row for row in rows if known(row) >= here] or list(rows)
 
 
-def _at(row: dict[str, Any], scored: datetime, window: TimeWindow | None) -> datetime:
+def moment_of(row: dict[str, Any], scored: datetime, window: TimeWindow | None) -> datetime:
+    """When a row of the sweep starts. `scored` is the start the plan was scored at."""
     clock = time.fromisoformat(str(row["start"]))
     if window is None:
         return datetime.combine(scored.date(), clock)
@@ -282,4 +285,4 @@ def _why(
     return ", ".join(parts)
 
 
-__all__ = ["candidate_rows", "choose_start"]
+__all__ = ["candidate_rows", "choose_start", "moment_of"]

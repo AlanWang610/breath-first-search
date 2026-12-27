@@ -56,6 +56,18 @@ def overruns_min(
     return out
 
 
+_SAID = {
+    "arrives_late": "finishes {} min after the arrive-by time",
+    "starts_early": "starts {} min before the earliest start",
+    "over_time_budget": "takes {} min longer than the time budget",
+}
+
+
+def said_of(code: str, minutes: float) -> str:
+    """One of `overruns_min`'s, as the flag and the start-time table say it."""
+    return _SAID[code].format(f"{minutes:.0f}" if minutes >= 0.5 else "less than 1")
+
+
 def start_of(route: Route) -> LatLon | None:
     """Where a route's clock hangs: its start, as `warnings.clock_change` reads it."""
     return LatLon(lat=route.points[0].lat, lon=route.points[0].lon) if route.points else None
@@ -78,11 +90,6 @@ def time_constraint_result(
             },
         )
     )
-    said = {
-        "arrives_late": "finishes {:.0f} min after the arrive-by time",
-        "starts_early": "starts {:.0f} min before the earliest start",
-        "over_time_budget": "takes {:.0f} min longer than the time budget",
-    }
     for code, minutes in broken.items():
         result.flags.append(
             Flag(
@@ -92,10 +99,10 @@ def time_constraint_result(
                 tier=Tier.SAFETY,
                 severity=min(1.0, minutes / WORST_MISS_MIN),
                 reason_code=code,
-                detail=said[code].format(minutes),
+                detail=said_of(code, minutes),
             )
         )
     return record_coverage(result, source="pacing_model", kind=NAME, confidence=1.0)
 
 
-__all__ = ["NAME", "overruns_min", "start_of", "time_constraint_result"]
+__all__ = ["NAME", "overruns_min", "said_of", "start_of", "time_constraint_result"]
