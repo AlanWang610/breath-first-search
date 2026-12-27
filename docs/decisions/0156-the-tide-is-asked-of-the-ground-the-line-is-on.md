@@ -39,15 +39,15 @@ under it.
 boards; a sidewalk; `tidal=no`; and a road that does not say what it is made of. So is a footway that does not say, over a
 flat and not over a beach: over water twice a day it is a harbour's walk, as Boston's HarborWalk is.
 
-**A line on a way is where the way is, and not where a watch put it.** A brought line within 15 m of the way it is matched
-to is on that way, whatever the way is made of. If the way is outside the area there, so is the run. The first version
-said this of paved ways alone, and with 10 m. A watch is 3 to 5 m out in each direction, and levee paths are gravel: with
-that error put on it, a run on Hamilton Field's path, 3 m from a flat, had up to half a kilometre "of tidal flat" at the
-safety tier, and was given a start after dark to get away from it. With 15 m, 16 recordings each of that path, the Golden
-Gate Promenade and the Bay Trail by Crittenden Marsh have no flag at 3 m of error or at 5 m. With 10 m, half of those on
-the levee still had one at 5 m. A way that does go over the ground is on it, for as far as it goes. A line further off
-than 15 m is asked for itself: a match reaches 25 m, and Revere Beach is narrow enough that a line on the sand was given
-to the road beside it.
+**A line on a way is where the way is, and not where a watch put it.** A brought line within 15 m of the way it is
+matched to is on that way, whatever the way is made of. If the way is outside the area there, so is the run. The first
+version said this of paved ways alone, and with 10 m. A watch is 3 to 5 m out in each direction, and levee paths are
+gravel: with that error put on it, a run on Hamilton Field's path, 3 m from a flat, had up to half a kilometre "of
+tidal flat" at the safety tier, and was given a start after dark to get away from it. With 15 m, 16 recordings each of
+that path, the Golden Gate Promenade and the Bay Trail by Crittenden Marsh have no flag at 3 m of error or at 5 m; of
+a hundred, one to three do at 5 m, for 40 to 70 m. With 10 m, half of those on the levee still had one at 5 m. A way
+that does go over the ground is on it, for as far as it goes. A line further off than 15 m is asked for itself: a
+match reaches 25 m, and Revere Beach is narrow enough that a line on the sand was given to the road beside it.
 
 **Less than 30 m of a visit is not said**, unless a way's own tags say that the tide covers it. Outlines are drawn no
 closer than that, and "0.00 km of tidal flat" is a warning about nothing.
@@ -93,7 +93,8 @@ already.
 
 * **A recording that is 10 m out in each direction**, as a watch among towers or cliffs can be. Beside a flat it still has a
   flag about half of the time: a line 20 m from its path may as well be on the sand, and nothing in it says which.
-* **A run on the sand within 15 m of a path beside it**, where the line is matched to the path. It is taken for a run on the path.
+* **A run on the sand within 15 m of a path beside it**, where the line is matched to the path. It is
+  taken for a run on the path: along the top of Revere Beach a run of 2.8 km is told of 1.4 to 1.6.
 
 ## What would make us revisit
 

@@ -25,7 +25,7 @@ from longrun.core.models.measurement import (
     Tier,
 )
 from longrun.core.models.request import PlanRequest, TimeConstraints, TimeWindow
-from longrun.core.plan.pipeline import ScoredRoute
+from longrun.core.plan.pipeline import ScoredRoute, record_spend
 from longrun.core.scorers.evidence import ALL_ALONG, MEASURED_ONLY, _why_not, hiding, silent_sources
 from longrun.core.scorers.kept import READING
 
@@ -197,6 +197,8 @@ class _Window:
         ]
         results.append(ScorerResult(name="start_time_optimizer", measurements=sweep))
         etas = [start_at + timedelta(seconds=30 * i) for i in range(len(route.points))]
+        # As the real one does after every pass: what is noted is in two places from then on.
+        record_spend(kw["manifest"], ctx.budget)
         return ScoredRoute(route, segments, results, etas, coverage=CoverageManifest())
 
     def planned(self, tmp_path: Path, budget: Any = None, **limits: Any) -> LoopOutcome:

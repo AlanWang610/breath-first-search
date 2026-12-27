@@ -542,8 +542,10 @@ def plan_route(
             # Said of the start the plan has, against the one it had before any was taken: one taken
             # on the way here may have lacked the same.
             search.start_left = search.start_left or scored
-            ctx.budget.unnote(search.start_note)
-            ctx.budget.unnote(search.unread_starts.pop(choice.start, None))
+            stale = (search.start_note, search.unread_starts.pop(choice.start, None))
+            # In both: each pass copies the budget's notes to the manifest (`record_spend`).
+            for notes in (ctx.budget.degradation, manifest.degradation):
+                notes[:] = [note for note in notes if note not in stale]
             search.start_note = None
             if unread := unanswered(search.start_left, moved):
                 over = f" over one at {scored.etas[0]:%H:%M}, which {better}" if hidden else ""
@@ -2407,7 +2409,10 @@ def _after(choice: StartChoice, passed: Sequence[datetime]) -> StartChoice:
     if not passed:
         return choice
     but = ", ".join(f"{at:%H:%M}" for at in passed)
-    reason = choice.reason.replace("very start", "very other start")
+    reason = choice.reason.replace(
+        "every start in the window", "every other start that could be checked"
+    )
+    reason = reason.replace("Every start that is clear", "Every other start that is clear")
     return choice.model_copy(
         update={
             "reason": f"the best but for {but}, which could not be checked: {reason}",
