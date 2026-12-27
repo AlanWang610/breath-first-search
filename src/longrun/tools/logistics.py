@@ -35,6 +35,8 @@ def boards_at(
     """
     from longrun.core.data.file_store import LayerNotFound
     from longrun.core.data.timetable import boards_near
+    from longrun.core.data.where import no_regions
+    from longrun.regions.routers import region_specs
     from longrun.runtime import open_transit, runners_cache
 
     with (
@@ -47,9 +49,10 @@ def boards_at(
         ),
     ):
         if not timetable.has_timetable():
+            unread = "" if region_specs() else f": no region file was read ({no_regions()})"
             raise LookupError(
                 "no region built here has a timetable for this point, and none is frozen "
-                f"under {settings.root.name}"
+                f"under {settings.root.name}{unread}"
             )
         try:
             found = boards_near(layers, timetable, lat, lon, at, radius_m=radius_m)

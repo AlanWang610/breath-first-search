@@ -191,11 +191,15 @@ def register(server: Any, settings: ToolSettings) -> None:
         ),
     )
     def region_status(region: str | None = None) -> dict[str, Any]:
+        from longrun.core.data.where import no_regions, regions_dir
         from longrun.regions.status import region_statuses_now
 
         found = region_statuses_now(region=region)
         if not found:
-            return unavailable("region_status", f"no region {region!r} in this checkout")
+            why = f"no region {region!r} in {regions_dir()}"
+            if not region_statuses_now():
+                why = f"no region file was read: {no_regions()}"
+            return unavailable("region_status", why)
         return {
             "name": "region_status",
             "checked": True,

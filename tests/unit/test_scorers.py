@@ -1044,7 +1044,7 @@ def test_the_tool_an_assistant_calls_says_the_shoulder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The road that said nothing: MA 225, with a shoulder on both sides and no sidewalk."""
-    from longrun.tools.base import FIXTURES_ENV_VAR
+    from longrun.core.data.where import FIXTURES_ENV_VAR
     from longrun.tools.server import build_server
 
     route = _route(11)

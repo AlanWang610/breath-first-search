@@ -322,9 +322,10 @@ def open_router(
     """
     from longrun.core.models.context import Budget
     from longrun.core.models.geometry import LatLon
+    from longrun.core.routing.base import RoutingError
     from longrun.core.routing.cached import CachedRouter, stood_in
     from longrun.core.routing.graphhopper import GraphHopperRouter
-    from longrun.regions.routers import resolve
+    from longrun.regions.routers import explain, resolve
     from longrun.runtime import PLAN_LATENCY_BUDGET_S, runners_cache
 
     points = [LatLon(lat=p.lat, lon=p.lon) for p in waypoints]
@@ -338,7 +339,11 @@ def open_router(
             budget,
             graph=stored.manifest.snapshot.graph_identity,
         )
-        yield router, cache, budget
+        try:
+            yield router, cache, budget
+        except RoutingError as exc:
+            explain(exc, chosen)
+            raise
         if held := stood_in(budget):
             report(held)
 

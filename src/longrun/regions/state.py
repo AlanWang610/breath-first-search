@@ -82,8 +82,14 @@ def terrain_missing(folder: Path) -> str | None:
     return f"{index} names {', '.join(gone)}, which is not there" if gone else None
 
 
-def graph_state(spec: RegionSpec, connection: Any) -> tuple[str, str]:
-    """A region's routing graph as one of this module's words, and what it is or lacks."""
+def graph_state(
+    spec: RegionSpec, connection: Any, *, root: Path = Path(), terrain: Path | None = None
+) -> tuple[str, str]:
+    """A region's routing graph as one of this module's words, and what it is or lacks.
+
+    `root` is the checkout its config and graph are in, and `terrain` where its ground is staged:
+    a build's own, unless they are given.
+    """
     from longrun.core.data.rasters import terrain_root
     from longrun.regions import lts, routers
     from longrun.regions.graphhopper import (
@@ -96,12 +102,14 @@ def graph_state(spec: RegionSpec, connection: Any) -> tuple[str, str]:
     )
     from longrun.regions.terrain import held_ground
 
-    entry = routers.load_registry().get(spec.name)
+    registry = root / routers.REGISTRY_PATH
+    entry = routers.load_registry(registry).get(spec.name)
     if entry is None:
-        return MISSING, f"{spec.name} has no entry in {routers.REGISTRY_PATH}"
-    if not entry.config_path.exists():
-        return MISSING, f"no {entry.config_path}"
-    graph = graph_location(entry.config_path)
+        return MISSING, f"{spec.name} has no entry in {registry}"
+    config = root / entry.config_path
+    if not config.exists():
+        return MISSING, f"no {config}"
+    graph = root / graph_location(config)
     if not is_finished(graph):
         return MISSING, f"{'an unfinished' if graph.exists() else 'no'} graph at {graph}"
     held = graph_identity(graph)
@@ -122,14 +130,15 @@ def graph_state(spec: RegionSpec, connection: Any) -> tuple[str, str]:
         )
     if behind:
         return STALE, f"{graph} is of {held}: {behind}"
-    if without := lacking(graph, entry.config_path):
+    if without := lacking(graph, config):
         return STALE, (
             f"{graph} was built before its config asked for {', '.join(without)}. It routes as it "
             "did. To have that, package the import wrapper again (deploy/README.md) and build it"
         )
-    if wants_ground(entry.config_path):
+    if wants_ground(config):
         slopes = graph_elevation(graph)
-        ground = held_ground(spec.name, spec.osm_bbox or spec.bounds(), root=terrain_root())
+        box = spec.osm_bbox or spec.bounds()
+        ground = held_ground(spec.name, box, root=terrain or terrain_root())
         if ground is None:
             return UNKNOWN, f"{graph} has slopes from {slopes}, and that ground is not staged here"
         if slopes != ground[1]:

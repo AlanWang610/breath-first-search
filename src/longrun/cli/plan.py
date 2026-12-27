@@ -20,6 +20,7 @@ import typer
 from longrun.agent.loop import CHECKS_TOO, MAX_ROUNDS
 from longrun.cli.repair import avoid_areas, load_snapshot, write_outputs
 from longrun.core.data.cache import CacheMiss, offline_from_env
+from longrun.core.data.where import data_dir
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.preferences.remarks import profile_in_use
 from longrun.core.preferences.standing import standing_for
@@ -189,7 +190,7 @@ def plan(
     except BadRequest as exc:
         _refuse(str(exc))
 
-    with runners_cache(cache_path, offline=offline, root=fixtures or Path("data")) as cache:
+    with runners_cache(cache_path, offline=offline, root=data_dir(fixtures)) as cache:
         try:
             said: dict[str, Any] = {}
             settled: list[str] = []
@@ -217,7 +218,7 @@ def plan(
                 **parse_overrides(overrides),
             }
             where = Where(
-                root=fixtures or Path("data"),
+                root=data_dir(fixtures),
                 offline=offline,
                 remote_rasters=remote_rasters,
                 router_url=router_url,

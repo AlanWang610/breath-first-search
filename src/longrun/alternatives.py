@@ -12,6 +12,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from longrun.core.data.where import data_dir
+
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache
     from longrun.core.models.context import Budget, ScorerContext
@@ -45,9 +47,10 @@ def alternatives_for(
     from longrun.core.models.geometry import LatLon
     from longrun.core.plan.alternatives import score_alternatives
     from longrun.core.plan.edits import scored_at
+    from longrun.core.routing.base import RoutingError
     from longrun.core.routing.cached import CachedRouter
     from longrun.core.routing.graphhopper import GraphHopperRouter
-    from longrun.regions.routers import resolve
+    from longrun.regions.routers import explain, resolve
     from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context, runners_cache
 
     ends = [LatLon(lat=p.lat, lon=p.lon) for p in (stored.route.points[0], stored.route.points[-1])]
@@ -62,18 +65,22 @@ def alternatives_for(
         )
         report(f"asking {chosen.note} for other ways past {start_m:.0f}-{end_m:.0f} m")
         notes: list[str] = []
-        lines = lines_past(
-            stored,
-            start_m,
-            end_m,
-            router,
-            k=k,
-            root=root,
-            cache=cache,
-            budget=budget,
-            offline=offline,
-            report=notes.append,
-        )
+        try:
+            lines = lines_past(
+                stored,
+                start_m,
+                end_m,
+                router,
+                k=k,
+                root=root,
+                cache=cache,
+                budget=budget,
+                offline=offline,
+                report=notes.append,
+            )
+        except RoutingError as exc:
+            explain(exc, chosen)
+            raise
 
         # One context, because these lines pass the same stops and the same ground: with one
         # each, Portland's timetable was read again for every line, most of its twelve seconds.
@@ -109,7 +116,7 @@ def lines_past(
     router: CachedRouter,
     *,
     k: int = 3,
-    root: Path = Path("data"),
+    root: Path | None = None,
     cache: Cache | None = None,
     budget: Budget | None = None,
     offline: bool = False,
@@ -140,7 +147,9 @@ def lines_past(
         manifest = stored.manifest.model_copy(update={"drawn_with": drawn})
         asked = stored.model_copy(update={"manifest": manifest})
         asker = CheckedHills(router, drawn, stored.profile)
-    with map_for_names(asked, root=root, cache=cache, budget=budget, offline=offline) as ctx:
+    with map_for_names(
+        asked, root=data_dir(root), cache=cache, budget=budget, offline=offline
+    ) as ctx:
         lines = propose(asked, start_m, end_m, asker, k=k, ctx=ctx, report=report)
     if not lines:
         cut, _ = stretch_of(stored.route, start_m, end_m)

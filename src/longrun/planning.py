@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, args_hash, peek
 from longrun.core.data.loads import not_the_same, stands_on
 from longrun.core.data.replay import VERSION, Tape, again, described
+from longrun.core.data.where import data_dir, no_regions
 from longrun.core.models.context import (
     PLAN_MINUTES_MAX,
     PLAN_MINUTES_MIN,
@@ -162,7 +163,7 @@ class Asked:
 class Where:
     """Where a plan reads its data and sends its routing: a property of the machine."""
 
-    root: Path = Path("data")
+    root: Path = field(default_factory=data_dir)
     offline: bool = False
     remote_rasters: bool = False
     router_url: str | None = None
@@ -758,6 +759,8 @@ class Places:
 
     def _no_stop(self, name: str, looked: Sequence[str], specs: Mapping[str, Any]) -> str:
         """That there is none where the run is, and where there is one."""
+        if not specs:
+            return f"stop {name!r} was looked for nowhere: no region file was read ({no_regions()})"
         # A feed runs on past the region it was loaded for, and its stops out there are not read.
         within = f"inside {', '.join(looked)}" if looked else "in the loaded feeds"
         rest = [region for region in sorted(specs) if region not in looked]
@@ -912,6 +915,7 @@ def run_plan(
     fails with a `CacheMiss` that says why, and never comes out as another line (ADR 0116). One
     that failed online fails with what stopped it then.
     """
+    from longrun.regions.routers import explain, resolve
     from longrun.runtime import PLAN_LATENCY_BUDGET_S, is_dated, is_replay
 
     if is_replay(where.root, True) and not is_dated(cache, where.root, True):
@@ -952,6 +956,9 @@ def run_plan(
     except (RoutingError, BudgetExceeded) as exc:
         if tape is not None:
             _keep_failure(cache, tape, exc, given)
+        if isinstance(exc, RoutingError) and not where.router_url:
+            # After it is kept: what a folder lacks today is not what stopped the plan.
+            explain(exc, resolve(_placed(asked.request, route), region=where.region))
         raise
     finally:
         cache.tape = budget.tape = None
@@ -1010,9 +1017,9 @@ def _run_plan(
     alternatives = given.alternatives
     for note in asked.notes:
         report(note)
-    asked_points = [p for p in (request.start, *request.via, request.end) if p is not None]
+    asked_points = _placed(request, None)
     line = route if route is not None else sketch(asked_points)
-    placed = [LatLon(lat=p.lat, lon=p.lon) for p in line.points[::50]] if route else asked_points
+    placed = _placed(request, route)
 
     where = replace(where, snapshot=where.snapshot.model_copy(deep=True))
     wants_router = route is None or rounds > 0
@@ -1133,8 +1140,6 @@ def _run_plan(
         if not offline and router is not None:
             cache.put(MAP_TOOL, args_hash(_map_args(placed)), STATIC_DAY, _map_named(where))
         if outcome.error is not None:
-            if chosen is not None and chosen.hint and not where.router_url:
-                report(f"{chosen.note.partition(';')[0]}: {chosen.hint}")
             raise outcome.error
         if outcome.plan is None:  # pragma: no cover - a failed loop says why
             raise RuntimeError("no plan was produced")
@@ -1274,6 +1279,13 @@ class _Chosen:
     hint: str | None = None
 
 
+def _placed(request: PlanRequest, route: Route | None) -> list[LatLon]:
+    """What a plan is placed in a region by: along the line there is, or the points asked for."""
+    if route is not None:
+        return [LatLon(lat=p.lat, lon=p.lon) for p in route.points[::50]]
+    return [p for p in (request.start, *request.via, request.end) if p is not None]
+
+
 def _router_for(
     where: Where, points: list[LatLon], *, required: bool
 ) -> tuple[_Chosen | None, str | None]:
@@ -1301,7 +1313,8 @@ def _router_for(
             )
         return found, None
     if chosen.region is None and not configured:
-        return None, chosen.note.partition(";")[0]
+        why = chosen.note.partition(";")[0]
+        return None, why if chosen.outside or not chosen.hint else f"{why} ({chosen.hint})"
     if where.offline:
         # Offline a router is only its recordings. A frozen one's are named with it, and the rest
         # are under the name of the region's map (`pin_snapshot`).

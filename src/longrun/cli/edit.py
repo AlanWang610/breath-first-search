@@ -34,6 +34,7 @@ import typer
 
 from longrun.cli.repair import say_warnings
 from longrun.core.data.cache import offline_from_env
+from longrun.core.data.where import data_dir
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.geo.gpx import GpxError, gpx_read
 from longrun.core.models.geometry import LatLon
@@ -255,7 +256,7 @@ def alternatives_command(
             plan,
             start_m,
             end_m,
-            root=fixtures or Path("data"),
+            root=data_dir(fixtures),
             k=k,
             cache_path=cache_path,
             offline=offline or offline_from_env(),
@@ -383,7 +384,7 @@ def reroute_command(
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.core.routing.hills import CheckedHills
     from longrun.planning import map_for_names
-    from longrun.regions.routers import resolve
+    from longrun.regions.routers import explain, resolve
     from longrun.runtime import PLAN_LATENCY_BUDGET_S, runners_cache
 
     plan = _load(plan_path)
@@ -403,7 +404,7 @@ def reroute_command(
     plan = plan.model_copy(
         update={"manifest": plan.manifest.model_copy(update={"drawn_with": drawn})}
     )
-    root, offline_too = fixtures or Path("data"), offline or offline_from_env()
+    root, offline_too = data_dir(fixtures), offline or offline_from_env()
     with runners_cache(cache_path, offline=offline_too, root=root) as cache:
         budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
         chosen = resolve(waypoints, region=region, explicit=router_url)
@@ -426,6 +427,8 @@ def reroute_command(
                 pad = carrier(plan, ctx)
                 line = redraw(pad, checked, ctx=ctx)
         except (RouterUnavailable, NoRouteError, NotAnEdit) as exc:
+            if not isinstance(exc, NotAnEdit):
+                explain(exc, chosen)
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=3) from exc
         except CacheMiss as exc:
@@ -503,7 +506,7 @@ def _rescore(
 
     with open_context(
         route=line,
-        root=fixtures or Path("data"),
+        root=data_dir(fixtures),
         snapshot=stored.manifest.snapshot,
         start_at=start_at,
         profile=stored.profile,

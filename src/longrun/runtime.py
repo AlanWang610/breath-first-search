@@ -28,6 +28,7 @@ from longrun.core.data.file_store import FileLayerStore, FileRasterStore, LayerN
 from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, DSN_ENV_VAR, dsn_from_env
 from longrun.core.data.rasters import MOSTLY_HELD, StagedTerrain, staged_terrain
 from longrun.core.data.timetable import FileTimetable
+from longrun.core.data.where import data_dir, no_regions, no_terrain
 from longrun.core.geo.skylines import SKYLINES_FILE, SkylineStore
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
@@ -114,6 +115,10 @@ def open_context(
         )
         if staged is not None:
             pin_terrain(snapshot, staged, root)
+        elif not (replay or remote_rasters or (root / "dem.tif").exists()) and (
+            why := no_terrain()
+        ):
+            budget.note(f"no terrain: {why}. Climbs and the shade of hills were not worked out")
         # Off unless asked. A local fixture of the same name still wins, so this only fills
         # gaps - and a GDAL /vsicurl/ read bypasses the cache, the budget and
         # LONGRUN_OFFLINE, which is a hole worth keeping deliberate (ADR 0007).
@@ -173,7 +178,7 @@ def is_dated(cache: Any, root: Path, offline: bool) -> bool:
 
 
 def runners_cache(
-    path: Path | str | None = None, *, offline: bool = False, root: Path = Path("data")
+    path: Path | str | None = None, *, offline: bool = False, root: Path | None = None
 ) -> SqliteCache:
     """The cache a command answers from, which knows from the first question whose it is.
 
@@ -181,7 +186,7 @@ def runners_cache(
     has none. `root` is where the layers are: only frozen ones make a cache a recording.
     """
     cache = SqliteCache(path or cache_path_from_env(), offline=offline)
-    cache.own = offline and is_dated(cache, root, offline)
+    cache.own = offline and is_dated(cache, data_dir(root), offline)
     return cache
 
 
@@ -334,7 +339,7 @@ def _layers_for(
             budget.degradation.append(
                 "no map layers: "
                 + (
-                    "no built region contains this route"
+                    _in_no_region()
                     if region is None
                     else f"the region database for {region} did not answer"
                 )
@@ -343,6 +348,15 @@ def _layers_for(
         # A `FileTimetable` whether or not a slice is there: a corridor frozen before M26 has
         # none, and every board it is asked for says `no_timetable` rather than nothing.
         yield FileLayerStore(root), FileTimetable(root, live=live)
+
+
+def _in_no_region() -> str:
+    """Why a route has no region: none is there, or none was found to look in."""
+    from longrun.regions.routers import region_specs
+
+    if region_specs():
+        return "no built region contains this route"
+    return f"no region file was read ({no_regions()})"
 
 
 @contextmanager

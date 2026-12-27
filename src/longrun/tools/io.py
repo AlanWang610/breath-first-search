@@ -110,6 +110,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             # What no check covers either: a road past the runner's floor that the line may be on.
             # Nor do they look at the line between its points.
             "unverified": [*between, *sentences(unverified(scored.results, scored.segments))],
+            "notes": list(ctx.budget.degradation),
         }
 
     @server.tool(

@@ -104,7 +104,12 @@ def java_executable(env: Mapping[str, str] | None = None) -> Path:
 def resolve_entry(region: str, registry: Mapping[str, RouterEntry]) -> RouterEntry:
     entry = registry.get(region)
     if entry is None:
-        known = ", ".join(sorted(registry)) or "none"
+        if not registry:
+            raise LaunchError(
+                f"no region is in {Path('deploy/regions/routers.yaml').absolute()}; what builds "
+                "and serves a graph is run from the top of the repository"
+            )
+        known = ", ".join(sorted(registry))
         raise LaunchError(
             f"region {region!r} is not in deploy/regions/routers.yaml (known: {known})"
         )

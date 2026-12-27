@@ -21,6 +21,7 @@ import typer
 from longrun.agent.edits import todays_profile
 from longrun.cli.repair import say_warnings
 from longrun.core.data.cache import offline_from_env
+from longrun.core.data.where import data_dir
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.plan import Plan
 from longrun.core.plan.edits import scored_at
@@ -144,7 +145,7 @@ def refresh(
 
     with open_context(
         route=stored.route,
-        root=fixtures or Path("data"),
+        root=data_dir(fixtures),
         snapshot=stored.manifest.snapshot,
         start_at=start_at,
         profile=profile,

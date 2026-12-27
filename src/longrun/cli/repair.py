@@ -23,6 +23,7 @@ import typer
 
 from longrun.agent.loop import CHECKS_BUT_WITH_0, MAX_ROUNDS
 from longrun.core.data.cache import CacheMiss, offline_from_env
+from longrun.core.data.where import data_dir
 from longrun.core.export.formats import export_plan
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.plan import Plan, SnapshotPins
@@ -172,7 +173,7 @@ def repair(
         route, stored, loose = read_line(gpx_path, budget)
         profile = (load_profile if no_standing else profile_in_use)(profile_path)
         where = Where(
-            root=fixtures or Path("data"),
+            root=data_dir(fixtures),
             offline=offline,
             remote_rasters=remote_rasters,
             router_url=router_url,
@@ -183,7 +184,7 @@ def repair(
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
 
-    with runners_cache(cache_path, offline=offline, root=fixtures or Path("data")) as cache:
+    with runners_cache(cache_path, offline=offline, root=data_dir(fixtures)) as cache:
         try:
             asked = build_request(
                 {

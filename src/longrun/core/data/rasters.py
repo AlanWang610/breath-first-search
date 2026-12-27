@@ -32,6 +32,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.where import terrain_dir
+
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.geometry import Route
@@ -171,7 +173,8 @@ class StagedTerrain:
 
 
 def terrain_root() -> Path:
-    """Where staged regions are: `LONGRUN_TERRAIN_DIR`, else `data/terrain`."""
+    """Where a region build stages terrain: `LONGRUN_TERRAIN_DIR`, else `data/terrain` of the
+    folder it is started in. A plan reads it from `where.terrain_dir`, which looks further."""
     return Path(os.environ.get("LONGRUN_TERRAIN_DIR") or TERRAIN_ROOT)
 
 
@@ -192,7 +195,7 @@ def staged_terrain(
     the region its index names: it is a copy somebody set aside, and `kcmetro.old105`, whose box
     was the smaller, was read in place of the region that had replaced it.
     """
-    folder = terrain_root() if root is None else root
+    folder = terrain_dir() if root is None else root
     if not route.points or not folder.is_dir():
         return None
     found: list[tuple[tuple[float, float], StagedTerrain]] = []

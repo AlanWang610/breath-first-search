@@ -24,7 +24,7 @@ from longrun.core.models.measurement import FlagKind
 from longrun.core.models.plan import Plan
 from longrun.core.plan.attempts import tries
 from longrun.core.plan.versions import store_plan
-from longrun.tools.base import ToolSettings, ends_of, router_for, unavailable
+from longrun.tools.base import ToolSettings, ends_of, router_for, unavailable, what_helps
 
 #: In the description, because that is all of a tool's own text that a client is shown.
 _MINUTES = (
@@ -198,8 +198,10 @@ def register(server: Any, settings: ToolSettings) -> None:
             except (RoutingError, ValueError) as exc:
                 why = f"shortest legal route: {exc}"
             else:
-                measured = metrics_with_router(plan.route, plan.results, router)
-                return {"name": "metrics", "checked": True, **measured.as_dict()}
+                found = metrics_with_router(plan.route, plan.results, router).as_dict()
+                if found["detour_ratio"] is None:
+                    found["reasons"] += what_helps(settings, ends_of(plan.route))
+                return {"name": "metrics", "checked": True, **found}
         measured = acceptance_metrics(plan.route, plan.results, reasons=[why])
         return {"name": "metrics", "checked": True, **measured.as_dict()}
 

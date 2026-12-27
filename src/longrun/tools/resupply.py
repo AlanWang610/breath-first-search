@@ -60,7 +60,8 @@ def services(
             if types
             else None,
         )
-    return dict(result.model_dump(mode="json"))
+    answer = dict(result.model_dump(mode="json"))
+    return answer | ({"notes": list(notes)} if (notes := ctx.budget.degradation) else {})
 
 
 #: The furthest a caller may look, in metres. Past the corridor a fixture was frozen with

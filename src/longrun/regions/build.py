@@ -911,7 +911,7 @@ def step_graph(ctx: BuildContext) -> StepRecord:
     from longrun.regions.tags import tag_extract
     from longrun.regions.terrain import graph_ground
 
-    entry = routers.load_registry().get(ctx.spec.name)
+    entry = routers.load_registry(routers.REGISTRY_PATH).get(ctx.spec.name)
     if entry is None:
         return StepRecord(
             status="blocked", detail=f"{ctx.spec.name} has no entry in {routers.REGISTRY_PATH}"

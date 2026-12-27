@@ -213,8 +213,8 @@ def test_the_exit_code_is_0_only_when_everything_is_current(
 ) -> None:
     from longrun.regions import freshness
 
-    monkeypatch.setattr(freshness, "ages", lambda connection, spec: [])
-    monkeypatch.setattr(state, "graph_state", lambda spec, connection: (graph, "because"))
+    monkeypatch.setattr(freshness, "ages", lambda connection, spec, **_: [])
+    monkeypatch.setattr(state, "graph_state", lambda spec, connection, **_: (graph, "because"))
     result = _status(monkeypatch)
     assert result.exit_code == code and f"graph: {graph}, because" in result.output
     assert ("--only graph --force" in result.output) == (graph == "unknown")

@@ -217,6 +217,13 @@ def _no_staged_terrain(
 
 
 @pytest.fixture(autouse=True)
+def _nothing_from_the_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave an empty folder empty: a test that moves to one means to have no region and no data,
+    and the checkout this suite is run from has both (ADR 0148)."""
+    monkeypatch.setattr("longrun.core.data.where.checkout", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _profile_stays_out_of_home(
     _clear_longrun_env: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
