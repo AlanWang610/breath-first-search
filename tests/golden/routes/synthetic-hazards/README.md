@@ -20,7 +20,7 @@ That is 39.54 m per step and **3954.0 m** in total. Points are indexed 0-100 bel
 |---|---|---|---|---|
 | 101 | 0-20 | 790.8 m | `highway=footway, surface=asphalt, lit=yes` | benign opening |
 | 102 | 20-30 | 395.4 m | `highway=residential, maxspeed=25 mph, sidewalk=both` | low LTS |
-| 103 | 30-40 | 395.4 m | `highway=primary, maxspeed=80, lanes=6, sidewalk=no` | **LTS 4** |
+| 103 | 30-40 | 395.4 m | `highway=primary, maxspeed=80, lanes=6, sidewalk=no` | **LTS 4**; no `shoulder` tag, so a warning says that nobody knows |
 | 104 | 40-60 | 790.8 m | `highway=track, surface=gravel` | **sustained unpaved** |
 | 105 | 60-70 | 395.4 m | `highway=motorway, foot=no` | **illegal on foot** |
 | 106 | 70-100 | 1186.2 m | `highway=footway, surface=asphalt` | benign close |
