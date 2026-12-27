@@ -1612,7 +1612,16 @@ def test_a_tap_that_is_private_broken_or_gone_is_no_service() -> None:
     assert tap(access="private;yes") == tap(access="unknown") == "water"
     for said in ("private", "no", "Permit", "residents;guests"):
         assert tap(access=said) is None
-    assert tap(disused="yes") is None and tap(operational_status="broken") is None
+    for key, said in (
+        ("disused", "yes"),
+        ("operational_status", "broken"),
+        ("wetap:status", "broken"),
+        ("condition", "not working"),
+        ("working", "no"),
+        ("airside", "yes"),
+    ):
+        assert tap(**{key: said}) is None
+    assert tap(**{"wetap:status": "working"}) == "water"
     # An emergency room behind a gate still takes who is hurt.
     assert category_of({"kind": "emergency_department", "access": "private"}) == "medical"
 

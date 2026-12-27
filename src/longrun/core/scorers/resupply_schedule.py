@@ -196,10 +196,13 @@ def off_the_line(
     ground: Span,
     category: WaypointKind,
     within_m: float = LOOK_M,
+    *,
+    customers: bool = False,
 ) -> list[Service]:
     """Places of a kind too far off a stretch of the line to count as on it, the nearest first,
     and open when the run comes by or not said to be shut (scope 8.1 step 6; ADR 0137). None that
-    is for customers: that is counted where the run goes by it, and is no reason to go there."""
+    is for customers, unless asked for: that is counted where the run goes by it, and is no reason
+    to go there."""
     sun = _sun(route, etas, ctx)
     found = find_services(route, ctx, buffer_m=within_m, categories=(category,), ground=ground)
     return sorted(
@@ -207,7 +210,7 @@ def off_the_line(
             each
             for each in found
             if each.offset_m > DEFAULT_BUFFER_M
-            and not for_customers(each.tags)
+            and (customers or not for_customers(each.tags))
             and open_when(
                 each.tags,
                 etas[0] + timedelta(minutes=_minutes_at(route, etas, each.cum_m)),
@@ -520,6 +523,8 @@ def _nearest_off(
     what = "open water" if category == "water" else "open toilet"
     near = next(iter(off_the_line(route, etas, ctx, ground, category)), None)
     if near is None:
+        if off_the_line(route, etas, ctx, ground, category, customers=True):
+            return f"; the only {what} mapped within {LOOK_M / 1000:g} km of it is for customers"
         return f"; no {what} is mapped within {LOOK_M / 1000:g} km of it"
     return (
         f"; the nearest {what} off the line is {near.offset_m:.0f} m from it, "

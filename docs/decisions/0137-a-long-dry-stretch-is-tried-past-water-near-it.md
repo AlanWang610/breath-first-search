@@ -25,7 +25,8 @@ planner still asks nobody.
 * **Which place.** Within 1 km of the line, open when the run gets there, not in an area to stay out of.
   Not one that OSM says is private, for permit holders, broken or for customers, nor one out of its season:
   `seasonal=yes` is shut from November to March. A private or broken one no longer counts on any line, gone
-  to or not. Best is the shortest longest wait that is left, with the minutes of the trip added.
+  to or not, and neither does another source's copy of it. A place shut when the run gets there is no mark on
+  the course. Best is the shortest longest wait that is left, with the minutes of the trip added.
 * **Whether it is worth a try** is asked of the scorer's own limits before anything is drawn. It has to
   take a flag off, or a hard one down to a soft, or make it milder and leave no more than three quarters
   of the gap in one piece.

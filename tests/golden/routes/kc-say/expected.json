@@ -1519,17 +1519,16 @@
   "waypoints": {
     "by_kind": {
       "crew": 10,
-      "food": 34,
+      "food": 27,
       "hazard": 1,
       "water": 1
     },
     "by_scorer": {
       "crew_points": 10,
       "hazards": 1,
-      "resupply_schedule": 28,
-      "services_along": 7
+      "resupply_schedule": 28
     },
     "max_offset_m": 298.0,
-    "total": 46
+    "total": 39
   }
 }

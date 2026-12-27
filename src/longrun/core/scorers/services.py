@@ -102,8 +102,20 @@ DRINKABLE_TAGS = ("drinking_water", "drinkable")
 
 #: What OSM's `access` says of a tap or a toilet that a runner going by may not use.
 NOT_FOR_RUNNERS = frozenset(
-    "private no permit residents employees staff guests members students passengers key".split()
+    "private no permit residents employees staff guests members students school passengers "
+    "key".split()
 )
+
+#: How a tap or a toilet says that it does not work, is gone, or is past an airport's security.
+OF_NO_USE = {
+    "disused": {"yes"},
+    "abandoned": {"yes"},
+    "working": {"no"},
+    "airside": {"yes"},
+    "operational_status": {"broken", "closed", "out_of_order"},
+    "wetap:status": {"broken"},
+    "condition": {"broken", "not working"},
+}
 
 #: The months of each season, as OSM's `seasonal` names them.
 SEASONS = {
@@ -138,6 +150,10 @@ PLACES_LAYER = "places"
 #: of cafes is not one cafe, so a shared name is believed further than a shared category.
 SAME_PLACE_M = 40.0
 SAME_NAME_M = 150.0
+
+#: And this near one that OSM says is private or broken, which the other source does not say. Less
+#: than the first, because a public tap across a yard from a private one is worth having.
+SAME_REFUSED_M = 20.0
 
 #: An emergency room this near a hospital, or another emergency room, is that hospital's: a
 #: ward block across, and less than from one hospital of a medical district to the next.
@@ -183,13 +199,14 @@ PARKS_LAYER = "parks"
 PARKS_UNKNOWN_CONFIDENCE = 0.8
 
 
-def category_of(tags: dict[str, Any]) -> WaypointKind | None:
+def category_of(tags: dict[str, Any], *, refused: bool = False) -> WaypointKind | None:
     """Which service category a point belongs to, or None if it is not a service.
 
     None too for a water source nobody may drink from, a fountain nobody says is for
     drinking, a clinic or hospital that does not say it takes emergencies, and a place whose own
     name says it is closed. And for a tap, a toilet or a shop that is private, broken or gone:
-    a runner told to carry less for one goes without (ADR 0137).
+    a runner told to carry less for one goes without (ADR 0137). `refused` asks for those, and
+    for nothing else: what each would have been.
     """
     if SAYS_SHUT.search(str(tags.get("name", "") or "")):
         return None
@@ -203,9 +220,8 @@ def category_of(tags: dict[str, Any]) -> WaypointKind | None:
             return None
         if category == "medical" and not _takes_walk_ins(matched, tags):
             return None
-        if category in RESUPPLY_CATEGORIES and not _to_be_used(tags):
-            return None
-        return category
+        shut_out = category in RESUPPLY_CATEGORIES and not _to_be_used(tags)
+        return category if shut_out is refused else None
     return None
 
 
@@ -219,20 +235,21 @@ def _to_be_used(tags: dict[str, Any]) -> bool:
     access = _said(tags, "access")
     if access and access <= NOT_FOR_RUNNERS:
         return False
-    return "yes" not in _said(tags, "disused") and not (
-        {"broken", "closed", "out_of_order"} & _said(tags, "operational_status")
-    )
+    return not any(words & _said(tags, key) for key, words in OF_NO_USE.items())
 
 
 def for_customers(tags: dict[str, Any]) -> bool:
     """Whether a place is for those who buy something there."""
-    return _said(tags, "access") == {"customers"}
+    return "customers" in (access := _said(tags, "access")) and access <= {
+        "customers",
+        *NOT_FOR_RUNNERS,
+    }
 
 
 def open_when(tags: dict[str, Any], when: datetime, sun: SunOn | None = None) -> bool | None:
     """Whether a place is open, by its season and by its hours. As `is_open`: `None` where what
     it says is not understood."""
-    season = _said(tags, "seasonal") - {"no"}
+    season = (_said(tags, "seasonal") | _said(tags, "drinking_water:seasonal")) - {"no"}
     if season and season <= SEASONS.keys():
         if not any(when.month in SEASONS[each] for each in season):
             return False
@@ -337,9 +354,8 @@ def _find(
     frame: RouteFrame,
 ) -> list[Service]:
     around, kinds = corridor(route, buffer_m=buffer_m), all_kinds(categories)
-    found = _located(
-        ctx.layers.points_in_corridor(around, kinds), frame, buffer_m, categories, "amenities"
-    )
+    mapped = ctx.layers.points_in_corridor(around, kinds)
+    found = _located(mapped, frame, buffer_m, categories, "amenities")
     others: list[Service] = []
     try:
         places = ctx.layers.points_in_corridor(around, kinds, layer=PLACES_LAYER)
@@ -348,7 +364,18 @@ def _find(
         pass
     if {"water", "toilet"} & set(categories):
         others += _facilities(park_facilities(route, ctx, buffer_m), frame, buffer_m, categories)
+    refused = (
+        _located(mapped, frame, buffer_m + SAME_REFUSED_M, categories, "amenities", refused=True)
+        if others
+        else []
+    )
     for place in others:
+        if any(
+            place.category == each.category
+            and haversine_m(place.lat, place.lon, each.lat, each.lon) <= SAME_REFUSED_M
+            for each in refused
+        ):
+            continue
         # A second pass of one place carries the very same tags, and is not a duplicate of it.
         if not any(held.tags is not place.tags and _same_place(place, held) for held in found):
             found.append(place)
@@ -445,12 +472,14 @@ def _located(
     buffer_m: float,
     categories: Collection[WaypointKind],
     layer: str,
+    *,
+    refused: bool = False,
 ) -> list[Service]:
     if len(points) == 0:
         return []
     out: list[tuple[WaypointKind, float, float, dict[str, Any]]] = []
     for tags, geometry in tagged_rows(points[frame.goes_near(points.geometry, buffer_m)]):
-        category = category_of(tags)
+        category = category_of(tags, refused=refused)
         if category is None or category not in categories:
             continue
         # `geometry.y` is the latitude and `.x` the longitude: the layers are WGS84.
