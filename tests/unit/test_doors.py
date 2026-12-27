@@ -707,11 +707,17 @@ def test_a_place_to_avoid_is_kept_as_its_ground_which_a_repair_goes_round(
     """By its name a repair looks for a street, finds none and moves nothing, and check 13 was
     passed for a line through the middle of it."""
     was = _brought(house)
+    # An area the runner has already may be a bare shape.
+    ring = [[0, 0], [0.001, 0], [0.001, 0.001], [0, 0]]
+    asked = was.request.model_copy(
+        update={"avoid_polygons": [{"type": "Polygon", "coordinates": [ring]}]}
+    )
+    house.path.write_text(was.model_copy(update={"request": asked}).model_dump_json())
     for _ in range(2):  # said twice, it is there once
         AVOIDS["tool: edit_plan"](house, "The Middle")
     kept = house.plan()
     assert kept.route == was.route and not _Router.asked
-    assert kept.request.avoid_names == [] and len(kept.request.avoid_polygons) == 1
+    assert kept.request.avoid_names == [] and len(kept.request.avoid_polygons) == 2
     assert "in an area to avoid" in _thirteen(kept).offenders[0]
     assert "The Middle, San Francisco" in str(_looked_up(kept))
 

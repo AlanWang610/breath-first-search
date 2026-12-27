@@ -246,7 +246,7 @@ def stay_off(path: Path, name: str, settings: ToolSettings, report: Report) -> P
             note = f"staying off {name} from the next repair. {where} {still}"
         else:
             areas = list(stored.request.avoid_polygons)
-            kept = [area["geometry"] for area in areas]
+            kept = [area.get("geometry", area) for area in areas]
             for area, _ in closed:
                 if area["geometry"] not in kept:
                     areas.append({**area, "id": f"avoid-{len(areas)}"})
