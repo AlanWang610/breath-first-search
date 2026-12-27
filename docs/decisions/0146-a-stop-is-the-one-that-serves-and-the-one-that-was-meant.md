@@ -61,17 +61,21 @@ says so. A route has dozens of the first, and each would be a request.
 
 ## Decision: the stop a name means
 
-**What a feed knows of a place ranks it, and distance comes last** (`regions/stops.py`):
+**What a feed knows of a place ranks it, and in one town distance comes last** (`regions/stops.py`):
 
 1. A stop or a station whose whole name it is.
 2. A station before a stop: rail, a tram or a boat calls there, its feed gives it a `parent_station`, or
    it is called one. TriMet's bus stations have no `parent_station`, so the name has to do for those.
 3. A stop before a street corner, or a street of that name.
 4. A name that begins with the words before one that has them further on.
-5. Of stations within 10 km of each other, those with more than half as many lines as the busiest. This
+5. The nearest to the run's other points, and any no more than 10 km further off. None of what follows is
+   enough to go to another town for: `stop:Civic Center` from San Francisco was San Jose's, 66 km away,
+   because the near one is "Civic Center / UN Plaza" (review #293). A station at a street of the name does
+   not count as the nearest: Phoenix has a Glendale Avenue, and Glendale is past it.
+6. Of stations within 10 km of each other, those with more than half as many lines as the busiest. This
    is what tells Tempe's transportation centre from its shopping centre. Farther apart it says nothing:
    Portland's airport has one line, and an airfield 28 km from it is on two (review #282).
-6. The one whose name says it is the middle, then one not called after a crossing, then the nearest to
+7. The one whose name says it is the middle, then one not called after a crossing, then the nearest to
    the run's other points.
 
 Stations within 150 m of each other are one place, as on a board: a railway's and the bus station beside

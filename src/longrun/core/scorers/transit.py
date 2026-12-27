@@ -413,7 +413,7 @@ class StopsInReach:
 
     def _ask_walks(self, which: list[int]) -> None:
         """The walk to each of these. A request fails whole for one stop with no way to it, so it is
-        then asked again by halves."""
+        then asked again without that one, or by halves where nobody says which it is."""
         from longrun.core.data.cache import CacheMiss
         from longrun.core.models.context import BudgetExceeded
 
@@ -425,7 +425,13 @@ class StopsInReach:
                 walks = list(
                     self._ask(LatLon(lat=self._lat, lon=self._lon), places, back=self._back)
                 )
-            except NoRouteError:
+            except NoRouteError as exc:
+                if exc.point is not None and exc.point % 2 and len(which) > 1:
+                    # It says which has no way near it: out and back is two points for each.
+                    shut = which[exc.point // 2]
+                    self._walks[shut] = inf
+                    self._ask_walks([n for n in which if n != shut])
+                    return
                 if len(which) > 1:
                     half = len(which) // 2
                     self._ask_walks(which[:half])
@@ -548,7 +554,7 @@ def _none_of(nearest: EndStop, others: int, too_far: Sequence[EndStop]) -> EndSt
         # The first anybody sees on a map, named so that nobody sets off for it.
         stop = too_far[0]
         way = f"is {stop.away}" if stop.walked else "has no way to it on foot"
-        more = f" ({len(too_far) - 1} more are too far on foot too)" if len(too_far) > 1 else ""
+        more = f"; {len(too_far) - 1} more are too far on foot" if len(too_far) > 1 else ""
         said.append(f"{stop.name}, {stop.line_m:.0f} m off in a straight line, {way}{more}")
     if not said:
         return nearest

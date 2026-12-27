@@ -1552,6 +1552,20 @@ def test_one_stop_with_no_way_to_it_does_not_hide_the_walk_to_the_other(tmp_path
     assert _summary(result)["finish_served"] is True
 
 
+def test_a_stop_the_router_says_has_no_way_near_it_is_left_out_at_once(tmp_path: Path) -> None:
+    class _Says(_Feet):
+        def walks_m(self, here: LatLon, places: list[LatLon], *, back: bool = False) -> list[float]:
+            self.asked += 1
+            if len(places) == 2:
+                raise NoRouteError(here, places[0], point=1)
+            return [300.0]
+
+    router = _Says()
+    result = _finish_with(router, tmp_path, CHRISTMAS)
+    assert _summary(result)["finish_stop_m"] == 300.0
+    assert router.asked == 3  # one for the start, which has one stop to ask of
+
+
 class _Down:
     def walks_m(self, *_: Any, **__: Any) -> list[float]:
         raise RouterUnavailable("gone")

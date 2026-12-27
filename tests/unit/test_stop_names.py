@@ -120,6 +120,21 @@ def test_a_busier_station_in_another_town_says_nothing_of_this_one() -> None:
         assert places_named("Airport", stops, [near])[0].label == stops[0].name
 
 
+def test_a_station_with_two_names_is_no_street_corner() -> None:
+    """`stop:Civic Center` from San Francisco was San Jose's, 66 km away, for the other's slash."""
+    here = _stop("Civic Center / UN Plaza", 37.7794, -122.4138, "R,B,G,Y", "subway", "CIVC")
+    there = _stop("Civic Center Station", 37.3520, -121.9024, "Blue,Green", "tram", "Civic")
+    here, there = here._replace(station=here.name), there._replace(station=there.name)
+    for near, taken in ((SF, here), (SAN_JOSE, there)):
+        assert places_named("Civic Center", [there, here], [near])[0].label == taken.name
+
+
+def test_a_station_at_a_street_of_the_name_is_not_the_town_that_is_near() -> None:
+    town = _stop("Glendale PNR", 33.5400, -112.2600, "GUS,70", "bus", "Glendale PNR")
+    street = _stop("Glendale/19th Ave", 33.5385, -112.1000, "B", "tram", "Glendale/19th Ave")
+    assert places_named("Glendale", [street, town], [PHOENIX])[0].label == "Glendale PNR"
+
+
 def test_a_name_is_not_the_middle_of_a_word() -> None:
     salesforce = [_stop("Salesforce Transit Center", 37.7897, -122.3966, "F,NL", "bus")]
     assert not places_named("SFO", salesforce, [SF])

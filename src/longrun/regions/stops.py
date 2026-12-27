@@ -9,9 +9,10 @@ places they are, and the places are ranked by what the feeds know of them:
 2. A station before a stop at a corner: rail or a boat calls there, or the feed gives it a
    station of its own (`parent_station`), or its name says that it is one.
 3. A name that begins with the words before one that has them further on.
-4. Of stations in one town, those with more than half as many lines as the one with most.
-5. The middle of the place, where the name says so, and one that is not called after a crossing.
-6. The nearest to the run's other points.
+4. The nearest to the run's other points, and what is no more than a town's width further off.
+5. Of stations in one town, those with more than half as many lines as the one with most.
+6. The middle of the place, where the name says so, and one that is not called after a crossing.
+7. The nearest to the run's other points.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from math import inf
 from typing import Any, NamedTuple
 
 from longrun.core.data.geocode import with_lookups
@@ -43,10 +45,11 @@ _CALLED_ONE = re.compile(
 _CORNER = re.compile(r"[&@/]|\s(and|at|opp)\s|^(on|opp)\s", re.I)
 
 #: What comes after a street's name, and makes a street of what might have been a town.
-_STREET = re.compile(
-    r"\s+(st|street|ave?|avenue|blvd|boulevard|rd|road|dr|drive|wa?y|pkwy|parkway|ln|lane|hwy)\b",
-    re.I,
+_STREET_WORD = (
+    r"(st|street|ave?|avenue|blvd|boulevard|rd|road|dr|drive|wa?y|pkwy|parkway|ln|lane|hwy)"
 )
+_STREET = re.compile(rf"\s+{_STREET_WORD}\b", re.I)
+_A_STREET = re.compile(rf"\w\s+{_STREET_WORD}\b", re.I)
 
 #: What says that a station is the one in the middle, of several that have the place's name.
 _MIDDLE = re.compile(r"\b(center|centre|central|downtown|tc)\b", re.I)
@@ -124,6 +127,8 @@ class StopPlace:
     lines: set[str] = field(default_factory=set)
     #: How many stops of the feeds have the name here: two sides of a street are one place.
     held: int = 0
+    #: Another that fits as well is nearer the run by more than the width of a town.
+    elsewhere: bool = False
     #: No more than half the lines of a busier one in its town that fits as well.
     lesser: bool = False
     at: LatLon = field(default_factory=lambda: LatLon(lat=0.0, lon=0.0))
@@ -145,6 +150,7 @@ class StopPlace:
     def rank(self) -> tuple[object, ...]:
         return (
             self.standing,
+            self.elsewhere,
             self.lesser,
             not (self.is_station and _MIDDLE.search(self.label)),
             self.is_corner,
@@ -182,7 +188,9 @@ def places_named(
         place = held.get(key)
         if place is None:
             named = stop.station if fit(wanted, stop.station) is not None else stop.name
-            corner = bool(_CORNER.search(named)) or _is_street(wanted, named)
+            # A station can have two names: "Civic Center / UN Plaza" is no crossing.
+            crossing = _CORNER.search(named) and (not station or _A_STREET.search(named))
+            corner = bool(crossing) or _is_street(wanted, named)
             place = held[key] = StopPlace(named, how, station, corner, [])
         place.fit = min(place.fit, how)
         place.stops.append(stop)
@@ -192,7 +200,14 @@ def places_named(
     for place in found:
         nearest = min(place.stops, key=away)
         place.at, place.away_m = nearest.at, away(nearest)[0]
+    # A station at a street of the name does not say which town is near: Phoenix has a Glendale
+    # Avenue, and Glendale is past it.
+    first_m: dict[int, float] = {}
     for place in found:
+        if not place.is_corner:
+            first_m[place.standing] = min(first_m.get(place.standing, inf), place.away_m)
+    for place in found:
+        place.elsewhere = place.away_m > first_m.get(place.standing, inf) + _ONE_TOWN_M
         place.lesser = place.is_station and any(
             2 * len(place.lines) <= len(other.lines)
             and other.standing == place.standing
