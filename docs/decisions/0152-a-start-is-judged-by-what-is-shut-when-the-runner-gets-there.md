@@ -25,7 +25,7 @@ tide's wait to low water is not a shift of the start (ADR 0042).
 2. minutes past a time limit;
 3. closures that fail the plan;
 4. `tidal=yes` ground near high water;
-5. WBGT over the hard floor, and stretches with no open water past theirs, counted together;
+5. WBGT over the hard floor, and then the minutes past the hard limit without open water, in quarters of an hour;
 6. what else is shut: gates, parks, beaches near high water, and closures that may not fail a plan, by severity;
 7. soft heat, the dark, the last train, the shops, the sun, as before.
 
@@ -33,6 +33,10 @@ The first four are the safety tier and the fifth is physiological, as scope 8.4 
 not where its tier is.** Under soft heat and the dark, a gate would be stood at for a degree or for ten minutes of dusk,
 and the reason it is in the comfort tier at all is that this is where it is solved. It weighs by severity, so a rule
 that was read off a page counts for half a gate on the map.
+
+**Water is weighed in minutes past its limit, and not in how many stretches there are.** The first build counted
+them. With one tap half way, open from eight, a start at five had one stretch of 336 minutes and was taken over a start
+at half past seven with two of 159 and 177. The reason says so where this settled it.
 
 Hours nobody can read, or a gauge that gave no answer, settle nothing. They are named in the table beside what is shut.
 
@@ -48,8 +52,8 @@ this has the rows it had.
 **A flag says when it opens, and a warning says what start finds it open.** The scorer knows the first. The second is the
 sweep's, which looks at the starts in its table and, to the minute, at the one that arrives as it opens and the one that
 is through before it shuts, each judged like the rest. Whether the runner may take it is asked where the request is known
-(`core/plan/opening.py`): a start outside the window or past a limit is said to be that, and not offered. No start is moved
-that the runner named.
+(`core/plan/opening.py`): a start outside the window, past a limit or out in a weather warning is said to be that, and not
+offered. One in dangerous heat is offered only with those words. No start is moved that the runner named.
 
 **The hours on a flag are for saying when it opens, and not for softening it.** A weather warning kept from an earlier pass
 is hard or soft by the hours it holds; a closure kept from one stays what it was (ADR 0092), hours or not.
@@ -68,7 +72,7 @@ afresh was 200, and 60 ms for the dry gaps, which are asked for only in a window
   gate shut, and that 07:58 is outside the hours given.
 * The recorded Kansas City plan `kc-say` moved. A park on it is shut until sunrise, and five of its thirteen starts are
   before that. No other did.
-* A choice with a hard dry gap at some hours is not the choice it was.
+* A choice with a dry stretch past its hard limit at some hours is not the choice it was.
 
 ## What it leaves
 

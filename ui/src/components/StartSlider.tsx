@@ -83,6 +83,7 @@ export function StartSlider({
           return (
             <button key={label} className="link" onClick={() => setPicked(index)}>
               {label}: {at}
+              {rows[index].onArrival ? ` (${rows[index].onArrival})` : ""}
             </button>
           );
         })}

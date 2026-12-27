@@ -199,6 +199,37 @@ def _hottest(heat: list[tuple[float, float, float]], start: float, end: float) -
     return max((wbgt for lo, hi, wbgt in heat if hi > start and lo < end), default=None)
 
 
+def dry_past_limit_min(
+    route: Route,
+    segments: list[Segment],
+    ctx: ScorerContext,
+    etas: list[datetime],
+    prior: list[ScorerResult] | None = None,
+) -> float:
+    """The minutes past the hard limit of every stretch with no open water, added up (scope 8.3).
+
+    By the same places, hours and limits as the flags, for comparing one start with another. Not
+    how many stretches there are: one of six hours is not better than two of three.
+    """
+    try:
+        taps = find_services(route, ctx, categories=("water",))
+    except (LayerNotFound, FileNotFoundError):
+        return 0.0
+    sun = sun_over(route, etas, ctx)
+    marks = []
+    for tap in taps:
+        minutes = _minutes_at(route, etas, tap.cum_m)
+        if open_when(tap.tags, etas[0] + timedelta(minutes=minutes), sun) is not False:
+            marks.append(minutes)
+    total_min = (etas[-1] - etas[0]).total_seconds() / 60.0
+    over = 0.0
+    for gap in _gaps(sorted(marks), total_min, _wbgt_by_minute(prior, segments, etas)):
+        hard = limits_of("water", ctx, gap.wbgt).hard
+        assert hard is not None
+        over += max(gap.minutes - hard, 0.0)
+    return over
+
+
 def off_the_line(
     route: Route,
     etas: list[datetime],

@@ -77,14 +77,13 @@ from longrun.core.scorers._hours import sun_at
 from longrun.core.scorers._on_arrival import (
     Met,
     clear_starts,
-    hard_in,
     just_open,
     on_arrival,
     place_of,
 )
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.heat import WEATHER, segment_altitude, segment_means, segment_wbgt
-from longrun.core.scorers.resupply_schedule import resupply_schedule
+from longrun.core.scorers.resupply_schedule import dry_past_limit_min
 from longrun.core.scorers.services import find_services, open_when
 from longrun.core.scorers.sun import irradiance
 from longrun.core.scorers.transit import (
@@ -219,7 +218,7 @@ def start_time_optimizer(
     rows: list[dict[str, Any]] = []
     altitude = segment_altitude(route, segments)
     unread: str | None = None
-    dry: list[int] = []
+    dry: list[float] = []
     for start in starts:
         shifted = _shift(etas, start)
         row, wbgt = _evaluate(route, segments, altitude, shifted, horizons, offset, forecast, water)
@@ -238,11 +237,11 @@ def start_time_optimizer(
                 # Where the sun is stands in for a forecast nobody has made yet (ADR 0115).
                 row["high_sun_minutes"] = _high_sun_minutes(shifted, lat, lon, offset)
                 row["noon_sun_deg"] = _noon_sun_deg(shifted[0], lat, lon, offset)
-            dry.append(_hard_dry_gaps(route, segments, ctx, shifted, wbgt))
+            dry.append(_dry_past_limit_min(route, segments, ctx, shifted, wbgt))
         rows.append(row)
     if any(dry):
-        for row, gaps in zip(rows, dry, strict=True):
-            row["hard_dry_gaps"] = gaps
+        for row, over in zip(rows, dry, strict=True):
+            row["dry_past_limit_min"] = over
 
     found_shut: list[SegmentMeasurement] = []
     unjudged: str | None = None
@@ -417,22 +416,22 @@ def _evaluate(
     return row, wbgt
 
 
-def _hard_dry_gaps(
+def _dry_past_limit_min(
     route: Route,
     segments: list[Segment],
     ctx: ScorerContext,
     etas: list[datetime],
     wbgt: np.ndarray | None,
-) -> int:
-    """How many stretches with no open water are past the hard limit at these hours, whose heat
-    shortens it (scope 8.3). `resupply_schedule`'s own answer. Asked only in a window."""
+) -> float:
+    """How far past the hard limit the run is without open water at these hours, whose heat
+    shortens it (scope 8.3), as `resupply_schedule` has it. Asked only in a window."""
     heat = ScorerResult(name="heat_stress")
     if wbgt is not None:
         heat.measurements += [
             SegmentMeasurement(segment_id=segment.id, values={"wbgt_c": value})
             for segment, value in zip(segments, wbgt.tolist(), strict=True)
         ]
-    return hard_in(resupply_schedule(route, segments, ctx, etas, prior=[heat]).flags)
+    return round(dry_past_limit_min(route, segments, ctx, etas, prior=[heat]), 1)
 
 
 def _met(met: Met) -> dict[str, Any]:

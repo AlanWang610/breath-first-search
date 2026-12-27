@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 from datetime import datetime, time, timedelta
+from pathlib import Path
 from typing import Any
 
+import geopandas as gpd
 import pytest
+from shapely.geometry import Point
 from tests.unit.test_gates import Ground, ground
 from tests.unit.test_scorer_access import (
     HIGH_WATER,
@@ -31,9 +34,10 @@ from longrun.agent.loop import plan_route
 from longrun.cli.main import app
 from longrun.core.data import tides
 from longrun.core.data.cache import SqliteCache
-from longrun.core.geo.gpx import gpx_write
+from longrun.core.geo.gpx import densify, gpx_write, normalize
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import WorkedOut
+from longrun.core.models.geometry import Route
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
 from longrun.core.models.plan import Plan
 from longrun.core.models.request import PlanRequest, TimeConstraints, TimeWindow
@@ -134,7 +138,7 @@ def test_a_plan_that_meets_nothing_shut_has_no_new_key(ground: Ground) -> None:
     assert result is not None
     keys = {key for m in result.measurements for key in m.values}
     assert not keys & {"on_arrival", "closed_roads", "tidal_severity", "shut_severity"}
-    assert "hard_dry_gaps" not in keys
+    assert "dry_past_limit_min" not in keys
     assert "Shut when you get there" not in sheet
 
 
@@ -268,8 +272,11 @@ ROAD = {"on_arrival": "road closed at km 0.4", "closed_roads": 1}
         (ROAD, TIDE),
         (TIDE, {"peak_wbgt_c": 31.0}),
         ({"peak_wbgt_c": 31.0}, GATE),
-        ({"hard_dry_gaps": 1}, GATE),
-        ({"peak_wbgt_c": 31.0, "hard_dry_gaps": 1}, {"peak_wbgt_c": 31.0}),
+        ({"dry_past_limit_min": 60.0}, GATE),
+        ({"peak_wbgt_c": 31.0, "dry_past_limit_min": 60.0}, {"peak_wbgt_c": 31.0}),
+        # Heat past its floor by itself, however long the other is without water.
+        ({"peak_wbgt_c": 32.5}, {"dry_past_limit_min": 60.0}),
+        ({"dry_past_limit_min": 186.0}, {"dry_past_limit_min": 36.0, "dark_minutes": 90.0}),
         (GATE, {"peak_wbgt_c": 29.0}),
         (GATE, {"dark_minutes": 60.0}),
         # A rule somebody read off a page weighs half a gate on the map.
@@ -281,6 +288,41 @@ def test_what_is_shut_stands_where_its_tier_does(
 ) -> None:
     """The earlier hour wins a draw, so the better one is the later."""
     assert _pick([_row("07:00", **worse), _row("08:00", **better)]).start.hour == 8
+
+
+def test_a_start_that_loses_the_only_tap_is_not_taken_for_having_one_dry_stretch(
+    tmp_path: Path,
+) -> None:
+    """Two stretches past the limit with a tap between them, or one of both together."""
+    north = 1 / 111_195.0
+    gpd.GeoDataFrame(
+        {"kind": ["drinking_water"], "opening_hours": ["Mo-Su 08:00-20:00"], "name": ["tap"]},
+        geometry=[Point(-94.5, 38.0 + 26_000 * north)],
+        crs="EPSG:4326",
+    ).to_file(tmp_path / "amenities.gpkg", driver="GPKG")
+    ends = [(38.0, -94.5, None), (38.0 + 52_000 * north, -94.5, None)]
+    line, out = tmp_path / "line.gpx", tmp_path / "out"
+    gpx_write(Route(id="r", points=densify(normalize(ends), 50), source="imported"), line)
+    asked = ["repair", str(line), "--date", "2027-03-15", "--score-only", "--offline"]
+    asked += ["--fixtures", str(tmp_path), "--start-window", "04:00-09:30", "--out", str(out)]
+    made = CliRunner().invoke(app, asked)
+    assert made.exit_code == 0, made.output
+    plan = Plan.model_validate_json((out / "plan.json").read_text(encoding="utf-8"))
+    assert plan.start_choice is not None
+    assert plan.etas[0].time() == time(7, 30), plan.start_choice.reason
+    sweep = plan.result("start_time_optimizer")
+    assert sweep is not None
+    rows = _rows(sweep)
+    assert rows["05:00"]["dry_past_limit_min"] > 3 * rows["07:30"]["dry_past_limit_min"] > 0
+
+
+def test_the_reason_says_when_water_settled_it() -> None:
+    said = _pick([_row("07:00", dry_past_limit_min=186.0), _row("08:00", dry_past_limit_min=36.0)])
+    assert said.start.hour == 8
+    assert (
+        "36 min past the longest safe stretch without water, where a start at 07:00 has 186 min"
+        in said.reason
+    )
 
 
 def test_a_time_limit_comes_before_a_closed_road() -> None:
@@ -316,6 +358,59 @@ def test_nothing_is_said_of_a_gate_that_settled_nothing() -> None:
 def test_when_a_place_that_is_shut_did_shut(spec: str, at: str, shut: str | None) -> None:
     found = last_open(spec, datetime.fromisoformat(at))
     assert found == (datetime.fromisoformat(shut) if shut else None)
+
+
+def _gate_and_sweep(*rows: SegmentMeasurement) -> list[ScorerResult]:
+    """A gate at 400 m that a start at 06:00 finds shut and one at 07:58 finds open."""
+    flag = Flag(
+        scorer="access_hours",
+        segment_id="s00000",
+        kind=FlagKind.SOFT,
+        tier=Tier.COMFORT,
+        severity=0.9,
+        reason_code="gate_shut_at_eta",
+        detail="gate",
+        ground_m=((400.0, 400.0),),
+    )
+    later = SegmentMeasurement(
+        segment_id=f"shut@{place_of(flag)}", values={"later": "2026-09-04T07:58"}
+    )
+    return [
+        ScorerResult(name="access_hours", flags=[flag]),
+        ScorerResult(name="start_time_optimizer", measurements=[later, *rows]),
+    ]
+
+
+def test_a_start_out_in_a_weather_warning_is_not_offered() -> None:
+    now = datetime(2026, 9, 4, 6)
+    etas = [now, now + timedelta(minutes=6)]
+    request = PlanRequest(mode="repair", date=now.date())
+    flood = Flag(
+        scorer="hazards",
+        segment_id="route",
+        kind=FlagKind.SOFT,
+        tier=Tier.COMFORT,
+        severity=0.9,
+        reason_code="flood_warning",
+        holds=(now.replace(hour=8), now.replace(hour=12)),
+    )
+    results = [*_gate_and_sweep(), ScorerResult(name="hazards", flags=[flood])]
+    [said] = when_open(results, etas, request)
+    assert "No start you can take finds it open: one at 07:58 is out in the weather warning" in said
+    ended = flood.model_copy(update={"holds": (None, now.replace(hour=7))})
+    results[-1] = ScorerResult(name="hazards", flags=[ended])
+    assert when_open(results, etas, request)[0].endswith("A start at 07:58 finds it open.")
+
+
+def test_a_start_in_dangerous_heat_is_offered_with_those_words() -> None:
+    now = datetime(2026, 9, 4, 6)
+    rows = [
+        SegmentMeasurement(segment_id=f"start@{at}", values={"start": at, "peak_wbgt_c": peak})
+        for at, peak in (("06:00", 27.0), ("08:00", 31.0))
+    ]
+    request = PlanRequest(mode="repair", date=now.date())
+    [said] = when_open(_gate_and_sweep(*rows), [now, now + timedelta(hours=1)], request)
+    assert said.endswith("A start at 07:58 finds it open, but is in dangerous heat.")
 
 
 def test_a_flag_kept_from_another_start_is_given_no_advice() -> None:
