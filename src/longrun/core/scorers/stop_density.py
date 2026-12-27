@@ -49,6 +49,7 @@ from longrun.core.scorers._common import (
     segment_at,
     tagged_rows,
 )
+from longrun.core.scorers._gates import shut_gates
 from longrun.core.scorers.bailouts import DRIVABLE_CLASSES
 from longrun.core.scorers.base import record_coverage, unavailable
 from longrun.core.scorers.crossings import (
@@ -325,6 +326,8 @@ def stop_density(
                 )
             )
 
+    # A shut gate is counted as a place the runner stops at, and stopping is not all it does.
+    shut = shut_gates(route, segments, ctx)
     km = route.length_m / 1000.0
     result.measurements.append(
         SegmentMeasurement(
@@ -332,6 +335,7 @@ def stop_density(
             values={
                 "signals": signals,
                 "gates": gates,
+                **({"gates_shut": shut} if shut else {}),
                 "stops": len(stops),
                 "stops_per_km": (len(stops) / km) if km > 0 else None,
                 "stops_tolerance": tolerance,

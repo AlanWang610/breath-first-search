@@ -48,6 +48,7 @@ def pace_route(
     a map, and the lights that do are part of the same habit.
     """
     from longrun.core.scorers._common import route_frame
+    from longrun.core.scorers._gates import shut_gates
     from longrun.core.scorers.stop_density import stops_on_route
 
     curves = ctx.profile.pacing.value
@@ -67,7 +68,13 @@ def pace_route(
         stop_allowance_s=max(0.0, habit - placed),
         stops=waits,
     )
-    vector.caveats.append(_standing(vector.stopped_time_s, len(waits), mapped, habit > placed))
+    said = _standing(vector.stopped_time_s, len(waits), mapped, habit > placed)
+    if shut := shut_gates(route, segments, ctx):
+        said += (
+            f" The map says {shut} of those gates {'is' if shut == 1 else 'are'} shut: no time is "
+            "counted for finding another way."
+        )
+    vector.caveats.append(said)
     return vector
 
 

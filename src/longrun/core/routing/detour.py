@@ -20,6 +20,7 @@ which is the same reason `arbitrate.py` takes scored candidates rather than a pr
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -56,6 +57,9 @@ DETOUR_MARGIN_M = 250.0
 #: not merely its key - two platforms now send GraphHopper the same polygon, instead of
 #: agreeing about a question they asked differently.
 AREA_PRECISION = 6
+
+#: Half the side of the square a shut gate is closed with: more than the router's own rounding.
+GATE_M = 1.0
 
 
 def index_at_distance(route: Route, distance_m: float) -> int:
@@ -153,6 +157,23 @@ def detour_area(
         "id": area_id,
         "properties": {},
         "geometry": round_coordinates(geometry),
+    }
+
+
+def gate_area(place: LatLon, area_id: str = "gate") -> dict[str, Any]:
+    """A shut gate and nothing round it, for `route_body`'s `areas`.
+
+    The router goes through a gate where ways meet as if it were not there. `detour_area` closes
+    60 m about it, and the public way past is most often nearer than that."""
+    to_deg = GATE_M / 111_195.0
+    wide = to_deg / max(0.01, math.cos(math.radians(place.lat)))
+    corners = [(-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1)]
+    ring = [[place.lon + x * wide, place.lat + y * to_deg] for x, y in corners]
+    return {
+        "type": "Feature",
+        "id": area_id,
+        "properties": {},
+        "geometry": round_coordinates({"type": "Polygon", "coordinates": [ring]}),
     }
 
 

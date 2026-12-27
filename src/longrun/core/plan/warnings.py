@@ -32,7 +32,7 @@ from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
 from longrun.core.models.routing import FERRY_SIGN, Cue, CueSheet
 from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short
 from longrun.core.plan.lengths import SHUT_SCORERS
-from longrun.core.plan.unverified import sentences, unverified
+from longrun.core.plan.unverified import gate_rows, sentences, unverified
 from longrun.core.scorers.closures import closed_on_line
 from longrun.core.scorers.transit import away_said
 
@@ -88,6 +88,7 @@ def explicit_warnings(
     return [
         *closed_to_runners(results, segments),
         *private_ends(results, segments),
+        *own_gates(results, segments),
         *heat_unread(results, segments, start),
         *past_the_floors(results, segments, start),
         *sun_unread(results, segments),
@@ -512,7 +513,13 @@ def closed_to_runners(results: Sequence[ScorerResult], segments: Sequence[Segmen
     shut = [s for s in _shut(results, segments) if not _own_drive(s, segments)]
     if not shut:
         return []
-    named = [_place(s.start_m, s.end_m, segments) for s in shut[:_NAMED]]
+    named = [
+        # Four metres of a path say nothing. What is there is a gate.
+        f"a gate at km {(s.start_m + s.end_m) / 2000:.2f}"
+        if s.end_m - s.start_m < _IN_METRES_M and all(c.startswith("gate_") for c in s.codes)
+        else _place(s.start_m, s.end_m, segments)
+        for s in shut[:_NAMED]
+    ]
     if len(shut) > _NAMED:
         named.append(f"{len(shut) - _NAMED} more")
     why = "; ".join(list(dict.fromkeys(each for s in shut for each in s.why))[:_NAMED])
@@ -598,6 +605,23 @@ def private_ends(results: Sequence[ScorerResult], segments: Sequence[Segment]) -
         for s in _shut(results, segments)
         if _own_drive(s, segments)
     ]
+
+
+def own_gates(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[str]:
+    """What to say of a gate that is the only way out of where the run begins or ends: it is the
+    runner's own more often than not, and no way round it is to be had."""
+    length_m = segments[-1].cum_end_m if segments else 0.0
+    out = []
+    for row in (row for r in results for row in gate_rows(r, "own")):
+        begins = row["at_m"] <= length_m / 2.0
+        called = f"{row['name']}, " if row["name"] else ""
+        out.append(
+            f"This run {'starts' if begins else 'ends'} behind a gate that the map says is shut, "
+            f"at km {row['at_m'] / 1000:.2f} ({called}{row['tags']}), and there is no other way "
+            f"{'out' if begins else 'in'} on the map. That is fine if it is yours or you may use "
+            "it."
+        )
+    return out
 
 
 def _shut(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> list[_Shut]:
