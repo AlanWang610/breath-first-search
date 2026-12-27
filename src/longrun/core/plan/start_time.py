@@ -211,8 +211,9 @@ def in_hard_heat(row: Mapping[str, Any], floor_c: float) -> bool:
 
 
 def _dry_steps(row: Mapping[str, Any]) -> int:
-    """How long the run is without open water past the hard limit, in quarters of an hour."""
-    return round(float(row.get("dry_past_limit_min") or 0.0) / 15.0)
+    """How long the run is without open water past the hard limit, in quarters of an hour. Up,
+    since any time past it is a hard flag and none is not."""
+    return ceil(float(row.get("dry_past_limit_min") or 0.0) / 15.0)
 
 
 def _over(row: Mapping[str, Any]) -> str:

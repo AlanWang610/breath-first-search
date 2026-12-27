@@ -278,6 +278,7 @@ ROAD = {"on_arrival": "road closed at km 0.4", "closed_roads": 1}
         ({"peak_wbgt_c": 31.0}, GATE),
         ({"dry_past_limit_min": 60.0}, GATE),
         ({"peak_wbgt_c": 31.0, "dry_past_limit_min": 60.0}, {"peak_wbgt_c": 31.0}),
+        ({"dry_past_limit_min": 5.0}, GATE),
         # Heat past its floor by itself, however long the other is without water.
         ({"peak_wbgt_c": 32.5}, {"dry_past_limit_min": 60.0}),
         ({"dry_past_limit_min": 186.0}, {"dry_past_limit_min": 36.0, "dark_minutes": 90.0}),
