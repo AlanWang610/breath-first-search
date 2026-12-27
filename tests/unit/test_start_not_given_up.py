@@ -24,6 +24,7 @@ from longrun.core.models.measurement import (
     SegmentMeasurement,
     Tier,
 )
+from longrun.core.models.plan import StartChoice
 from longrun.core.models.request import PlanRequest, TimeConstraints, TimeWindow
 from longrun.core.plan.pipeline import ScoredRoute, record_spend
 from longrun.core.scorers.evidence import ALL_ALONG, MEASURED_ONLY, _why_not, hiding, silent_sources
@@ -400,3 +401,12 @@ def test_a_reason_with_a_list_in_brackets_is_left_whole() -> None:
         return ScorerResult(name="heat_stress", coverage=[silent], not_renewed=kept)
 
     assert _why_not(heat(None), heat(f"no key; {whole}")) == whole
+
+
+def test_a_warning_at_every_start_is_still_said_of_the_one_that_was_taken() -> None:
+    reason = "darkness, and a weather warning is in force at every start in the window"
+    shut = ", and every start in the window meets something shut or high water, this one: a gate"
+    choice = StartChoice(start=FIRST, reason=reason + shut, considered=3)
+    said = loop._after(choice, [FIRST.replace(hour=8)]).reason
+    assert "warning is in force at every start in the window" in said
+    assert "every other start that could be checked meets something shut" in said

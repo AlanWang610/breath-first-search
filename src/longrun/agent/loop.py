@@ -2409,8 +2409,9 @@ def _after(choice: StartChoice, passed: Sequence[datetime]) -> StartChoice:
     if not passed:
         return choice
     but = ", ".join(f"{at:%H:%M}" for at in passed)
+    # Not of a weather warning: that is known of every start, and the one taken is in it too.
     reason = choice.reason.replace(
-        "every start in the window", "every other start that could be checked"
+        "every start in the window meets", "every other start that could be checked meets"
     )
     reason = reason.replace("Every start that is clear", "Every other start that is clear")
     return choice.model_copy(

@@ -81,6 +81,7 @@ jobs:
               | awk -v part="$PART" 'NR % 4 == part - 1' | tr -d '\r')
           fi
           echo "${#files[@]} files or folders"
+          [ "${#files[@]}" -gt 0 ]  # with none named, pytest runs them all
           uv run pytest -m "not network and not slow" --cov=longrun --cov-report=term-missing "${files[@]}"
 
   # M12.8. `ui/` had no automated verification of any kind: `package.json` carried
