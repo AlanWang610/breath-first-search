@@ -14,7 +14,7 @@ each is read from the source the scorer that owns it reads:
 | sunlit fraction, mean irradiance | the corridor horizons and solar geometry | `sun_exposure` |
 | minutes in darkness | solar elevation against civil twilight | `lighting` |
 | water points open on arrival | `opening_hours` at the shifted ETA | `resupply_schedule` |
-| finish served by transit | the stop's service span for that day | `transit` |
+| finish served by transit | what leaves the stops in reach of it then | `transit` |
 
 **The sweep is nearly free, and that is a design property rather than luck.** ADR 0003
 chose a full horizon *profile* over a single ray partly because the profile is reusable
@@ -49,6 +49,7 @@ import numpy as np
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.forecast import route_forecast
+from longrun.core.data.timetable import HORIZON_MIN
 from longrun.core.geo.raycast import is_sunlit
 from longrun.core.geo.segments import corridor
 from longrun.core.geo.solar import (
@@ -74,10 +75,10 @@ from longrun.core.scorers.services import find_services, open_when
 from longrun.core.scorers.sun import irradiance
 from longrun.core.scorers.transit import (
     ENDPOINT_REACH_M,
+    SEARCH_BUFFER_M,
     STOPS_LAYER,
-    departure_board,
-    nearest_stop,
-    served_at,
+    StopsInReach,
+    walk_to,
 )
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -194,7 +195,8 @@ def start_time_optimizer(
     latest = max(starts) + (etas[-1] - etas[0])
     forecast = route_forecast(route, ctx, day, etas=etas, also=[min(starts), latest])
     water = _water_points(route, ctx)
-    last_stop = _finish_stop(route, ctx)
+    finishes = [_shift(etas, start)[-1] for start in starts]
+    stops = _finish_stops(route, ctx, min(finishes), max(finishes))
 
     result = ScorerResult(name=name)
     rows: list[dict[str, Any]] = []
@@ -203,7 +205,7 @@ def start_time_optimizer(
     for start in starts:
         shifted = _shift(etas, start)
         row = _evaluate(route, segments, altitude, shifted, horizons, offset, forecast, water)
-        served, unread = _finish_served(route, ctx, last_stop, shifted[-1])
+        served, unread = _finish_served(stops, shifted[-1])
         row["finish_served"] = served
         if not horizons.coverage.answered:
             # An open sky is what the heat is worked out under with no surface to go on, and
@@ -265,7 +267,7 @@ def start_time_optimizer(
             )
         )
     if all(row["finish_served"] is None for row in rows):
-        why = "no transit stops layer" if last_stop is None else unread
+        why = "no transit stops layer" if stops is None else unread
         result.coverage.append(
             CoverageEntry(
                 source=STOPS_LAYER,
@@ -445,11 +447,11 @@ def _water_points(route: Route, ctx: ScorerContext) -> list[tuple[float, dict[st
     return [(service.cum_m, service.tags) for service in services]
 
 
-def _finish_stop(route: Route, ctx: ScorerContext) -> tuple[dict[str, Any] | None, float] | None:
-    """The stop nearest the finish and how far it is, as `transit` finds it. `None` where there
-    is no layer to look in, and no stop where the layer has none."""
-    from longrun.core.scorers.transit import SEARCH_BUFFER_M
-
+def _finish_stops(
+    route: Route, ctx: ScorerContext, first: datetime, last: datetime
+) -> StopsInReach | None:
+    """The stops in reach of the finish, to be asked of every hour from `first` to `last` in one
+    question, or `None` where there is no layer to look in."""
     try:
         frame = ctx.layers.points_in_corridor(
             corridor(route, buffer_m=SEARCH_BUFFER_M), [], layer=STOPS_LAYER
@@ -457,22 +459,18 @@ def _finish_stop(route: Route, ctx: ScorerContext) -> tuple[dict[str, Any] | Non
     except (LayerNotFound, FileNotFoundError):
         return None
     finish = route.points[-1]
-    return nearest_stop(frame, finish.lat, finish.lon, route) or (None, 0.0)
+    until = last + walk_to(ENDPOINT_REACH_M) + timedelta(minutes=HORIZON_MIN)
+    return StopsInReach(ctx, frame, route, finish.lat, finish.lon, first, until)
 
 
-def _finish_served(
-    route: Route, ctx: ScorerContext, stop: tuple[dict[str, Any] | None, float] | None, at: datetime
-) -> tuple[bool | None, str | None]:
+def _finish_served(stops: StopsInReach | None, at: datetime) -> tuple[bool | None, str | None]:
     """`transit`'s own answer for a finish at this hour, so the hour chosen for its last train is
     one the sheet then says has a train (ADR 0113)."""
-    if stop is None:
+    if stops is None:
         return None, None
-    row, distance_m = stop
-    if row is None or distance_m > ENDPOINT_REACH_M:
+    if not stops.within or (found := stops.leaving_at(at)) is None:
         return False, None
-    finish = route.points[-1]
-    board = departure_board(ctx, row, at, distance_m, finish.lat, finish.lon)
-    return served_at(ctx, row, at, board, finish.lat, finish.lon)
+    return found.served, found.why
 
 
 score = start_time_optimizer

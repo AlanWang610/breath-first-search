@@ -1322,11 +1322,15 @@ def _near_and_far(route: Route) -> Any:
     )
 
 
+def _near_alone(route: Route) -> Any:
+    return _near_and_far(route).iloc[:1]
+
+
 def test_a_finish_on_christmas_day_is_what_its_board_says(tmp_path: Path) -> None:
     """Phoenix, 25 December: "nothing runs at McDowell Rd", and `finish_served` was true with no
     flag, because a Friday is a weekday (results/90)."""
     route = _route()
-    ctx = _ctx_with(_Layers(transit_stops=_near_and_far(route)), _christmas(tmp_path))
+    ctx = _ctx_with(_Layers(transit_stops=_near_alone(route)), _christmas(tmp_path))
     christmas = datetime(2026, 12, 25, 17, 0)
     result = transit_mod.transit(route, _segments(route), ctx, [christmas] * len(route.points))
 
@@ -1345,7 +1349,7 @@ def test_a_finish_before_the_feeds_calendar_is_not_known_and_says_why(tmp_path: 
     """Kansas City, 28 December: a feed that begins on 3 January, and a finish called served."""
     route = _route()
     timetable = _christmas(tmp_path, begins=date(2027, 1, 3))
-    ctx = _ctx_with(_Layers(transit_stops=_near_and_far(route)), timetable)
+    ctx = _ctx_with(_Layers(transit_stops=_near_alone(route)), timetable)
     when = [datetime(2026, 12, 28, 17, 0)] * len(route.points)
     result = transit_mod.transit(route, _segments(route), ctx, when)
 
@@ -1353,6 +1357,134 @@ def test_a_finish_before_the_feeds_calendar_is_not_known_and_says_why(tmp_path: 
     assert "finish_after_last_departure" not in [f.reason_code for f in result.flags]
     (entry,) = [e for e in result.coverage if e.kind == "transit_service"]
     assert not entry.checked and "2026-12-28 is outside it" in (entry.reason or "")
+
+
+# --- a stop with nothing hides no other (ADR 0146) --------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("begins", "said"),
+    [
+        (date(2026, 12, 21), "nothing leaves the nearest stop, McDowell Rd (0 m), then"),
+        (
+            date(2027, 1, 3),
+            "whether anything leaves the nearest stop, McDowell Rd (0 m), then is not known: "
+            "gtfs-v's calendar runs 2027-01-03 to 2027-04-25, and 2026-12-25 is outside it",
+        ),
+    ],
+)
+def test_a_finish_goes_by_the_nearest_stop_that_something_leaves(
+    tmp_path: Path, begins: date, said: str
+) -> None:
+    """Downtown Vancouver on a Tuesday had "nothing leaves" and a flag of 0.80, for a stop with no
+    service 194 m from the finish. Six lines called 73 m further on."""
+    route = _route()
+    ctx = _ctx_with(
+        _Layers(transit_stops=_near_and_far(route)), _christmas(tmp_path, begins=begins)
+    )
+    christmas = [datetime(2026, 12, 25, 17, 0)] * len(route.points)
+    result = transit_mod.transit(route, _segments(route), ctx, christmas)
+
+    values = _summary(result)
+    assert values["finish_served"] is True and not [
+        f for f in result.flags if f.reason_code.startswith("finish")
+    ]
+    assert values["finish_stop"] == "The Other (Line 1)"
+    assert values["finish_stop_m"] == pytest.approx(176.0, abs=3.0)
+    [board] = result.departures
+    assert board.station == "The Other" and board.lines
+    # Read for when the runner is there and not at the finish.
+    walk_s = (board.arrive_at - christmas[-1]).total_seconds()
+    assert walk_s == pytest.approx(values["finish_stop_m"] / 1.2, abs=0.2)
+    assert board.notes()[0] == said
+    [entry] = [e for e in result.coverage if e.kind == "transit_service"]
+    assert entry.checked
+
+
+def test_nothing_is_said_of_every_stop_in_reach_and_not_known_where_one_is_not(
+    tmp_path: Path,
+) -> None:
+    route, night = _route(), datetime(2026, 12, 28, 23, 0)
+    when = [night] * len(route.points)
+    layers = _Layers(transit_stops=_near_and_far(route))
+    (tmp_path / "all").mkdir()
+    silent = transit_mod.transit(
+        route, _segments(route), _ctx_with(layers, _christmas(tmp_path / "all")), when
+    )
+    assert _summary(silent)["finish_served"] is False
+    (flag,) = [f for f in silent.flags if f.reason_code == "finish_after_last_departure"]
+    beside = "nothing leaves the other stop within 1 km either"
+    assert (flag.detail or "").endswith(f", and {beside}")
+    assert beside in silent.departures[0].notes()
+
+    # The nearer has nothing, and the other's calendar has not begun: nobody can say "nothing".
+    (tmp_path / "part").mkdir()
+    swapped = _near_and_far(route).assign(
+        stop_key=["w:FAR", "v:NEAR"], name=["The Other", "McDowell Rd"]
+    )
+    timetable = _christmas(tmp_path / "part", begins=date(2027, 1, 3))
+    ctx = _ctx_with(_Layers(transit_stops=swapped), timetable)
+    unknown = transit_mod.transit(route, _segments(route), ctx, when)
+    assert _summary(unknown)["finish_served"] is None
+    assert not [f for f in unknown.flags if f.reason_code == "finish_after_last_departure"]
+    [board] = unknown.departures
+    assert not board.checked and "2026-12-28 is outside it" in (board.reason or "")
+
+
+def test_a_stop_past_the_reach_does_not_serve_the_finish(tmp_path: Path) -> None:
+    route = _route()
+    end = route.points[-1]
+    frame = _near_and_far(route)
+    frame.loc[1, "geometry"] = Point(end.lon + 0.02, end.lat)  # 1.76 km
+    ctx = _ctx_with(_Layers(transit_stops=frame), _christmas(tmp_path))
+    christmas = [datetime(2026, 12, 25, 17, 0)] * len(route.points)
+    result = transit_mod.transit(route, _segments(route), ctx, christmas)
+    assert _summary(result)["finish_served"] is False
+    assert _summary(result)["finish_stop"].startswith("McDowell Rd")
+    assert "other stop" not in " ".join(result.departures[0].notes())
+
+
+def test_a_stop_whose_departures_are_all_cancelled_is_passed_by() -> None:
+    """The schedule serves both. The agency's feed has taken every departure off the nearer."""
+    from longrun.core.models.transit import BoardLine, DepartureBoard
+
+    class _Cancelled(_Timetable):
+        def board(self, stop_key: str, arrive_at: datetime, **_: Any) -> DepartureBoard:
+            line = BoardLine(route="1", mode="bus", headsign="Home", next=[arrive_at])
+            gone = stop_key == "v:NEAR"
+            return DepartureBoard(
+                stop_key=stop_key,
+                arrive_at=arrive_at,
+                checked=True,
+                lines=[] if gone else [line],
+                cancelled=["17:05 17 to East"] if gone else [],
+            )
+
+    route = _route()
+    ctx = _ctx_with(_Layers(transit_stops=_near_and_far(route)), _Cancelled())
+    result = transit_mod.transit(route, _segments(route), ctx, [MONDAY] * len(route.points))
+    assert _summary(result)["finish_served"] is True
+    [board] = result.departures
+    assert board.stop_key == "w:FAR"
+    assert board.others == "what leaves the nearest stop, McDowell Rd (0 m), then is cancelled"
+
+
+def test_a_start_is_served_by_any_stop_in_reach_in_time_to_walk_from_it(tmp_path: Path) -> None:
+    route = _route()
+    begin = route.points[0]
+    frame = _near_and_far(route)
+    frame["geometry"] = [Point(begin.lon, begin.lat), Point(begin.lon + 0.002, begin.lat)]
+    ctx = _ctx_with(_Layers(transit_stops=frame), _christmas(tmp_path))
+
+    def served(at: datetime) -> tuple[Any, str]:
+        found = transit_mod.transit(route, _segments(route), ctx, [at] * len(route.points))
+        values = _summary(found)
+        return values["start_served"], values["start_stop"].partition(" (")[0]
+
+    assert served(datetime(2026, 12, 25, 9, 0)) == (True, "The Other")
+    # The first call of the day is 06:00, and the stop is two and a half minutes away.
+    assert served(datetime(2026, 12, 25, 6, 1)) == (False, "McDowell Rd")
+    assert served(datetime(2026, 12, 25, 6, 4)) == (True, "The Other")
 
 
 @pytest.mark.parametrize(
@@ -1376,18 +1508,31 @@ def test_a_bailout_on_christmas_day_is_the_stop_that_runs(
 
 
 def test_the_start_time_sweep_asks_what_the_sheet_will_say(tmp_path: Path) -> None:
-    from longrun.core.scorers.start_time_optimizer import _finish_served, _finish_stop
+    """Each hour is the sheet's own answer, of every stop in reach, and the stops are asked once."""
+    from longrun.core.scorers.start_time_optimizer import _finish_served, _finish_stops
 
     route = _route()
-    ctx = _ctx_with(_Layers(transit_stops=_near_and_far(route)), _christmas(tmp_path))
-    stop = _finish_stop(route, ctx)
-    asked = [
-        datetime(2026, 12, 24, 17, 0),
-        datetime(2026, 12, 24, 21, 30),
-        datetime(2026, 12, 25, 17),
-    ]
-    assert [_finish_served(route, ctx, stop, at)[0] for at in asked] == [True, False, False]
-    assert _finish_served(route, _ctx(_Layers()), None, asked[0]) == (None, None)
+    timetable = _christmas(tmp_path)
+    questions: list[list[str]] = []
+    leaving = timetable.leaving
+
+    def counted(keys: Any, *hours: Any, **clock: Any) -> Any:
+        questions.append(sorted(keys))
+        return leaving(keys, *hours, **clock)
+
+    timetable.leaving = counted
+    ctx = _ctx_with(_Layers(transit_stops=_near_and_far(route)), timetable)
+    christmas = [datetime(2026, 12, 25, 12) + timedelta(minutes=30 * n) for n in range(24)]
+    stops = _finish_stops(route, ctx, christmas[0], christmas[-1])
+    swept = [_finish_served(stops, at)[0] for at in christmas]
+    assert len(questions) == 1 and set(questions[0]) == {"v:NEAR", "w:FAR"}
+    # The last leaves the further one at 21:00.
+    assert swept == [at.hour < 21 for at in christmas]
+    for at, said in zip(christmas[::6], swept[::6], strict=True):
+        sheet = transit_mod.transit(route, _segments(route), ctx, [at] * len(route.points))
+        assert _summary(sheet)["finish_served"] is said
+    none = _finish_stops(route, _ctx(_Layers()), christmas[0], christmas[-1])
+    assert none is None and _finish_served(none, christmas[0]) == (None, None)
 
 
 def test_a_night_run_reads_every_stop_once_and_finds_none(tmp_path: Path) -> None:

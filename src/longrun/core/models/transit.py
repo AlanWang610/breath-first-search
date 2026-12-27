@@ -120,6 +120,9 @@ class DepartureBoard(BaseModel):
     #: Why another agency at this pole could not be read, one line each: its buses and trains
     #: are not on this board, and a board that did not say so read as all there is.
     not_read: list[str] = Field(default_factory=list)
+    #: At a finish: what was found at the other stops within a walk of it (ADR 0146), such as that
+    #: nothing leaves the nearest one then and this board is of the next.
+    others: str | None = None
     lines: list[BoardLine] = Field(default_factory=list)
     #: The first departure after the horizon when nothing falls inside it - tonight's last
     #: train, or tomorrow's first - so an empty board still says when the next one is.
@@ -172,7 +175,8 @@ class DepartureBoard(BaseModel):
 
     def notes(self) -> list[str]:
         """Everything true beside the times, one line each, for a sheet or a terminal."""
-        said = [self.caveat] if self.caveat else []
+        said = [self.others] if self.others else []
+        said += [self.caveat] if self.caveat else []
         said += [f"not on this board: {why}" for why in self.not_read]
         if self.live_at is not None:
             said.append(f"live times, from the agency's feed of {self.live_at:%H:%M} UTC")

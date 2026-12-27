@@ -291,11 +291,57 @@ def test_every_agency_near_a_point_has_its_nearest_stop(tmp_path: Path) -> None:
 
     layers: Any = SimpleNamespace(points_in_corridor=lambda *_, **__: frame)
     found = boards_near(
-        layers, SimpleNamespace(board=board), 37.79, -122.4, datetime(2026, 9, 14, 8), limit=4
+        layers,
+        SimpleNamespace(board=board, leaving=lambda *_, **__: {}),
+        37.79,
+        -122.4,
+        datetime(2026, 9, 14, 8),
+        limit=4,
     )
     assert [b.stop_key for b, _ in found] == ["bus:0", "bus:1", "bus:2", "bus:3"]
     # The rail stop is of the same station as the first: what its board could not read is kept.
     assert found[0][0].not_read == ["rail's calendar begins later"]
+
+
+def test_a_stop_with_departures_past_the_nearest_five_is_listed_when_they_have_none() -> None:
+    """`limit` is how many are listed, and not how far anybody looked (ADR 0146)."""
+    from types import SimpleNamespace
+
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    from longrun.core.data.timetable import StopTimes, boards_near
+    from longrun.core.models.transit import BoardLine
+
+    keys = [f"bus:{i}" for i in range(9)]
+    at = [Point(-122.4, 37.79 + 0.0005 * i) for i in range(9)]
+    frame = gpd.GeoDataFrame({"stop_key": keys}, geometry=at)
+    eight = datetime(2026, 9, 14, 8)
+    runs = {"bus:6", "bus:7"}
+    questions: list[list[str]] = []
+
+    def board(key: str, arrive: datetime, **_: Any) -> DepartureBoard:
+        lines = (
+            [BoardLine(route="1", mode="bus", headsign="", next=[arrive])] if key in runs else []
+        )
+        return DepartureBoard(
+            stop_key=key, station=key, arrive_at=arrive, checked=True, lines=lines
+        )
+
+    def leaving(stops: Any, *_: Any, **__: Any) -> dict[str, StopTimes]:
+        questions.append(list(stops))
+        later = [eight + timedelta(minutes=30)]
+        return {key: StopTimes(later if key in runs else []) for key in stops}
+
+    layers: Any = SimpleNamespace(points_in_corridor=lambda *_, **__: frame)
+    timetable = SimpleNamespace(board=board, leaving=leaving)
+    found = boards_near(layers, timetable, 37.79, -122.4, eight)
+    assert [b.stop_key for b, _ in found] == [*keys[:5], "bus:6"]
+    assert questions == [keys[5:]], "in one question"
+    # Not where one of the five has something: there the list is the nearest five, as it was.
+    runs.add("bus:2")
+    assert [b.stop_key for b, _ in boards_near(layers, timetable, 37.79, -122.4, eight)] == keys[:5]
+    assert len(questions) == 1
 
 
 @pytest.mark.parametrize(

@@ -10,7 +10,7 @@ Measures three things and decides none of them:
 * whether the start is served by anything, and by what
 * whether the finish is served **at the projected finish time**, which is where the
   service-span data earns its place
-* how far each end is from its nearest stop
+* how far each end is from the stop that serves it, or from the nearest where none does
 
 The flags are soft and COMFORT, following ADR 0011's reasoning: a run you have to arrange
 a lift home from is a logistics problem, not a safety one, and lexicographic tiers mean
@@ -21,6 +21,10 @@ the board under the finish and `finish_served` are one answer, so a sheet cannot
 nothing runs there on Christmas Day and that the finish is served. A date the feed's calendar
 does not cover is not known, and is said as such.
 
+**The stop that is asked is the nearest one with a departure** (`StopsInReach`, ADR 0146). The
+nearest of all was asked alone, and a school's stop beside the finish hid the ten lines at the
+corner after it. Nothing leaves an end of the line only when nothing leaves any stop in reach.
+
 **The day-type summary answers only where no timetable is at hand** (`in_service`): a corridor
 frozen without one, or a stop its slice left out. It is what `core.data.gtfs` precomputed onto
 the stop, a span per day type because one combined span over-claims — a station running
@@ -30,6 +34,7 @@ as served.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -50,6 +55,7 @@ from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 from longrun.core.scorers.base import record_coverage, unavailable
 
 if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.data.timetable import StopTimes
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.transit import DepartureBoard
 
@@ -145,7 +151,15 @@ def _stops(route: Route, ctx: ScorerContext) -> Any | None:
 
 
 def nearest_stop(frame: Any, lat: float, lon: float, route: Route) -> tuple[dict, float] | None:
-    """The closest stop to a point, with its distance in metres, or None if there are none.
+    """The closest stop to a point, with its distance in metres, or None if there are none."""
+    return next(iter(nearest_stops(frame, lat, lon, route, within_m=0.0)), None)
+
+
+def nearest_stops(
+    frame: Any, lat: float, lon: float, route: Route, within_m: float = ENDPOINT_REACH_M
+) -> list[tuple[dict[str, Any], float]]:
+    """The stops within `within_m` of a point with their distances, nearest first, or the nearest
+    alone where none is that near.
 
     Distances go through the route's local metric CRS, never degrees — scope's units rule,
     and at this latitude a degree of longitude is 79% of a degree of latitude.
@@ -157,7 +171,7 @@ def nearest_stop(frame: Any, lat: float, lon: float, route: Route) -> tuple[dict
     from longrun.core.geo.projections import local_crs, transformer_to
 
     if frame is None or len(frame) == 0:
-        return None
+        return []
 
     to_local = transformer_to(local_crs(route))
     here = Point(*to_local.transform(lon, lat))
@@ -165,13 +179,14 @@ def nearest_stop(frame: Any, lat: float, lon: float, route: Route) -> tuple[dict
     shapes = np.asarray(frame.geometry, dtype=object)
     some = np.flatnonzero(~(shapely.is_missing(shapes) | shapely.is_empty(shapes)))
     if not some.size:
-        return None
+        return []
     there = to_local.transform(shapely.get_x(shapes[some]), shapely.get_y(shapes[some]))
     away = shapely.distance(shapely.points(*there), here)
-    # The first of those as near, as the layer has them.
-    best = int(np.argmin(away))
-    row = frame.iloc[int(some[best])].drop(labels=[frame.geometry.name])
-    return dict(row), float(away[best])
+    near = np.flatnonzero(away <= within_m)
+    # Of those as near as each other, the first as the layer has them.
+    order = near[np.argsort(away[near], kind="stable")] if near.size else [int(np.argmin(away))]
+    rows = frame.iloc[some[order]].drop(columns=[frame.geometry.name]).to_dict("records")
+    return list(zip(rows, (float(away[n]) for n in order), strict=True))
 
 
 def departure_board(
@@ -193,7 +208,7 @@ def departure_board(
 
     if ctx.timetable is None or not stop.get("stop_key"):
         return None
-    arrive = at + timedelta(seconds=distance_m / WALK_TO_STOP_M_PER_S)
+    arrive = at + walk_to(distance_m)
     offset, _how = utc_offset_for(lat, lon, arrive, ctx.utc_offset_hours)
     return ctx.timetable.board(str(stop["stop_key"]), arrive, utc_offset_hours=offset)
 
@@ -229,15 +244,162 @@ def stop_served(
     from longrun.core.geo.solar import utc_offset_for
 
     key = str(stop.get("stop_key") or "")
+    times = None
     if ctx.timetable is not None and key:
         until = since + timedelta(minutes=HORIZON_MIN)
         offset, _how = utc_offset_for(lat, lon, since, ctx.utc_offset_hours)
         times = ctx.timetable.leaving([key], since, until, utc_offset_hours=offset).get(key)
-        if times is not None:
-            served = times.served(since)
-            return served, None if served is not None else times.why(since)
+    return _said(stop, at, since, times)
+
+
+def _said(
+    stop: dict[str, Any], at: datetime, since: datetime, times: StopTimes | None
+) -> tuple[bool | None, str | None]:
+    """`stop_served` from the times that were read of the stop, or the summary where none were."""
+    if times is not None:
+        served = times.served(since)
+        return served, None if served is not None else times.why(since)
     served = in_service(stop, at)
     return served, None if served is not None else NO_CALENDAR
+
+
+def walk_to(distance_m: float) -> timedelta:
+    return timedelta(seconds=distance_m / WALK_TO_STOP_M_PER_S)
+
+
+@dataclass(frozen=True)
+class EndStop:
+    """The stop one end of a line goes by, how far it is, and whether anything leaves it then."""
+
+    stop: dict[str, Any]
+    distance_m: float
+    served: bool | None
+    #: Why that is not known, when it is not.
+    why: str | None = None
+    board: DepartureBoard | None = None
+    #: How many other stops in reach were asked, and have nothing either.
+    others: int = 0
+
+    @property
+    def name(self) -> str:
+        station = self.board.station if self.board is not None else None
+        return str(station or self.stop.get("name") or self.stop.get("stop_id") or "a stop")
+
+
+class StopsInReach:
+    """The stops within a walk of one end of a line, asked which is nearest and has a departure.
+
+    A stop with none says nothing of the one after it (ADR 0146). All of them are asked in one
+    question, for all the hours anybody will ask about, and by day not at all: the nearest has a
+    board with something on it nine times in ten.
+    """
+
+    def __init__(
+        self,
+        ctx: ScorerContext,
+        frame: Any,
+        route: Route,
+        lat: float,
+        lon: float,
+        first: datetime,
+        last: datetime,
+    ) -> None:
+        """`first` and `last` are the hours between which something may leave a stop."""
+        self.stops = nearest_stops(frame, lat, lon, route)
+        self._ctx, self._lat, self._lon = ctx, lat, lon
+        self._first, self._last = first, last
+        #: What was read of every stop, by the clock it was asked on: a night can have two.
+        self._times: dict[float, dict[str, StopTimes]] = {}
+
+    @property
+    def within(self) -> bool:
+        """Whether any is within reach. If not, `stops` is the nearest there is."""
+        return bool(self.stops) and self.stops[0][1] <= ENDPOINT_REACH_M
+
+    def _judged(
+        self, stop: dict[str, Any], at: datetime, since: datetime
+    ) -> tuple[bool | None, str | None]:
+        from longrun.core.geo.solar import utc_offset_for
+
+        timetable = self._ctx.timetable
+        if timetable is None:
+            return _said(stop, at, since, None)
+        offset, _how = utc_offset_for(self._lat, self._lon, since, self._ctx.utc_offset_hours)
+        if offset not in self._times:
+            keys = [str(row["stop_key"]) for row, _ in self.stops if row.get("stop_key")]
+            self._times[offset] = timetable.leaving(
+                keys, self._first, self._last, utc_offset_hours=offset
+            )
+        return _said(stop, at, since, self._times[offset].get(str(stop.get("stop_key") or "")))
+
+    def _read(self, stop: dict[str, Any], distance_m: float, at: datetime) -> EndStop:
+        board = departure_board(self._ctx, stop, at, distance_m, self._lat, self._lon)
+        served, why = served_at(self._ctx, stop, at, board, self._lat, self._lon)
+        return EndStop(stop, distance_m, served, why, board)
+
+    def leaving_at(self, at: datetime) -> EndStop | None:
+        """The nearest stop something leaves for a runner who gets to this end at `at`.
+
+        Where nothing leaves any of them, the nearest that nobody can say it of: then it is not
+        known. Otherwise the nearest. The board has the live times, so a stop whose departures
+        are all cancelled is passed by like any other with none.
+        """
+        if not self.stops:
+            return None
+        nearest = self._read(*self.stops[0], at)
+        if nearest.served:
+            return nearest
+        unread = nearest if nearest.served is None else None
+        for stop, distance_m in self.stops[1:]:
+            served, _why = self._judged(stop, at, at + walk_to(distance_m))
+            if served is False or (served is None and unread is not None):
+                continue
+            found = self._read(stop, distance_m, at)
+            if found.served:
+                return _instead(nearest, found)
+            if found.served is None:
+                unread = unread or found
+        return unread or _none_of(nearest, len(self.stops) - 1)
+
+    def called_before(self, at: datetime) -> EndStop | None:
+        """The nearest stop something called at in time for a runner to be here at `at`: in the
+        two hours before the walk from it."""
+        unread: EndStop | None = None
+        for stop, distance_m in self.stops:
+            since = at - walk_to(distance_m) - timedelta(minutes=HORIZON_MIN)
+            served, why = self._judged(stop, at, since)
+            if served:
+                return EndStop(stop, distance_m, True)
+            if served is None:
+                unread = unread or EndStop(stop, distance_m, None, why)
+        return unread or (EndStop(*self.stops[0], False) if self.stops else None)
+
+
+def _instead(nearest: EndStop, found: EndStop) -> EndStop:
+    """`found`, whose board says why it is not the stop the runner will see first."""
+    if found.board is None or nearest.name == found.name:
+        return found
+    stop = f"the nearest stop, {nearest.name} ({nearest.distance_m:.0f} m)"
+    if nearest.served is None:
+        said = f"whether anything leaves {stop}, then is not known: {nearest.why}"
+    elif nearest.board is not None and nearest.board.cancelled:
+        said = f"what leaves {stop}, then is cancelled"
+    else:
+        said = f"nothing leaves {stop}, then"
+    return replace(found, board=found.board.model_copy(update={"others": said}))
+
+
+def _none_of(nearest: EndStop, others: int) -> EndStop:
+    """`nearest`, whose board says that it was not the only one asked."""
+    if nearest.board is None or not others:
+        return replace(nearest, others=others)
+    said = f"{_others(others)} either"
+    return replace(nearest, others=others, board=nearest.board.model_copy(update={"others": said}))
+
+
+def _others(count: int) -> str:
+    stops = "the other stop" if count == 1 else f"any of the other {count} stops"
+    return f"nothing leaves {stops} within {ENDPOINT_REACH_M / 1000:.0f} km"
 
 
 def record_departures(result: ScorerResult, kind: str) -> None:
@@ -311,30 +473,27 @@ def transit(
     values: dict[str, Any] = {"stops_in_corridor": int(len(frame))}
     unknown: str | None = None
     for label, point, when in (("start", start, start_at), ("finish", finish, finish_at)):
-        found = nearest_stop(frame, point.lat, point.lon, route)
+        # The finish's board, at the stop the runner would walk to, however far where none is in
+        # reach: "the nearest station is 1.9 km away and the next train leaves at 18:28" is the
+        # answer a runner deciding whether to walk it wants (M26.9). No start board: nobody
+        # arrives at a start to leave from it. What is asked of a start is whether anything
+        # called there in the two hours before, when a runner could have got off it.
+        spare = walk_to(ENDPOINT_REACH_M) + timedelta(minutes=HORIZON_MIN)
+        hours = (when, when + spare) if label == "finish" else (when - spare, when)
+        near = StopsInReach(ctx, frame, route, point.lat, point.lon, *hours)
+        found = near.leaving_at(when) if label == "finish" else near.called_before(when)
         if found is None:
             values[f"{label}_stop_m"] = None
             values[f"{label}_served"] = False
             continue
-        stop, distance = found
-        within = distance <= ENDPOINT_REACH_M
-        # The finish's board, at the stop the runner would walk to, however far: "the nearest
-        # station is 1.9 km away and the next train leaves at 18:28" is the answer a runner
-        # deciding whether to walk it wants (M26.9). No start board: nobody arrives at a start
-        # to leave from it. What is asked of a start is whether anything called there in the
-        # two hours before, when a runner could have got off it.
-        if label == "finish":
-            board = departure_board(ctx, stop, when, distance, point.lat, point.lon)
-            served, why = served_at(ctx, stop, when, board, point.lat, point.lon)
-        else:
-            earlier = when - timedelta(minutes=HORIZON_MIN)
-            served, why = stop_served(ctx, stop, when, earlier, point.lat, point.lon)
+        stop, distance, served, board = found.stop, found.distance_m, found.served, found.board
+        within = near.within
         values[f"{label}_stop_m"] = round(distance, 1)
         values[f"{label}_stop"] = _describe(stop)
         values[f"{label}_served"] = None if served is None else (served and within)
 
         if label == "finish":
-            unknown = why
+            unknown = found.why
             if board is not None:
                 result.departures.append(board)
                 stopped = [a for a in board.alerts if a.effect == "no service"]
@@ -349,14 +508,17 @@ def transit(
                     )
 
         if label == "finish" and within and served is False:
-            near = f"{_describe(stop)} is {distance:.0f} m from the finish but "
+            beside = f"{_describe(stop)} is {distance:.0f} m from the finish but "
             result.flags.append(
                 _flag(
                     "finish_after_last_departure",
                     # The board's own words, so the flag and the board under it are one answer.
-                    near + board.nothing()
-                    if board is not None and board.checked
-                    else f"{near}has no service at {when:%H:%M} on a {when:%A}",
+                    (
+                        beside + board.nothing()
+                        if board is not None and board.checked
+                        else f"{beside}has no service at {when:%H:%M} on a {when:%A}"
+                    )
+                    + (f", and {_others(found.others)} either" if found.others else ""),
                     finish.cum_dist_m,
                 )
             )
@@ -431,13 +593,17 @@ __all__ = [
     "SEARCH_BUFFER_M",
     "SEVERITY_BY_CODE",
     "STOPS_LAYER",
+    "EndStop",
+    "StopsInReach",
     "day_type",
     "in_service",
     "name",
     "nearest_stop",
+    "nearest_stops",
     "score",
     "seconds_of_day",
     "served_at",
     "stop_served",
     "transit",
+    "walk_to",
 ]
