@@ -142,7 +142,7 @@ def patient_deadline() -> Iterator[None]:
         yield
 
 
-def run(directory: Path, out_dir: Path) -> GoldenRun:
+def run(directory: Path, out_dir: Path, *, profile: Path | None = None) -> GoldenRun:
     """Invoke the CLI over a route directory and read back what it wrote.
 
     `repair` for a route directory that supplies its own geometry, and `plan` - the scope
@@ -158,8 +158,13 @@ def run(directory: Path, out_dir: Path) -> GoldenRun:
     router is `UNREACHABLE_ROUTER`: every route, detour and match it needs is in the
     cassette, so a request that is *not* recorded fails as a loud `CacheMiss` rather than
     quietly reaching a GraphHopper somebody happens to be running.
+
+    `profile` is another runner's on the same recordings. The route's own is what
+    `expected.json` was written from, and is not edited to ask what somebody else would get.
     """
     args = golden_args(directory, out_dir)
+    if profile is not None:
+        args[args.index("--profile") + 1] = str(profile)
     with patient_deadline():
         result = CliRunner().invoke(app, args, env={"LONGRUN_OFFLINE": "1"})
     if result.exit_code != 0:

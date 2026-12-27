@@ -119,6 +119,49 @@ def test_a_route_whose_sidewalks_are_all_tagged_warns_of_nothing() -> None:
     assert explicit_warnings(results, SEGMENTS, CoverageManifest()) == []
 
 
+def _no_sidewalk(*unmapped: bool | None) -> ScorerResult:
+    """A road with no sidewalk where it is a bool, and one nobody tagged where it is None."""
+    rows = []
+    for segment, each in zip(SEGMENTS, unmapped, strict=True):
+        values: dict[str, bool | None] = {"sidewalk": None if each is None else False}
+        values["on_shoulder"] = None
+        rows.append(
+            SegmentMeasurement(
+                segment_id=segment.id,
+                values=values | ({"shoulder_unmapped": True} if each else {}),
+            )
+        )
+    return ScorerResult(name="surface_profile", measurements=rows)
+
+
+def test_no_sidewalk_and_no_word_of_a_shoulder_is_a_warning_with_its_length() -> None:
+    """2.4 km of Powisset Street, `sidewalk=no` and no shoulder tag, said nothing at all."""
+    results = [_no_sidewalk(True, True, True, False)]
+    [warning] = explicit_warnings(results, SEGMENTS, CoverageManifest())
+    assert warning.startswith("There is no sidewalk on 1.5 of 2.0 km (75%), and OpenStreetMap")
+    assert "does not say whether those roads have a shoulder" in warning
+    plan = _plan(results=results, warnings=[warning])
+    for sheet in (render_markdown(plan), render_html(plan)):
+        assert sheet.count(warning) == 1
+
+
+def test_roads_with_no_sidewalk_and_roads_nobody_tagged_are_each_said_once() -> None:
+    warnings = explicit_warnings(
+        [_no_sidewalk(True, None, True, None)], SEGMENTS, CoverageManifest()
+    )
+    assert [text[:42] for text in warnings] == [
+        "Sidewalk data is missing on 1.0 of 2.0 km ",
+        "There is no sidewalk on 1.0 of 2.0 km (50%",
+    ]
+
+
+def test_a_few_metres_of_it_or_a_plan_from_before_it_was_read_say_nothing() -> None:
+    short = [SEGMENTS[0].model_copy(update={"length_m": 40.0}), *SEGMENTS[1:]]
+    # Without the reading a road beside its own sidewalk looks the same as one with none.
+    results = [_no_sidewalk(True, False, False, False)]
+    assert explicit_warnings(results, short, CoverageManifest()) == []
+
+
 def test_sidewalks_nobody_read_are_said_to_be_unchecked() -> None:
     (warning,) = explicit_warnings([], SEGMENTS, CoverageManifest())
     assert "Sidewalks were not checked" in warning

@@ -906,14 +906,27 @@ def _sidewalks(results: Sequence[ScorerResult], segments: Sequence[Segment]) -> 
         and m.values.get("on_shoulder") is None
         and m.values.get("sidewalk") is None
     )
+    # Other roads than those: here it is known that there is no sidewalk.
+    unmapped_m = sum(
+        lengths.get(m.segment_id, 0.0)
+        for m in surface.measurements
+        if m.values.get("shoulder_unmapped")
+    )
     total_m = sum(lengths.values())
-    if total_m <= 0 or unknown_m < _SAID_FROM_M:
-        return []
-    return [
-        f"Sidewalk data is missing on {unknown_m / 1000:.1f} of {total_m / 1000:.1f} km "
-        f"({unknown_m / total_m:.0%}): OpenStreetMap does not say whether those roads have a "
-        f"sidewalk. No flag there means unknown, not safe."
-    ]
+    said = []
+    if unknown_m >= _SAID_FROM_M:
+        said.append(
+            f"Sidewalk data is missing on {unknown_m / 1000:.1f} of {total_m / 1000:.1f} km "
+            f"({unknown_m / total_m:.0%}): OpenStreetMap does not say whether those roads have a "
+            f"sidewalk. No flag there means unknown, not safe."
+        )
+    if unmapped_m >= _SAID_FROM_M:
+        said.append(
+            f"There is no sidewalk on {unmapped_m / 1000:.1f} of {total_m / 1000:.1f} km "
+            f"({unmapped_m / total_m:.0%}), and OpenStreetMap does not say whether those roads "
+            f"have a shoulder. You may have to run in the roadway there."
+        )
+    return said
 
 
 def _dry(results: Sequence[ScorerResult]) -> list[str]:

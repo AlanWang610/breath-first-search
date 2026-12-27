@@ -58,6 +58,7 @@ from longrun.core.scorers.surface import (
     has_shoulder,
     in_roadway,
     on_shoulder,
+    shoulder_unmapped,
     surface_class,
     surface_profile,
 )
@@ -900,6 +901,28 @@ def test_on_shoulder_and_in_roadway_table(
     tags: dict[str, Any], shoulder: bool | None, roadway: bool | None
 ) -> None:
     assert (on_shoulder(tags), in_roadway(tags)) == (shoulder, roadway)
+
+
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        ({"highway": "tertiary", "sidewalk": "no"}, True),
+        ({"highway": "tertiary", "sidewalk:both": "none"}, True),
+        ({"highway": "tertiary", "sidewalk": "no", "shoulder:left": "no"}, True),
+        # The shoulder is known, either way: a flag says so where it is long enough.
+        ({"highway": "tertiary", "sidewalk": "no", "shoulder": "no"}, False),
+        ({"highway": "tertiary", "sidewalk": "no", "shoulder": "yes"}, False),
+        # There is a sidewalk, on the road or beside it, or nobody has said.
+        ({"highway": "tertiary", "sidewalk": "right"}, False),
+        ({"highway": "tertiary", "sidewalk": "separate"}, False),
+        ({"highway": "tertiary", "sidewalk:left": "no", "sidewalk:right": "separate"}, False),
+        ({"highway": "tertiary", "sidewalk:left": "no"}, False),
+        ({"highway": "tertiary"}, False),
+        ({"highway": "footway", "sidewalk": "no"}, False),
+    ],
+)
+def test_shoulder_unmapped_table(tags: dict[str, Any], expected: bool) -> None:
+    assert shoulder_unmapped(tags) is expected
 
 
 @pytest.fixture

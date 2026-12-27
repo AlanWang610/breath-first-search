@@ -211,6 +211,20 @@ def runs(
     return found
 
 
+def shoulder_unmapped(tags: dict[str, Any]) -> bool:
+    """Whether a road has no sidewalk, on it or beside it, and nobody has said if it has a shoulder.
+
+    No flag comes of it, since neither of the two above is known. The runner is told how much of
+    it there is (`plan/warnings.py`): scope 12 has a missing tag reported.
+    """
+    return (
+        _for_cars(tags)
+        and has_sidewalk(tags) is False
+        and not sidewalk_beside(tags)
+        and has_shoulder(tags) is None
+    )
+
+
 def _severity(run_m: float, threshold_m: float) -> float:
     """0.5 at the threshold, 1.0 at twice it. A longer run is a worse one."""
     return min(1.0, run_m / (2.0 * threshold_m))
@@ -267,6 +281,8 @@ def surface_profile(
                     "sidewalk": has_sidewalk(tags),
                     "shoulder": has_shoulder(tags),
                     "on_shoulder": shoulders[segment.id],
+                    # Only where it is so: a plan from before it was read says nothing of it.
+                    **({"shoulder_unmapped": True} if shoulder_unmapped(tags) else {}),
                 },
                 confidence=1.0 if klass is not None else UNKNOWN_SURFACE_CONFIDENCE,
             )
