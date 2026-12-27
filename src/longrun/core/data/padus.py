@@ -129,7 +129,8 @@ def fetch_units(bbox: BBox, *, timeout_s: float = 120.0) -> GeoDataFrame:
 
     for _ in range(MAX_PAGES):
         payload = get_json(PADUS_ROOT, query_params(bbox, offset), timeout_s=timeout_s)
-        features = payload.get("features") or []
+        # Not `or []`: what has no list of features in it is no answer, and not an empty region.
+        features = payload["features"]
         for feature in features:
             raw = feature.get("geometry")
             if not raw:

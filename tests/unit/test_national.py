@@ -562,6 +562,32 @@ def test_a_service_that_refuses_the_query_is_not_asked_again(
     assert len(calls) == 1
 
 
+_DOWN = {"error": {"code": 500, "message": "The connection attempt failed.", "details": []}}
+
+
+def test_an_error_inside_a_200_is_no_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """How ArcGIS says that it is down, or that a query is wrong. Read as an answer it had no
+    features, and a build in that hour put a region with no parks in place of the one it had."""
+    from longrun.core.data.national import DOWNLOAD_ATTEMPTS, get_json
+    from longrun.core.data.padus import fetch_units
+    from longrun.core.models.geometry import BBox
+
+    calls = _serve(monkeypatch, _Answer(200, _DOWN), _Answer(200, {"features": [1]}))
+    assert get_json("https://example.invalid/query") == {"features": [1]}
+    assert len(calls) == 2, "an outage is asked again"
+
+    refused = {"error": {"code": 400, "message": "Invalid field"}}
+    calls = _serve(monkeypatch, _Answer(200, refused), _Answer(200, {"features": []}))
+    with pytest.raises(ValueError, match="Invalid field"):
+        get_json("https://example.invalid/query")
+    assert len(calls) == 1, "and a refusal is not"
+
+    box = BBox(min_lat=37.0, min_lon=-122.0, max_lat=37.1, max_lon=-121.9)
+    _serve(monkeypatch, *[_Answer(200, _DOWN)] * DOWNLOAD_ATTEMPTS)
+    with pytest.raises(RuntimeError, match="connection attempt failed"):
+        fetch_units(box)
+
+
 def test_a_query_that_never_answers_says_how_many_times_it_was_asked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

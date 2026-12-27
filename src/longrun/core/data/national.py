@@ -304,7 +304,8 @@ def get_json(
     connections mid-body, and a region build pages through tens of megabytes of them. The
     Portland-Vancouver build lost its `layers` step - twenty-one minutes of OSM and GTFS
     loading - to one PAD-US page cut off at 8 of 24.7 MB (M30). A transport failure or a
-    5xx is asked again; a 4xx is the service's answer and is raised at once.
+    5xx is asked again; a 4xx is the service's answer and is raised at once. ArcGIS sends both
+    inside a 200, and an error read as an answer is a region with no parks in it.
     """
     import httpx
 
@@ -320,7 +321,14 @@ def get_json(
                 )
                 continue
             response.raise_for_status()
-            return response.json()
+            answer = response.json()
+            error = answer.get("error") if isinstance(answer, dict) else None
+            if error is None:
+                return answer
+            code = error.get("code") if isinstance(error, dict) else None
+            last = ValueError(f"{url} answered with an error: {error}")
+            if not isinstance(code, int) or code < 500:
+                raise last
         except httpx.TransportError as exc:
             last = exc
     raise RuntimeError(f"could not query {url} in {attempts} attempts: {last}")

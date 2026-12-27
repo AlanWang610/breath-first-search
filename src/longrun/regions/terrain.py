@@ -146,7 +146,8 @@ def find_lidar(bounds: Bounds, get: Callable[[str, dict[str, Any]], Any]) -> lis
                 "offset": len(items),
             },
         )
-        batch = answer.get("items") or []
+        # Not `or []`: what has no list in it is no answer, and not ground nobody has flown.
+        batch = answer["items"]
         items.extend(batch)
         if not batch or len(items) >= int(answer.get("total") or 0):
             return lidar_tiles({"items": items})
