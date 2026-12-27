@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from longrun.agent.loop import CHECKS_TOO
 from longrun.core.models.context import PLAN_MINUTES_MAX, PLAN_MINUTES_MIN
 from longrun.core.models.measurement import FlagKind
 from longrun.core.plan.attempts import tries
@@ -24,7 +25,8 @@ from longrun.tools.base import ToolSettings, ends_of, router_for, unavailable
 #: In the description, because that is all of a tool's own text that a client is shown.
 _MINUTES = (
     f"`minutes` is how long the search for a better line may take, {PLAN_MINUTES_MIN:g} to "
-    f"{PLAN_MINUTES_MAX:g}: 3 when left out, and a run of 80 km or more often needs 6."
+    f"{PLAN_MINUTES_MAX:g}: 3 when left out, and a run of 80 km or more often needs 6. "
+    f"`rounds` is the most stretches to reroute for their flags. {CHECKS_TOO}"
 )
 
 

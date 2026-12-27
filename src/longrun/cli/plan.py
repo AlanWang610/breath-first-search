@@ -17,7 +17,7 @@ from typing import Any
 
 import typer
 
-from longrun.agent.loop import MAX_ROUNDS
+from longrun.agent.loop import CHECKS_TOO, MAX_ROUNDS
 from longrun.cli.repair import avoid_areas, load_snapshot, write_outputs
 from longrun.core.data.cache import CacheMiss, offline_from_env
 from longrun.core.models.context import BudgetExceeded
@@ -106,7 +106,7 @@ def plan(
         None,
         "--rounds",
         min=0,
-        help=f"Most stretches to reroute. 0 scores the route once. Default: {MAX_ROUNDS}.",
+        help=f"Most stretches to reroute for their flags. Default: {MAX_ROUNDS}. {CHECKS_TOO}",
     ),
     minutes: float | None = typer.Option(
         None,
