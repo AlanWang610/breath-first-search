@@ -32,6 +32,7 @@ from longrun.core.models.measurement import Flag, FlagKind, ScorerResult
 from longrun.core.models.routing import FERRY_SIGN, Cue, CueSheet
 from longrun.core.plan.attempts import CUT_SHORT_SAID, cut_short
 from longrun.core.plan.lengths import SHUT_SCORERS
+from longrun.core.plan.opening import SHUT_THEN_SAID, TIDE_THEN_SAID
 from longrun.core.plan.unverified import gate_rows, sentences, unverified
 from longrun.core.scorers.closures import closed_on_line
 from longrun.core.scorers.transit import away_said
@@ -159,9 +160,9 @@ OFFLINE_SAID = "MADE OFFLINE:"
 
 def closed_first(warnings: Iterable[str]) -> list[str]:
     """Warnings with how old they are first, then closed ground, then a road that is said to
-    be shut, then heat that nobody read, then traffic, heat and a dry stretch past a
-    floor, then the checks
-    that failed, whoever added theirs last."""
+    be shut, then what is shut or under water at that hour, then heat that nobody read, then
+    traffic, heat and a dry stretch past a floor, then the checks that failed, whoever added
+    theirs last."""
     first = _said_first()
 
     def place(text: str) -> int:
@@ -175,6 +176,8 @@ def _said_first() -> tuple[str, ...]:
         OFFLINE_SAID,
         CLOSED_SAID,
         SHUT_SAID,
+        TIDE_THEN_SAID,
+        SHUT_THEN_SAID,
         HEAT_SAID,
         TRAFFIC_SAID,
         HOT_SAID,
