@@ -14,7 +14,8 @@ every active and planned closure on the trunkline system, and those Detroit repo
 * Dates are whole Michigan days, so a closure holds until the end of its last one. A nightly
   or weekday schedule is prose in the description and is shown rather than read.
 
-No terms of use are published with the list, so it is read live and nothing is recorded.
+No terms of use are published with the list, so it is read live and nothing is recorded, in a
+cassette or in the runner's own cache (ADR 0145).
 """
 
 from __future__ import annotations
@@ -128,7 +129,7 @@ class MiDrive:
         from longrun.adapters.state511.client import cached_json, events_args
 
         try:
-            payload = cached_json(URL, self.name, events_args(self.name, day), day, ctx)
+            payload = cached_json(URL, self.name, events_args(self.name, day), day, ctx, kept=False)
         except Exception as exc:  # noqa: BLE001 - a service that is down is a reason
             return AdapterResult(reason=describe(exc), source_url=SITE)
         if not isinstance(payload, list):

@@ -300,6 +300,8 @@ class CatalogEntry(BaseModel):
     #: Whose streets these closures are on, in the publisher's words (ADR 0120). Closures only.
     covers: Covers | None = None
     licence: Licence
+    #: Whether an answer may be kept between runs. Not where the row says it is read live only.
+    kept: bool = True
     survey: Survey
     note: str | None = None
 

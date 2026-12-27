@@ -13,7 +13,7 @@ import math
 import os
 import sqlite3
 from collections.abc import Iterator
-from contextlib import closing
+from contextlib import closing, suppress
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -1080,6 +1080,86 @@ def test_offline_an_answer_that_is_gone_fails_the_command_and_is_named(
     _rows(tmp_path, "DELETE FROM cache WHERE tool = 'graphhopper.route'")
     _, said = _offline(tmp_path, monkeypatch, *STREET, code=5)
     assert "the answer from graphhopper.route that this plan was made with is not in it" in said
+
+
+def _nothing_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The engine's runner has named a cache. This one has not (ADR 0145)."""
+    monkeypatch.delenv("LONGRUN_CACHE_DIR")
+    monkeypatch.setattr("longrun.core.data.cache.USER_CACHE_DIR", tmp_path / "cache")
+    return tmp_path / "cache" / "cache.sqlite"
+
+
+def test_with_no_cache_named_the_second_plan_asks_nobody_and_offline_works(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = _nothing_set(tmp_path, monkeypatch)
+    _with_turns(monkeypatch)
+    _, said = _offline(tmp_path, monkeypatch, *STREET, code=5)
+    assert "no plan between these points was made with this cache in the last 30 days" in said
+    assert "Plan it once without --offline" in said and "--cache" not in said
+    # A graph with no name may be another by now, and its router is asked again on purpose.
+    pins = tmp_path / "pins.json"
+    pins.write_text('{"graph": "kcmetro@2026-12-20"}', encoding="utf-8")
+    asked = (*STREET, "--snapshot", str(pins))
+    first, _ = _plan(tmp_path, *asked)
+    assert first is not None and first.manifest.api_calls_used > 0 and kept.exists()
+    Engine.asked.clear()
+    second, _ = _plan(tmp_path, *asked)
+    assert second is not None and Engine.asked == []
+    assert second.route.points == first.route.points
+    again, _ = _offline(tmp_path, monkeypatch, *asked)
+    assert again.route.points == first.route.points and again.manifest.api_calls_used == 0
+
+
+@pytest.mark.parametrize("by", ["flag", "variable"])
+def test_a_runner_can_have_no_cache_and_offline_says_so(
+    by: str, engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = _nothing_set(tmp_path, monkeypatch)
+    asked = STREET
+    if by == "flag":
+        asked = (*STREET, "--cache", "none")
+    else:
+        monkeypatch.setenv("LONGRUN_CACHE_DIR", "none")
+    _plan(tmp_path, *asked)
+    assert not kept.parent.exists() and not Path("none").exists()
+    _, said = _offline(tmp_path, monkeypatch, *asked, code=5)
+    assert "Nothing is kept between runs here (the cache is `none`)" in said
+
+
+def test_a_plan_is_made_without_a_cache_that_cannot_be_used_and_says_so_once(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = _nothing_set(tmp_path, monkeypatch)
+    kept.parent.mkdir()
+    kept.write_bytes(b"this is no database " * 400)
+    plan, said = _plan(tmp_path, *STREET)
+    assert plan is not None and said.count("the cache could not be used") == 1
+    assert sum("the cache could not be used" in note for note in plan.manifest.degradation) == 1
+    _, said = _offline(tmp_path, monkeypatch, *STREET, code=5)
+    assert "the cache could not be used" in said and "no plan between" not in said
+
+
+def test_offline_a_plan_that_used_an_answer_nobody_may_keep_says_that(
+    engine: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without it the plan is another one, and planning it again online would not help."""
+    from longrun.core.data.cache import CacheMiss, fetch
+    from longrun.core.plan import pipeline
+
+    real = pipeline.run_scorers
+
+    def closures(route: Any, segments: Any, ctx: Any, *args: Any, **kwargs: Any) -> Any:
+        with suppress(CacheMiss):  # as an adapter does: a reason on the sheet
+            fetch(ctx.cache, "adapter.a_state", {}, DAY, lambda: ["a closure"], kept=False)
+        return real(route, segments, ctx, *args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "run_scorers", closures)
+    _plan(tmp_path, *STREET)
+    assert _rows(tmp_path, "SELECT * FROM cache WHERE tool = 'adapter.a_state'") == []
+    _, said = _offline(tmp_path, monkeypatch, *STREET, code=5)
+    assert "made with the answer from adapter.a_state" in said
+    assert "not kept between runs" in said and "can only be planned online" in said
 
 
 def _record(tmp_path: Path) -> dict[str, Any]:

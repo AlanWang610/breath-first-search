@@ -21,6 +21,7 @@ import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -34,9 +35,23 @@ if TYPE_CHECKING:
 #: Set to 1 to make a cache miss an error. Golden and contract tests run this way.
 OFFLINE_ENV_VAR = "LONGRUN_OFFLINE"
 
-#: Where to keep the cache between runs. Unset means in-memory, so nothing is written
-#: outside a configured directory and a test run leaves no trace.
+#: Where to keep the cache between runs. Unset means `USER_CACHE_DIR` (ADR 0145).
 CACHE_DIR_ENV_VAR = "LONGRUN_CACHE_DIR"
+
+#: Beside the profile (`preferences.store.USER_PROFILE_PATH`), and never under the folder a
+#: command was started in.
+USER_CACHE_DIR = Path.home() / ".longrun" / "cache"
+
+#: As the variable or as `--cache`: keep nothing between runs. The word that turns off the region
+#: database and the map tiles too.
+NO_CACHE = "none"
+
+CACHE_HELP = (
+    "File to keep outside answers in, or `none`. Overrides LONGRUN_CACHE_DIR. Default: "
+    "~/.longrun/cache/cache.sqlite."
+)
+
+IN_MEMORY = ":memory:"
 
 #: Accepted spellings of "yes". A bare `LONGRUN_OFFLINE=0` must not read as truthy, which
 #: a plain truthiness check on the string would get wrong.
@@ -75,7 +90,14 @@ class CacheMiss(LookupError):
     """
 
     def __init__(
-        self, tool: str, args_hash: str, day: str, why: str | None = None, *, own: bool = False
+        self,
+        tool: str,
+        args_hash: str,
+        day: str,
+        why: str | None = None,
+        *,
+        own: bool = False,
+        never_kept: bool = False,
     ) -> None:
         of = "" if day == STATIC_DAY else f" for {day}"
         super().__init__(
@@ -88,6 +110,12 @@ class CacheMiss(LookupError):
         self.args_hash = args_hash
         self.day = day
         self.own = own or why is not None
+        #: Whether nobody could have it: its publisher gives no terms to keep it under.
+        self.never_kept = never_kept
+
+
+#: Of an answer that is held for the run and not kept (`fetch(kept=False)`).
+NEVER_KEPT = "its answers are not kept between runs, since it publishes no terms of use"
 
 
 def said_of_miss(miss: CacheMiss) -> str:
@@ -97,6 +125,8 @@ def said_of_miss(miss: CacheMiss) -> str:
     A cassette is what a developer records. To a runner, offline on their own cache, the word said
     neither what was missing nor why.
     """
+    if miss.never_kept:
+        return f"offline, and {NEVER_KEPT}"
     if not miss.own:
         return "not in the cassette"
     return "offline, and no earlier plan on this machine was given an answer"
@@ -125,37 +155,60 @@ def offline_from_env(env: Mapping[str, str] | None = None) -> bool:
 
 
 def cache_path_from_env(env: Mapping[str, str] | None = None) -> Path | str:
-    """The configured on-disk cache file, or `:memory:` when none is configured.
+    """The runner's own cache file, or `IN_MEMORY` when they want none.
 
-    In-memory is the honest default rather than a guess at a good location: a cache that
-    silently materialises files under the current working directory is a surprise, and it
-    would put a database inside the repository every time the test suite runs the CLI.
+    The one place that decides it, for the command line, the API and the MCP tools. A plan made
+    twice asks no service twice, and `--offline` works after it, with nothing to set up first. A
+    test sets the variable to `none` (`tests/conftest.py`): this is a person's own directory.
     """
     source = os.environ if env is None else env
     directory = source.get(CACHE_DIR_ENV_VAR, "").strip()
-    if not directory:
-        return ":memory:"
-    return Path(directory).expanduser() / "cache.sqlite"
+    if directory.lower() == NO_CACHE:
+        return IN_MEMORY
+    return (Path(directory).expanduser() if directory else USER_CACHE_DIR) / "cache.sqlite"
+
+
+def cache_file(named: Path | str | None) -> Path | str:
+    """The file a command answers from: the one it was given, else `cache_path_from_env`'s."""
+    if named is None:
+        return cache_path_from_env()
+    return IN_MEMORY if str(named).lower() == NO_CACHE else named
 
 
 #: How long an answer about today or a day to come is believed. A forecast for Saturday read on
 #: Monday was still Monday's on Friday, whatever was refreshed, because its key is Saturday
-#: (ADR 0090). What was said about a day that is over is final, and nobody can ask again.
+#: (ADR 0090). What was said on a day that is over, or since, is final, and nobody can ask again.
+#: What was said before it was a forecast, and stays one.
 FRESH_HOURS = 3
 
 #: The same for a tool whose answer can fail a plan and can change at any minute. "No flood
 #: warning" was still being read three hours after one was issued (ADR 0011).
-FRESH_MINUTES = {"nws.alerts": 30}
+#: The rest are kept with no day and are not for ever: a place on the map is renamed or was not
+#: there yet, NWS moves its grid, a gauge is taken away.
+_MONTH = 30 * 24 * 60
+FRESH_MINUTES = {
+    "nws.alerts": 30,
+    "nominatim.search": _MONTH,
+    "nws.points": _MONTH,
+    "noaa_coops.stations": _MONTH,
+}
+
+#: How long the runner's own cache keeps an answer. Without an end the file only grows, and with it
+#: a list of every place somebody asked about.
+KEPT_DAYS = 30
 
 
 class SqliteCache:
-    """A `Cache` backed by SQLite. Satisfies `core.data.base.Cache`."""
+    """A `Cache` backed by SQLite. Satisfies `core.data.base.Cache`.
 
-    def __init__(self, path: Path | str = ":memory:", offline: bool = False) -> None:
-        self._path = path
+    A file that is locked, damaged or full, or that may not be written, costs calls and never a
+    plan: what cannot be kept there is held here for as long as this is open, and `trouble` says
+    why.
+    """
+
+    def __init__(self, path: Path | str = IN_MEMORY, offline: bool = False) -> None:
+        self._path = None if str(path) == IN_MEMORY else Path(path)
         self._offline = offline
-        if path != ":memory:":
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
         #: Scope 6.4's tool-call record. Kept on the cache rather than passed to every
         #: call site because the cache is already the one door and already per-plan.
         self.calls: list[ToolCall] = []
@@ -163,18 +216,80 @@ class SqliteCache:
         self.tape: Tape | None = None
         #: Whether this is the runner's own and not a recording (`runtime.runners_cache`).
         self.own = False
-        self._conn = sqlite3.connect(path, check_same_thread=False)
-        self._conn.executescript(_SCHEMA)
-        self._conn.commit()
+        #: Why the file is not used, or no longer, once it is not.
+        self.trouble: str | None = None
+        #: Where to say so, once there is a plan to say it on (`tell`).
+        self._say: Callable[[str], None] | None = None
+        #: Answers that are not in the file, as they would be there: the text and when it was given.
+        self._held: dict[tuple[str, str, str], tuple[str, str]] = {}
+        self._opened: list[sqlite3.Connection] = []
+        self._conn = self._open()
 
     @property
     def path(self) -> Path | None:
         """The file behind it, or None in memory: what else is kept is kept beside it."""
-        return None if self._path == ":memory:" else Path(self._path)
+        return self._path
 
     @property
     def offline(self) -> bool:
         return self._offline
+
+    def _open(self) -> sqlite3.Connection:
+        """The file, or an empty cache in memory where it cannot be used."""
+        # Offline a file that is not there has no answers, and none is made for it.
+        wanted = self._path is not None and (not self._offline or self._path.exists())
+        if self._path is not None and wanted and self.trouble is None:
+            try:
+                make_private(self._path)
+                return self._connect(self._path)
+            except (sqlite3.Error, OSError) as exc:
+                self._lose(exc)
+        return self._connect(IN_MEMORY)
+
+    def _connect(self, path: Path | str) -> sqlite3.Connection:
+        conn = sqlite3.connect(path, check_same_thread=False)
+        self._opened.append(conn)
+        conn.executescript(_SCHEMA)
+        conn.commit()
+        return conn
+
+    def _lose(self, exc: Exception) -> None:
+        """Go on without the file, and say so the first time."""
+        if isinstance(exc, sqlite3.ProgrammingError):
+            raise exc  # a cache used after it was closed is a mistake here, and not the file's
+        if self.trouble is not None:
+            return
+        # Not where the file is: a sheet is passed on, and the path has the runner's name in it.
+        why = (exc.strerror if isinstance(exc, OSError) else None) or exc
+        self.trouble = (
+            f"the cache could not be used ({why}), so this was made without it, and what was "
+            "asked will be asked again next time"
+        )
+        if self._say is not None:
+            self._say(self.trouble)
+
+    def tell(self, say: Callable[[str], None]) -> None:
+        """Say `trouble` here: what there was already, and what comes."""
+        self._say = say
+        if self.trouble is not None:
+            say(self.trouble)
+
+    def forget_old(self) -> None:
+        """Drop what was given over `KEPT_DAYS` ago. For the runner's own cache and no recording.
+
+        By an index, since a row's age is stored after its value and some values are megabytes.
+        """
+        try:
+            self._conn.execute("CREATE INDEX IF NOT EXISTS cache_age ON cache (stored_at)")
+            self._conn.execute(
+                f"DELETE FROM cache WHERE stored_at < datetime('now', '-{KEPT_DAYS} days')"
+            )
+            self._conn.commit()
+        except sqlite3.OperationalError:  # another run is writing: the next one drops them
+            self._conn.rollback()
+        except sqlite3.Error as exc:
+            self._lose(exc)
+            self._conn = self._open()
 
     def get(self, tool: str, key: str, day: str) -> Any | None:
         """Return a cached value, or None on a miss.
@@ -193,25 +308,35 @@ class SqliteCache:
 
     def stored_at(self, tool: str, key: str, day: str) -> str | None:
         """When an answer was put here, in UTC, for one that is used past its age."""
-        row = self._conn.execute(
-            "SELECT stored_at FROM cache WHERE tool=? AND args_hash=? AND day=?", (tool, key, day)
-        ).fetchone()
-        return None if row is None else str(row[0])
+        row = self._row((tool, key, day))
+        return None if row is None else row[1]
+
+    def _row(self, key: tuple[str, str, str], fresh: str = "") -> tuple[str, str] | None:
+        """An answer as it is stored and when it was given, from here or from the file."""
+        if (held := self._held.get(key)) is not None:
+            return held
+        try:
+            row = self._conn.execute(
+                f"SELECT value, stored_at FROM cache WHERE tool=? AND args_hash=? AND day=?{fresh}",
+                key,
+            ).fetchone()
+        except sqlite3.Error as exc:
+            self._lose(exc)
+            self._conn = self._open()
+            return None
+        return None if row is None else (str(row[0]), str(row[1]))
 
     def _read(self, tool: str, key: str, day: str, *, any_age: bool) -> Any | None:
-        # Days are ISO dates, so they compare as text; `STATIC_DAY` sorts after every one and
-        # is excluded by name.
+        # Days are ISO dates, so they compare as text; `STATIC_DAY` sorts after every one.
         minutes = FRESH_MINUTES.get(tool, FRESH_HOURS * 60)
+        lasts = day == STATIC_DAY and tool not in FRESH_MINUTES
         fresh = (
             ""
-            if any_age
-            else f" AND (day = '{STATIC_DAY}' OR day < date('now', '-1 day')"
+            if any_age or lasts
+            else " AND ((day < date('now', '-1 day') AND stored_at >= day)"
             f" OR stored_at >= datetime('now', '-{minutes} minutes'))"
         )
-        row = self._conn.execute(
-            f"SELECT value, stored_at FROM cache WHERE tool=? AND args_hash=? AND day=?{fresh}",
-            (tool, key, day),
-        ).fetchone()
+        row = self._row((tool, key, day), fresh)
         if row is None or (self.tape is not None and not self.tape.read((tool, key, day), *row)):
             if self._offline:
                 raise CacheMiss(tool, key, day, own=self.own)
@@ -223,14 +348,40 @@ class SqliteCache:
         if self._offline:
             return
         text = json.dumps(value, default=str)
-        self._conn.execute(
-            "INSERT OR REPLACE INTO cache (tool, args_hash, day, value, stored_at) "
-            "VALUES (?, ?, ?, ?, datetime('now'))",
-            (tool, key, day, text),
-        )
-        self._conn.commit()
-        if self.tape is not None and (given := self.stored_at(tool, key, day)) is not None:
-            self.tape.read((tool, key, day), text, given)
+        if self.trouble is None:
+            try:
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO cache (tool, args_hash, day, value, stored_at) "
+                    "VALUES (?, ?, ?, ?, datetime('now'))",
+                    (tool, key, day, text),
+                )
+                self._conn.commit()
+            except sqlite3.Error as exc:
+                # What is in the file can still be read. Nothing more is written: each try at a
+                # locked one waits five seconds.
+                self._lose(exc)
+                with suppress(sqlite3.Error):
+                    self._conn.rollback()
+        if self.trouble is not None:
+            self._hold((tool, key, day), text)
+        self._put((tool, key, day), text)
+
+    def hold(self, tool: str, key: str, day: str, value: Any) -> None:
+        """`put`, for an answer that may not be kept: it is here until this is closed."""
+        if self._offline:
+            return
+        text = json.dumps(value, default=str)
+        self._hold((tool, key, day), text)
+        self._put((tool, key, day), text)
+
+    def _hold(self, key: tuple[str, str, str], text: str) -> None:
+        # The database's clock, as for a row in it: `core/` reads none of its own (scope 3.3).
+        (now,) = self._conn.execute("SELECT datetime('now')").fetchone()
+        self._held[key] = (text, str(now))
+
+    def _put(self, key: tuple[str, str, str], text: str) -> None:
+        if self.tape is not None and (given := self.stored_at(*key)) is not None:
+            self.tape.read(key, text, given)
 
     def fetch(
         self,
@@ -252,13 +403,24 @@ class SqliteCache:
         ]
 
     def close(self) -> None:
-        self._conn.close()
+        for conn in self._opened:
+            conn.close()
 
     def __enter__(self) -> SqliteCache:
         return self
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+
+def make_private(path: Path) -> None:
+    """Make an empty file at `path` that only its owner may read, where there is none.
+
+    What was asked for says where somebody runs, and when. On Windows the mode does nothing.
+    """
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with suppress(FileExistsError):
+        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
 
 
 class RoutedCache:
@@ -299,6 +461,10 @@ class RoutedCache:
     def put(self, tool: str, args_hash: str, day: str, value: Any) -> None:
         self._to(tool).put(tool, args_hash, day, value)
 
+    def hold(self, tool: str, args_hash: str, day: str, value: Any) -> None:
+        room = self._to(tool)
+        getattr(room, "hold", room.put)(tool, args_hash, day, value)
+
 
 def fetch(
     cache: Cache,
@@ -308,6 +474,7 @@ def fetch(
     producer: Callable[[], Any],
     *,
     fresh: bool = False,
+    kept: bool = True,
 ) -> Any:
     """Return a cached value, calling `producer()` only on a miss.
 
@@ -327,6 +494,9 @@ def fetch(
     whose key cannot tell a good recording from a bad one. Offline it changes nothing, since
     a recording is then the only answer there is.
 
+    `kept=False` is for a source that gives no terms to keep its answers under: one is held for
+    the run and never reaches the disk, and offline there is none.
+
     An answer too old to be believed is still the last one there is when nobody will give
     another: it is used, and the call is logged with when it was given, for the sheet to say.
     """
@@ -339,13 +509,13 @@ def fetch(
     if tape is not None and tape.following:
         as_of = tape.then(whole)
         try:
-            kept = cache.get(tool, key, day_str)
+            again = _held_or_said(cache, whole, kept)
         except CacheMiss as miss:
             tape.lacks(miss)
             raise
         _record(cache, tool, key, started, cached=True, as_of=as_of, day=day_str)
-        return kept
-    hit = None if ask else cache.get(tool, key, day_str)
+        return again
+    hit = None if ask else _held_or_said(cache, whole, kept)
     if hit is not None:
         if tape is not None:
             tape.answered(whole)
@@ -370,11 +540,22 @@ def fetch(
             f"{tool} producer returned None; return a structured empty payload instead, "
             "or None will read as a cache miss on every later call"
         )
-    cache.put(tool, key, day_str, value)
+    (cache.put if kept else getattr(cache, "hold", cache.put))(tool, key, day_str, value)
     if tape is not None:
         tape.answered(whole)
     _record(cache, tool, key, started, cached=False)
     return value
+
+
+def _held_or_said(cache: Cache, whole: tuple[str, str, str], kept: bool) -> Any | None:
+    """`cache.get`, whose miss says so where the answer is one that is never kept."""
+    try:
+        return cache.get(*whole)
+    except CacheMiss as miss:
+        if kept:
+            raise
+        why = f"offline, and nothing is held from {miss.tool}: {NEVER_KEPT}"
+        raise CacheMiss(*whole, why=why, never_kept=True) from miss
 
 
 def _aged(cache: Cache, tool: str, key: str, day: str) -> tuple[Any, str] | None:
@@ -487,7 +668,9 @@ def answer(
     return fetch(cache, tool, args, day, produce)
 
 
-def peek(cache: Cache, tool: str, args: Any, day: date | str) -> Any | None:
+def peek(
+    cache: Cache, tool: str, args: Any, day: date | str, *, any_age: bool = True
+) -> Any | None:
     """A recorded value, or `None`. Never the network, and never `CacheMiss`.
 
     For a source that cannot be asked because its key is not set (M17). It may still hold a
@@ -499,14 +682,16 @@ def peek(cache: Cache, tool: str, args: Any, day: date | str) -> Any | None:
     Offline or not, a miss is `None` rather than `CacheMiss`: the caller never meant to
     fetch, so "not in the cassette" would misstate why nothing came back.
 
-    Whatever its age: the source cannot be asked, or has been paid for its answer already
-    (a model's reading carries the day it was read), so an old answer is the one there is.
+    Whatever its age: a model has been paid for its answer already, and the reading carries the
+    day it was read. Not so for a feed or a sensor whose key is not set (`any_age=False`): what it
+    said to somebody with the key three weeks ago is no answer about today, and nothing on the
+    sheet would say how old it was.
     """
     key = args_hash(args)
     day_str = day.isoformat() if isinstance(day, date) else str(day)
     started = time.perf_counter()
     try:
-        hit = getattr(cache, "kept", cache.get)(tool, key, day_str)
+        hit = (getattr(cache, "kept", cache.get) if any_age else cache.get)(tool, key, day_str)
     except CacheMiss:
         return None
     if hit is not None:

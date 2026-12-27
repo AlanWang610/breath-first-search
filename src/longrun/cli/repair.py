@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 import typer
 
 from longrun.agent.loop import CHECKS_BUT_WITH_0, MAX_ROUNDS
-from longrun.core.data.cache import CacheMiss, offline_from_env
+from longrun.core.data.cache import CACHE_HELP, CacheMiss, offline_from_env
 from longrun.core.export.formats import export_plan
 from longrun.core.export.sheet_md import render_markdown
 from longrun.core.models.plan import Plan, SnapshotPins
@@ -137,9 +137,7 @@ def repair(
     ),
     out: Path | None = typer.Option(None, "--out", help="Directory for outputs."),
     offline: bool = typer.Option(False, "--offline", help="Fail on a cache miss."),
-    cache_path: Path | None = typer.Option(
-        None, "--cache", help="Cache/cassette file. Overrides LONGRUN_CACHE_DIR."
-    ),
+    cache_path: Path | None = typer.Option(None, "--cache", help=CACHE_HELP),
     remote_rasters: bool = typer.Option(
         False, "--remote-rasters", help="Read 3DEP and canopy over the network."
     ),

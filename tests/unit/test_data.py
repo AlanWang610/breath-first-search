@@ -198,9 +198,15 @@ def test_offline_defaults_to_off_when_unset() -> None:
     assert offline_from_env({}) is False
 
 
-def test_cache_is_in_memory_when_no_directory_is_configured() -> None:
-    """The default must not create files anywhere (scope 4.4)."""
-    assert cache_path_from_env({}) == ":memory:"
+def test_the_cache_is_beside_the_profile_unless_told_otherwise() -> None:
+    """With nothing set, a second plan asks nobody again (scope 4.4, ADR 0145)."""
+    from longrun.core.data import cache
+
+    assert cache_path_from_env({}) == cache.USER_CACHE_DIR / "cache.sqlite"
+    assert cache_path_from_env({"LONGRUN_CACHE_DIR": " "}) == cache.USER_CACHE_DIR / "cache.sqlite"
+    assert cache_path_from_env({"LONGRUN_CACHE_DIR": "none"}) == ":memory:"
+    assert cache.cache_file(Path("none")) == ":memory:"
+    assert cache.cache_file(Path("mine.sqlite")) == Path("mine.sqlite")
 
 
 def test_cache_directory_is_honoured_when_set(tmp_path: Path) -> None:

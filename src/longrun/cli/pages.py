@@ -115,8 +115,9 @@ def _search(targets: list[Target]) -> list[Discovery]:
     """Search each target, through the user's cache, on a budget of its own."""
     from longrun.agent.discovery import cached_discover, search_agent
     from longrun.agent.model import settings_from_env
-    from longrun.core.data.cache import SqliteCache, cache_path_from_env, offline_from_env
+    from longrun.core.data.cache import offline_from_env
     from longrun.core.models.context import Budget
+    from longrun.runtime import runners_cache
 
     if offline_from_env():
         typer.echo("error: discovery searches the web; it does not run offline", err=True)
@@ -129,7 +130,7 @@ def _search(targets: list[Target]) -> list[Discovery]:
     agent = search_agent(settings)
     budget = Budget(model_calls_max=len(targets))
     out: list[Discovery] = []
-    with SqliteCache(cache_path_from_env()) as cache:
+    with runners_cache() as cache:
         for target in targets:
             found = cached_discover(
                 target, agent, budget, cache, model=settings.name, today=date.today()

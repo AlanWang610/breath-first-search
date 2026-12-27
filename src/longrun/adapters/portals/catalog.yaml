@@ -460,6 +460,7 @@ adopted:
   # Oklahoma DOT's state highway closures; its WZDx feed is keyed. A handful of points, edited as roads close and reopen, with no dates: a
   # record is in force while its status says so, and a reopened road stays with status OPEN.
   # The sibling line layer (`Road_ClosuresLine`) still holds the storm of November 2015.
+  # Read live only: nothing says under what terms an answer could be kept (ADR 0145).
   - name: portal.arcgis.oklahoma-highway-closures
     jurisdiction: tiger:state:40
     kind: closures
@@ -483,6 +484,7 @@ adopted:
       at: "https://www.arcgis.com/sharing/rest/content/items/ff96fc208cbc40afbe696435c53df011?f=json"
       read_on: 2026-12-25
     licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/ff96fc208cbc40afbe696435c53df011?f=json"}
+    kept: false
     survey: {read_on: 2026-12-24, rows: 4, updated: 2026-12-22, max_staleness_days: 90}
 
   # Kansas City, Kansas: the Unified Government's closures (2026-12-25), the lines behind its

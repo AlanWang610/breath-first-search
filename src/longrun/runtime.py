@@ -23,7 +23,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.data.cache import SqliteCache, cache_path_from_env
+from longrun.core.data.cache import SqliteCache, cache_file, cache_path_from_env
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore, LayerNotFound
 from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, DSN_ENV_VAR, dsn_from_env
 from longrun.core.data.rasters import MOSTLY_HELD, StagedTerrain, staged_terrain
@@ -89,14 +89,11 @@ def open_context(
     context again, so a refresh keeps the crew's driving times the plan was made with.
     """
     standing = load_standing() if standing is None else standing
-    # Precedence: an explicit path, then LONGRUN_CACHE_DIR, then in-memory. A golden route
-    # pins its cassette in the route directory and passes it here, because the autouse
-    # fixture that clears LONGRUN_* would otherwise leave the env var with nothing in it and
-    # every forecast key would miss.
-    store = cache_path or cache_path_from_env()
+    # Precedence: an explicit path, then LONGRUN_CACHE_DIR, then the runner's own directory. A
+    # golden route pins its cassette in the route directory and passes it here.
     budget = budget or Budget(latency_budget_s=latency_budget_s)
     with (
-        _cache_for(store, offline, cache) as cache,
+        _cache_for(cache_path, offline, root, cache) as cache,
         _layers_for(route, root, snapshot, offline, budget, cache) as (layers, timetable),
     ):
         # Scope 6.4: every source in the manifest carries a vintage. The store is what the
@@ -127,6 +124,8 @@ def open_context(
         dated = is_dated(cache, root, offline)
         if hasattr(cache, "own"):
             cache.own = offline and dated
+        if hasattr(cache, "tell"):
+            cache.tell(budget.note)
         ctx = ScorerContext(
             layers=layers,
             rasters=FileRasterStore(
@@ -169,7 +168,7 @@ def open_context(
 def is_dated(cache: Any, root: Path, offline: bool) -> bool:
     """Whether a plan is made today: any but the replay of a recording. Offline it is then made from
     what a runner's own cache was told, and says so."""
-    return not is_replay(root, offline) or _is_own_cache(cache)
+    return not is_replay(root, offline) or is_own_cache(cache)
 
 
 def runners_cache(
@@ -180,21 +179,24 @@ def runners_cache(
     A name is looked up before there is a plan, and said "not in the cassette" to somebody who
     has none. `root` is where the layers are: only frozen ones make a cache a recording.
     """
-    cache = SqliteCache(path or cache_path_from_env(), offline=offline)
+    cache = SqliteCache(cache_file(path), offline=offline)
     cache.own = offline and is_dated(cache, root, offline)
+    if not offline and is_own_cache(cache):
+        cache.forget_old()
     return cache
 
 
-def _is_own_cache(cache: Cache) -> bool:
+def is_own_cache(cache: Cache) -> bool:
     """Whether this is the runner's own cache and not a recording somebody named.
 
     A plan made offline from the first is made today, from what was heard before. One made from a
     recording is a replay, and has no today.
     """
-    path = getattr(cache, "path", None)
-    own = cache_path_from_env()
+    path, own = getattr(cache, "path", None), cache_path_from_env()
+    if path is None or not isinstance(own, Path):
+        return False
     # One file has many spellings: `~`, a link, `x/../x`.
-    return path is not None and own != ":memory:" and Path(path).resolve() == Path(own).resolve()
+    return bool(Path(path).resolve() == own.resolve())
 
 
 #: Set `LONGRUN_POSTGIS_DSN` to this to plan without a database at all.
@@ -449,13 +451,13 @@ def plan_extractor(*, search: bool = False, budget: Budget | None = None) -> Any
 
 @contextmanager
 def _cache_for(
-    store: Path | str, offline: bool, existing: SqliteCache | None
+    named: Path | None, offline: bool, root: Path, existing: SqliteCache | None
 ) -> Iterator[SqliteCache]:
     """Own a cache, or borrow one. A borrowed cache outlives this context."""
     if existing is not None:
         yield existing
         return
-    with SqliteCache(store, offline=offline) as opened:
+    with runners_cache(named, offline=offline, root=root) as opened:
         yield opened
 
 

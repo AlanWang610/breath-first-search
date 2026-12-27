@@ -19,7 +19,7 @@ import typer
 
 from longrun.agent.loop import CHECKS_TOO, MAX_ROUNDS
 from longrun.cli.repair import avoid_areas, load_snapshot, write_outputs
-from longrun.core.data.cache import CacheMiss, offline_from_env
+from longrun.core.data.cache import CACHE_HELP, CacheMiss, offline_from_env
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.preferences.remarks import profile_in_use
 from longrun.core.preferences.standing import standing_for
@@ -129,7 +129,7 @@ def plan(
     snapshot_path: Path | None = typer.Option(None, "--snapshot", help="Data-snapshot pins."),
     out: Path | None = typer.Option(None, "--out", help="Directory for outputs."),
     offline: bool = typer.Option(False, "--offline", help="Fail on a cache miss."),
-    cache_path: Path | None = typer.Option(None, "--cache", help="Cache/cassette file."),
+    cache_path: Path | None = typer.Option(None, "--cache", help=CACHE_HELP),
     remote_rasters: bool = typer.Option(
         False, "--remote-rasters", help="Read 3DEP and canopy over the network."
     ),

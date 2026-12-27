@@ -125,7 +125,7 @@ def route_purpleair(route: Route, ctx: ScorerContext, day: date) -> PurpleAir:
     args = sensors_args(route)
     key = os.environ.get(KEY_ENV_VAR, "").strip()
     if not key:
-        held = peek(ctx.cache, "purpleair.sensors", args, day)
+        held = peek(ctx.cache, "purpleair.sensors", args, day, any_age=False)
         if held is None:
             return PurpleAir(
                 reason=f"{KEY_ENV_VAR} is not set (https://develop.purpleair.com); {HOW_TO_SET}"

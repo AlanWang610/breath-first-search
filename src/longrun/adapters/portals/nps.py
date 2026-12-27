@@ -107,7 +107,7 @@ def per_park(
         if key is None:
             # Peek before refusing (M17): NPS data is US public domain, so a recorded payload
             # may be committed, and a cassette CI could never replay is no cassette at all.
-            recorded = peek(ctx.cache, tool, args, day)
+            recorded = peek(ctx.cache, tool, args, day, any_age=False)
             if recorded is None:
                 return AdapterResult(reason=NPS.missing_reason(), source_url=url, key_missing=True)
             payloads.append(recorded)

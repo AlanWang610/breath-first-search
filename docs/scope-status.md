@@ -57,9 +57,12 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
 | `LONGRUN_PURPLEAIR_API_KEY` | a second reading of the air | https://develop.purpleair.com |
 | `LONGRUN_IDOT_API_KEY`, `LONGRUN_SOCRATA_APP_TOKEN` | Illinois, where no region is built; and a higher limit on city portals. Neither is needed today | `.env.example` |
 | The FCC's current coverage files | phone coverage is of May 2021 until then (7.7) | a browser download, `deploy/README.md` |
-| Michigan, New Mexico and Oklahoma | their closure sources publish no terms of use. They are read live only and nothing is stored: is that enough? | a decision |
+| Michigan, New Mexico and Oklahoma | their closure sources publish no terms of use. They are read live, held for the run and written to no cache, so a plan that used one cannot be made again offline (ADR 0145): is that enough? | a decision |
 | Load a course on a watch | FIT and TCX are read back by a library here and by no watch | `longrun export --fit` |
 | Run one, and say how it went | paces, carry and remarks are tested on made-up runs | `longrun feedback` |
+
+A key is given in the environment: `uv run --env-file .env longrun ...`, `UV_ENV_FILE` or an `export`, and the `env`
+block of an MCP client. No `.env` is read otherwise (`.env.example`, ADR 0145).
 
 **What to renew, and when.** `longrun region-status` says it with an exit code of 1 when something is past its
 date; `longrun build-region NAME --refresh SOURCE` renews it.
@@ -137,7 +140,7 @@ Respected: no navigation, lodging, training plan, sharing, watch app or push to 
 | 4.4 Rasters as COGs, windowed | met | terrain and canopy staged for the six regions (ADR 0089). LIVE: every plan has heights and check 4 passes in all twelve |
 | 4.4 Region build as idempotent steps with a manifest | met | `build-region` from a bare polygon, run to the end on Columbia, Missouri |
 | 4.4 Plans as jobs with progress | met | API: two jobs at once, events as they went. Changes to one plan take turns: `test_api_turns.py` |
-| 4.4 Results cached by tool, arguments and date | met | a second run answers from SQLite. An answer about today or later is asked again after 3 hours |
+| 4.4 Results cached by tool, arguments and date | met | in `~/.longrun/cache`, with nothing to set (until 27 December only where a cache was named): the same 5 km plan in Kansas City made 39 calls and then none, two MCP calls 41 and none. An answer about today or later is asked again after 3 hours, and one is dropped after 30 days. `--cache` or `LONGRUN_CACHE_DIR` names another place, or `none`. A file that is locked, damaged or full costs the calls and not the plan (ADR 0145, `test_default_cache.py`) |
 | 4.4 The scratchpad and manifest are the stored plan | met | `plan.json`, which `refresh`, `diff`, `edit` and `export` read |
 
 ## 5. Data stores
@@ -156,7 +159,7 @@ refresh the scope sets.
 | GTFS, weekly | met | the Ozarks have none to load. Every feed of the Mobility Database whose box meets a region was looked at on 25 December; each spec lists the active ones with a stop in its box that it leaves out, and why (ADR 0122). Two calendars begin in January, see above. person: AC Transit and the 511.org feeds |
 | DEM, canopy | met | staged by region (ADR 0089); LIVE: gain on every sheet, canopy checked |
 | Sky view factor tiles | changed | ADR 0005; kept as skylines per point |
-| Weather, air, closures cache | met | forecasts, AirNow and closures in SF's manifest: 173 calls. The same command with `--offline` makes the same plan from its cache with no request, also where the first ran out of time (30 and 48 km in San Francisco), and says first how old its answers are; or it fails and names the answer that is missing or was renewed since, or the map layer that was loaded again. A plan that failed online fails offline in the same words (ADR 0116) |
+| Weather, air, closures cache | met | forecasts, AirNow and closures in SF's manifest: 173 calls. The same command with `--offline` makes the same plan from its cache with no request, whether or not a cache was named (ADR 0145), also where the first ran out of time (30 and 48 km in San Francisco), and says first how old its answers are; or it fails and names the answer that is missing or was renewed since, or the map layer that was loaded again. A plan that failed online fails offline in the same words (ADR 0116) |
 | Profile, notes, curves, roads, habits | met | EDIT and HIST |
 | Strava heatmap | changed | Strava is out |
 
@@ -191,7 +194,7 @@ refresh the scope sets.
 | 6.4 Arrive-by, earliest start, total budget | met | a 20 minute budget and a late earliest start on a 10:00 run: two hard flags, and check 9 fails. A misspelled one is refused by the command, a request file, the API and MCP (ADR 0138) |
 | 6.4 Via points, avoided ways and areas | met | SF, FIX, EDIT. A name that no street on the map has, with a letter or two wrong in one word, is read as the one street near the run it can be. Any other is a warning with the nearest names (ADR 0117). A line the runner brought is taken off both by `repair`, before its flags; one that still runs along such a street or through a drawn area fails check 13 and says where, how far and why (ADR 0134, `test_avoid_in_repair.py`). It is taken by a point it misses in the same way: the stretch nearest it is replaced, and check 11 says why where it cannot be (ADR 0140, `test_via_in_repair.py`) |
 | 6.4 Locks and pins | met | FIX, EDIT. Where a lock and a via point cannot both be kept the lock is, and a warning says how far off the point is (ADR 0118) |
-| 6.4 About 3 minutes, caps on calls and tiles | met | caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090). A day past the forecast is not asked for, and a call is kept back for the turns: 28, 48 and 94 km loops dated in March and July took 41, 84 and 81 calls where each had used all 200 and had no turns (ADR 0114). Plans of 80 to 100 km try 4 to 13 stretches in that time, where they tried 2 to 9 (ADR 0125, ADR 0129). `--minutes`, on every surface, gives one plan 1 to 10 minutes and the calls to match, 200 for each 3 (ADR 0131) |
+| 6.4 About 3 minutes, caps on calls and tiles | met | what was asked in the last hours is not asked again and costs none of them (4.4). Caps are in the manifest (200 calls, 10 tiles, 180 s), and 18 runs of 20 to 100 km kept to them (ADR 0090). A day past the forecast is not asked for, and a call is kept back for the turns: 28, 48 and 94 km loops dated in March and July took 41, 84 and 81 calls where each had used all 200 and had no turns (ADR 0114). Plans of 80 to 100 km try 4 to 13 stretches in that time, where they tried 2 to 9 (ADR 0125, ADR 0129). `--minutes`, on every surface, gives one plan 1 to 10 minutes and the calls to match, 200 for each 3 (ADR 0131) |
 | 6.4 The ray-cast coarsens before time runs out | met | `test_raycast.py`. No run of 20 to 100 km needed it: shade took 11 to 37 s (ADR 0090). An 80 km plan given 26 s and 16 s cast at reduced and minimal resolution, and the sheet said so (ADR 0125) |
 | 6.4 Snapshot pins | met | SF's manifest: OSM date, feed versions, graph. Adapters: each one asked, by a hash of its code or its catalogue row (nothing wrote them until 26 December) |
 | 6.4 No route names the pair that failed | met | Boston to a harbour island: names the two points and why. No route goes by ferry (ADR 0130) |

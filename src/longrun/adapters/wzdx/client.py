@@ -216,7 +216,7 @@ def replay_or_refuse(
     from longrun.core.data.cache import peek
 
     try:
-        payload = peek(ctx.cache, f"adapter.{adapter}", wzdx_args(adapter, day), day)
+        payload = peek(ctx.cache, f"adapter.{adapter}", wzdx_args(adapter, day), day, any_age=False)
     except Exception as exc:  # noqa: BLE001 - an unreadable cassette is a reason
         return AdapterResult(reason=describe(exc), source_url=url)
     if payload is None:
