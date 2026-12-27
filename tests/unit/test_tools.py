@@ -987,6 +987,33 @@ def test_the_refusal_names_the_argument_that_was_meant(
     assert right is None or f"did you mean {right}?" in said
 
 
+def test_an_argument_left_empty_is_not_given(tmp_path: Path) -> None:
+    """A client that fills in every argument sends null, "" and 0 for "not given"."""
+    import asyncio
+
+    from longrun.tools.server import build_server
+
+    gpx = "tests/golden/routes/synthetic-hazards/route.gpx"
+    server = build_server()
+    given = {"path": gpx, "interval": None, "date": None, "start": None}
+    assert not asyncio.run(server.call_tool("distance_markers", given)).is_error
+
+    nothing = str(tmp_path / "none.json")
+    empty = {"plan_path": nothing, "place": "", "points": [], "mine": False}
+    lock = {"operation": "lock", "start_m": 0, "end_m": 900}
+    edit = {tool.name: tool.fn for tool in server._tool_manager.list_tools()}["edit_plan"]
+    refresh = {"operation": "refresh", "date": "2026-12-28", "start_m": 0}
+    for asked in (empty | lock, empty | refresh):
+        with pytest.raises(FileNotFoundError):  # Past the arguments, and on to the plan.
+            edit(**asked)
+    assert "lock does not use `date`" in edit(**empty, **lock, date="2026-12-28")["reason"]
+
+
+def test_a_refusal_says_why_where_a_tool_did_not_expect_it() -> None:
+    gpx = "tests/golden/routes/synthetic-hazards/route.gpx"
+    assert "does not match format" in _called("distance_markers", path=gpx, date="")
+
+
 def test_a_chat_client_reads_the_refusal(tmp_path: Path) -> None:
     """Over the protocol: an error the model is shown, and no plan."""
     import asyncio

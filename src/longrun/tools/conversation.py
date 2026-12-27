@@ -131,14 +131,15 @@ def register(server: Any, settings: ToolSettings) -> None:
         given = {
             "start_m": start_m,
             "end_m": end_m,
-            "points": points or None,
+            "points": points,
             "place": place,
             "date": date,
             "start_time": start_time,
-            "mine": mine or None,
+            "mine": mine,
         }
         if (reads := READS.get(operation)) is not None:
-            unread = [name for name in given if given[name] is not None and name not in reads]
+            # Empty or zero is how a client that fills in every argument says "not given".
+            unread = [name for name in given if given[name] and name not in reads]
             if unread:
                 return unavailable("edit_plan", "; ".join(_unread(operation, n) for n in unread))
         said: list[str] = []

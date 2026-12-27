@@ -94,7 +94,7 @@ def build_server(settings: ToolSettings | None = None, modules: Sequence[Any] | 
     it - the same argument `repair` makes about the adapter registry.
     """
     from mcp.server.mcpserver import MCPServer
-    from mcp.server.mcpserver.exceptions import ToolError
+    from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 
     from longrun import __version__
 
@@ -113,7 +113,16 @@ def build_server(settings: ToolSettings | None = None, modules: Sequence[Any] | 
                 known = tool.parameters.get("properties", {})
                 if refusal := unknown_arguments(name, arguments, known):
                     raise ToolError(refusal)
-            return await super().call_tool(name, arguments, context)
+            # A client that fills in every argument sends null for "not given".
+            given = {key: value for key, value in arguments.items() if value is not None}
+            try:
+                return await super().call_tool(name, given, context)
+            except UnexpectedToolError as exc:
+                # `mcp` keeps the reason to itself. Ours are written for the runner to read: a
+                # profile that could not be read, a day that is none.
+                if isinstance(exc.__cause__, ValueError | OSError):
+                    raise ToolError(f"{exc}: {exc.__cause__}") from exc
+                raise
 
     settings = settings or ToolSettings.from_env()
     server = Server(

@@ -55,6 +55,14 @@ def test_a_missed_limit_is_worse_than_heat_and_heat_than_the_dark() -> None:
     )
 
 
+def test_a_start_that_is_late_by_seconds_is_late() -> None:
+    """The sheet's table says so of it, and it was chosen as one that keeps the limits."""
+    limits = TimeConstraints(arrive_by=DAY.replace(hour=10, minute=59, second=45))
+    choice = _pick([_row("07:00", peak_wbgt_c=30.0), _row("08:00", peak_wbgt_c=18.0)], limits)
+    assert choice.start.hour == 7
+    assert "no start" not in choice.reason
+
+
 def test_when_no_start_meets_the_limits_it_says_so() -> None:
     choice = _pick([_row("08:00"), _row("09:00")], TimeConstraints(arrive_by=DAY.replace(hour=10)))
     assert choice.start.hour == 8

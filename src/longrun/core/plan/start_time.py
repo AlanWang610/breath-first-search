@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, time, timedelta
+from math import ceil
 from typing import Any
 
 from longrun.core.data.timetable import HORIZON_MIN
@@ -176,7 +177,8 @@ def _key(
     sunlit = float(row.get("sunlit_fraction") or 0.0)
     sun = round(-_sun_sign(row, profile) * sunlit, 2)
     return (
-        round(late),
+        # Up, as check 9 and the table count it: late by seconds is late.
+        ceil(late),
         1.0 if heat > WBGT_HARD_C else 0.0,
         # Half a degree and five minutes are the resolution of the inputs, not of the sort.
         round(max(0.0, heat - WBGT_SOFT_C) * 2) / 2,
