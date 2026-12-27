@@ -53,7 +53,8 @@ this has the rows it had.
 sweep's, which looks at the starts in its table and, to the minute, at the one that arrives as it opens and the one that
 is through before it shuts, each judged like the rest. Whether the runner may take it is asked where the request is known
 (`core/plan/opening.py`): a start outside the window, past a limit or out in a weather warning is said to be that, and not
-offered. One in dangerous heat is offered only with those words. No start is moved that the runner named.
+offered. One in dangerous heat is offered only with those words, and one past the hours of the table with the words
+that its heat was not looked at. No start is moved that the runner named.
 
 **The hours on a flag are for saying when it opens, and not for softening it.** A weather warning kept from an earlier pass
 is hard or soft by the hours it holds; a closure kept from one stays what it was (ADR 0092), hours or not.

@@ -112,7 +112,7 @@ def choose_start(
         reason += ", clear of the weather warning that other starts would be out in"
     if _dry_steps(best) < _dry_steps(thirstier := settle(dry=False)[1]):
         reason += (
-            f", and {_over(best)} past the longest safe stretch without water, where a start at "
+            f", and {_over(best)} in all past the safe time between water, where a start at "
             f"{thirstier['start']} has {_over(thirstier)}"
         )
     if any(map(_meets_shut, every)):

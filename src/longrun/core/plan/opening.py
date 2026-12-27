@@ -120,15 +120,17 @@ def _advice(
         each = [f"one at {_clock(at, etas[0])} {refused[at]}" for at, _ in starts]
         return f"No start you can take {open_then}: {', and '.join(each)}."
     hot = {at: _in_hard_heat(at, swept) for at, _ in allowed}
-    at, meets = min(allowed, key=lambda s: (hot[s[0]], bool(s[1]), abs(s[0] - etas[0])))
+    at, meets = min(allowed, key=lambda s: (bool(hot[s[0]]), bool(s[1]), abs(s[0] - etas[0])))
     but = ", but is in dangerous heat" if hot[at] else ""
+    unread = " Its heat was not looked at." if hot[at] is None else ""
     if meets:
         but += f"{' and' if but else ', but'} meets this: {meets}"
-    return f"A start at {_clock(at, etas[0])} {open_then}{but}."
+    return f"A start at {_clock(at, etas[0])} {open_then}{but}.{unread}"
 
 
-def _in_hard_heat(at: datetime, swept: Mapping[str, Mapping[str, Any]]) -> bool:
-    """Whether the start of the table nearest to this one is. They are half an hour apart."""
+def _in_hard_heat(at: datetime, swept: Mapping[str, Mapping[str, Any]]) -> bool | None:
+    """Whether the start of the table nearest to this one is, which are half an hour apart. `None`
+    where the table does not reach it, though it has the heat of the starts it has."""
 
     def apart(row: Mapping[str, Any]) -> int:
         hour, _, minute = str(row["start"]).partition(":")
@@ -137,7 +139,9 @@ def _in_hard_heat(at: datetime, swept: Mapping[str, Mapping[str, Any]]) -> bool:
 
     rows = [row for name, row in swept.items() if name.startswith(CANDIDATE_PREFIX)]
     near = min(rows, key=apart, default=None)
-    return near is not None and apart(near) <= STEP_MINUTES and in_hard_heat(near)
+    if near is None or all(row.get("peak_wbgt_c") is None for row in rows):
+        return False
+    return in_hard_heat(near) if apart(near) <= STEP_MINUTES else None
 
 
 def _refused(

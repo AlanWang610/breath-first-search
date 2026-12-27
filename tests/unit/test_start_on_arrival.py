@@ -320,7 +320,7 @@ def test_the_reason_says_when_water_settled_it() -> None:
     said = _pick([_row("07:00", dry_past_limit_min=186.0), _row("08:00", dry_past_limit_min=36.0)])
     assert said.start.hour == 8
     assert (
-        "36 min past the longest safe stretch without water, where a start at 07:00 has 186 min"
+        "36 min in all past the safe time between water, where a start at 07:00 has 186 min"
         in said.reason
     )
 
@@ -411,6 +411,8 @@ def test_a_start_in_dangerous_heat_is_offered_with_those_words() -> None:
     request = PlanRequest(mode="repair", date=now.date())
     [said] = when_open(_gate_and_sweep(*rows), [now, now + timedelta(hours=1)], request)
     assert said.endswith("A start at 07:58 finds it open, but is in dangerous heat.")
+    [said] = when_open(_gate_and_sweep(rows[0]), [now, now + timedelta(hours=1)], request)
+    assert said.endswith("A start at 07:58 finds it open. Its heat was not looked at.")
 
 
 def test_a_flag_kept_from_another_start_is_given_no_advice() -> None:
