@@ -27,9 +27,10 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
 
 from longrun.core.models.measurement import FlagKind, ScorerResult
-from longrun.core.scorers.kept import READING, renewed, scored, went_silent
+from longrun.core.scorers.kept import READING, names_of, renewed, scored, went_silent
 
 if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.models.coverage import CoverageEntry
     from longrun.core.models.geometry import Route, Segment
 
 #: The scorers that read the hour or the sun at every step of a line, and what they read. Each
@@ -41,6 +42,13 @@ ALL_ALONG: dict[str, str] = {
     "air_quality": "us_aqi",
     "sun_exposure": "shaded_fraction",
 }
+
+#: Scorers that raise no flag and that no line or start is chosen by, so one they are silent on
+#: looks no better for it (ADR 0090, addendum of 2026-12-27). The temperature has a say in a draw
+#: that a remark about sun settles, and is averaged there over the ground that has one. Not
+#: `services_along`, whose city lists are what the water is judged by, nor the sweep, which the
+#: start is chosen by.
+MEASURED_ONLY = frozenset({"air_quality", "microclimate", "crew_points"})
 
 #: Metres of a line that may be read no further than another's: rounding, and not a segment.
 AS_FAR_M = 1.0
@@ -68,6 +76,49 @@ def unanswered(standing: Line, other: Line) -> list[str]:
         for was in standing.results
         if _quieter(was, standing, theirs.get(was.name), other, shared)
     ]
+
+
+def hiding(standing: Line, other: Line) -> list[str]:
+    """Those of `unanswered` whose silence could hide something, so that the other line or start
+    may look better than it is."""
+    return [name for name in unanswered(standing, other) if name not in MEASURED_ONLY]
+
+
+def silent_sources(standing: Line, other: Line, names: Collection[str]) -> list[str]:
+    """Who gave the other line nothing for these scorers, for a reader: `airnow (aqi forecast)`.
+
+    A scorer has several sources, and one that is silent does not make it silent. Its own name
+    where none of them gave it anything, with why, or where it did not run.
+    """
+    theirs = {result.name: result for result in other.results}
+    out: list[str] = []
+    for was in standing.results:
+        if was.name not in names:
+            continue
+        now = theirs.get(was.name)
+        gone = [] if now is None else _gone(was, now)
+        for entry in gone:
+            [who], what = names_of([entry], was), entry.kind.replace("_", " ")
+            out.append(who if who in (entry.kind, what) else f"{who} ({what})")
+        if not gone:
+            why = "" if now is None else _why_not(was, now)
+            out.append(f"{was.name} ({why})" if why else was.name)
+    return list(dict.fromkeys(out))
+
+
+def _gone(was: ScorerResult, now: ScorerResult) -> list[CoverageEntry]:
+    """What answered for the one and not for the other, or says of itself that it stopped short."""
+    if gone := went_silent(was.model_copy(update={"unrenewed": []}), now) or now.unrenewed:
+        return list(gone)
+    before = {(e.source, e.subject) for e in was.coverage if not e.checked}
+    return [e for e in now.coverage if not e.checked and (e.source, e.subject) not in before]
+
+
+def _why_not(was: ScorerResult, now: ScorerResult) -> str:
+    """Why a result was kept from the standing line, in its sources' words, less what they said
+    of that line too: a key nobody has is no news."""
+    old = {part for e in was.coverage if not e.checked for part in (e.reason or "").split("; ")}
+    return "; ".join(part for part in (now.not_renewed or "").split("; ") if part not in old)
 
 
 def _quieter(
@@ -248,4 +299,4 @@ def _read(result: ScorerResult) -> set[str]:
     }
 
 
-__all__ = ["ALL_ALONG", "Line", "unanswered"]
+__all__ = ["ALL_ALONG", "MEASURED_ONLY", "Line", "hiding", "silent_sources", "unanswered"]
