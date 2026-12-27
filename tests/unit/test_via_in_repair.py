@@ -25,7 +25,7 @@ from longrun.core.models.measurement import Flag, FlagKind, Tier
 from longrun.core.models.plan import Plan
 from longrun.core.models.request import LockedRange
 from longrun.core.models.verification import CheckResult, VerifyReport
-from longrun.core.plan.by_point import Danger, beside, came, dangers
+from longrun.core.plan.by_point import Danger, beside, came, dangers, left_of
 from longrun.core.routing.base import NoRouteError
 from longrun.core.verify.checks import check_11_passes_through
 
@@ -194,12 +194,35 @@ def test_a_danger_is_known_by_its_place_and_its_length() -> None:
 
     old = of((1_000, 1_200))
     assert came(of((1_000, 1_100), (1_100, 1_230)), old) == [], "the same road cut elsewhere"
+    road = of((1_000, 1_240), (1_240, 1_400))
+    assert came(of((1_000, 1_150), (1_150, 1_400)), road) == [], "and in other pieces"
     assert came(of((5_000, 5_000)), of((5_010, 5_010))) == [], "the same crossing"
     assert len(came(of((1_000, 1_900)), old)) == 1, "the same road, and far more of it"
     assert len(came(of((5_000, 5_200)), old)) == 1
     assert len(came(of((1_000, 1_200), code="closed"), old)) == 1
     whole = of((0, 0))
     assert came(whole, whole) == [] and len(came(whole, old)) == 1
+
+
+def test_a_danger_a_later_way_took_a_part_of_is_still_named() -> None:
+    """235 m came with the first point's way and 160 m of it stayed after the second's. Neither
+    note named it: it was shorter than what the first brought, and not new to the second."""
+    line = _route()
+
+    def of(*spans: tuple[float, float]) -> list[Danger]:
+        road = {"scorer": "segment_hostility", "segment_id": "s", "kind": FlagKind.HARD}
+        road |= {"tier": Tier.SAFETY, "severity": 1.0, "reason_code": "lts_4", "ground_m": spans}
+        made = _scored(line, [])
+        made.results[0].flags[:] = [Flag.model_validate(road)]
+        return dangers(line, made.results, made.segments)
+
+    brought = of((1_000, 1_235))
+    assert left_of(brought, of((1_075, 1_235))) == {"lts_4": 1}
+    assert left_of(brought, of((1_000, 1_030))) == {"lts_4": 1}, "its middle is gone, and it is not"
+    assert left_of(brought, of((3_000, 3_235))) == {}
+    assert left_of(of((1_000, 1_200), (5_000, 5_200)), of((1_000, 1_200))) == {"lts_4": 1}
+    both_ways = of((1_000, 1_200), (5_000, 5_200))
+    assert left_of(both_ways, both_ways) == {"lts_4": 1}, "one flag, as the sheet lists it"
 
 
 def test_a_line_made_longer_by_it_says_that_is_why(tmp_path: Path, scored: dict[str, Any]) -> None:

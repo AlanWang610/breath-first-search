@@ -89,6 +89,7 @@ from longrun.core.plan.by_point import (
     came,
     dangers,
     drawn_by,
+    left_of,
     misses,
     named,
     with_reasons,
@@ -632,8 +633,7 @@ def plan_route(
         ends = dangers(scored.route, scored.results, scored.segments)
         for span, by, more_m, new in search.brought:
             # A later way may have taken the line off one of them again.
-            left = [d for d in new if d not in came([d], ends)]
-            ctx.budget.note(_brought(span, by, more_m, Counter(d.code for d in left)))
+            ctx.budget.note(_brought(span, by, more_m, left_of(new, ends)))
     observations = _spot_check(pad, ctx, sites, manifest)
     pad.status = "complete"
     # Last, because only now is this the line the runner gets.

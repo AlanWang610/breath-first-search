@@ -9,9 +9,11 @@ router then draws the way there and back to the line, and everything outside it 
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from math import ceil
 from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import CacheMiss
@@ -115,8 +117,11 @@ def drawn_by(
     return [without_spurs(way, keep=[LatLon(lat=near.lat, lon=near.lon)])]
 
 
-#: The middle of a hard flag's ground this near another's is the same place, cut elsewhere.
+#: A spot this near ground with the same hard flag is on it, however the line is cut into segments.
 SAME_PLACE_M = 25.0
+
+#: How far apart the spots are that a hard flag's ground is known by.
+_SPOTS_M = 20.0
 
 
 @dataclass(frozen=True)
@@ -124,53 +129,85 @@ class Danger:
     """A hard flag and where it is, so that one that came is not hidden by one that went."""
 
     code: str
-    #: The ground it is about, and none for a flag about the run as a whole.
+    #: The ground it is about, a spot every `_SPOTS_M`. None for a flag about the run as a whole.
     ground: tuple[RoutePoint, ...] = ()
-    middle: RoutePoint | None = None
     length_m: float = 0.0
+    #: Which flag of its line. A road run both ways is two places and one flag.
+    flag: int = field(default=0, compare=False)
 
-    def meets(self, other: Danger) -> bool:
-        if self.code != other.code or self.middle is None or other.middle is None:
+    def off(self, others: Iterable[Danger]) -> list[RoutePoint]:
+        """The spots of it that are on none of the `others`."""
+        near = [other for other in others if self._reaches(other)]
+        return [
+            p
+            for p in self.ground
+            if all(off_line_m(other.ground, p.lat, p.lon) > SAME_PLACE_M for other in near)
+        ]
+
+    def _reaches(self, other: Danger) -> bool:
+        """Whether the two can meet at all, which most pairs of 100 km cannot."""
+        if self.code != other.code or not other.ground:
             return False
-        return any(
-            off_line_m(a.ground, b.middle.lat, b.middle.lon) <= SAME_PLACE_M
-            for a, b in ((self, other), (other, self))
-            if b.middle is not None
-        )
+        here, there = self.ground[0], other.ground[0]
+        apart_m = haversine_m(here.lat, here.lon, there.lat, there.lon)
+        return apart_m <= self.length_m + other.length_m + SAME_PLACE_M
 
 
 def dangers(
     route: Route, results: Iterable[ScorerResult], segments: Sequence[Segment]
 ) -> list[Danger]:
-    """Every hard flag of a line, one for each stretch it is about."""
+    """Every hard flag of a line, once for each stretch it is about."""
     extent = {s.id: ((s.cum_start_m, s.cum_end_m),) for s in segments}
+    points = route.points
+    along = [p.cum_dist_m for p in points]
+
+    def at(at_m: float) -> RoutePoint:
+        there = min(max(bisect_right(along, at_m), 1), len(points) - 1)
+        a, b = points[there - 1], points[there]
+        share = (at_m - a.cum_dist_m) / ((b.cum_dist_m - a.cum_dist_m) or 1.0)
+        where = {"lat": a.lat + (b.lat - a.lat) * share, "lon": a.lon + (b.lon - a.lon) * share}
+        return a.model_copy(update=where | {"cum_dist_m": at_m})
+
     out: list[Danger] = []
-    for flag in (f for r in results for f in r.flags if f.kind is FlagKind.HARD):
+    flags = [f for r in results for f in r.flags if f.kind is FlagKind.HARD]
+    for number, flag in enumerate(flags):
         spans = flag.ground_m or extent.get(flag.segment_id, ())
         for start_m, end_m in spans:
-            last_m = min(max(end_m, start_m + 2 * TOUCH_M), route.length_m)
-            first_m = max(0.0, min(start_m, last_m - 2 * TOUCH_M))
-            line, (a, middle, b) = with_points_at(route, first_m, (first_m + last_m) / 2, last_m)
-            ground = tuple(line.points[a : b + 1])
-            out.append(Danger(flag.reason_code, ground, line.points[middle], last_m - first_m))
+            first_m, last_m = max(start_m, 0.0), min(end_m, route.length_m)
+            length_m = max(last_m - first_m, 0.0)
+            parts = max(1, ceil(length_m / _SPOTS_M))
+            ground = tuple(at(first_m + length_m * i / parts) for i in range(parts + 1))
+            out.append(Danger(flag.reason_code, ground, length_m, number))
         if not spans:
-            out.append(Danger(flag.reason_code))
+            out.append(Danger(flag.reason_code, flag=number))
     return out
 
 
 def came(now: Sequence[Danger], had: Sequence[Danger]) -> list[Danger]:
-    """Those of `now` that are not in `had`: at a place that had none, or longer than what was
-    there."""
+    """Those of `now` that are not in `had`: all of it, or more than a little of it, on ground that
+    had none."""
     out = []
     for each in now:
-        if each.middle is None:
+        if not each.ground:
+            if all(other.ground or other.code != each.code for other in had):
+                out.append(each)
             continue
-        there = [other for other in had if each.meets(other)]
-        if not there or each.length_m > sum(other.length_m for other in there) + ALIKE_M:
+        off = len(each.off(had))
+        if off == len(each.ground) or each.length_m * off / len(each.ground) > ALIKE_M:
             out.append(each)
-    whole = Counter(d.code for d in now if d.middle is None)
-    whole -= Counter(d.code for d in had if d.middle is None)
-    return out + [Danger(code) for code in whole.elements()]
+    return out
+
+
+def left_of(brought: Sequence[Danger], now: Sequence[Danger]) -> Counter[str]:
+    """How many flags of `brought` are still on the line `now` is of, by code. One that a later way
+    took a part of is: neither way's note would have named it."""
+    whole = {d.code for d in now if not d.ground}
+    still = {
+        (d.flag, d.code)
+        for d in brought
+        if (len(d.off(now)) < len(d.ground) if d.ground else d.code in whole)
+    }
+    return Counter(code for _, code in still)
 
 
 def named(via: Sequence[LatLon], number: int) -> str:
@@ -203,6 +240,7 @@ __all__ = [
     "came",
     "dangers",
     "drawn_by",
+    "left_of",
     "misses",
     "named",
     "with_reasons",
