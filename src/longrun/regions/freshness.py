@@ -50,6 +50,9 @@ SOURCES: tuple[Source, ...] = (
         "osm",
         ("osm_graph", "layers", "speed_surveys", "hpms", "way_lts", "graph"),
     ),
+    # Read from the same extract into a table of its own: a region loaded before there was one
+    # lacks it, whatever the age of its streets (ADR 0156).
+    Source("tidal_areas", WEEKLY, "osm_tidal", ("layers",)),
     Source("gtfs", WEEKLY, "gtfs", ("layers",)),
     Source("places", WEEKLY, "overture", ("layers",), prefix="overture_places"),
     Source("buildings", QUARTERLY, "overture", ("layers",), prefix="overture_buildings"),
@@ -189,7 +192,7 @@ def _feed(name: str) -> str:
 
 def _as_of(source: str, name: str, vintage: str, loaded_at: datetime, spec: RegionSpec) -> date:
     loaded = loaded_at.astimezone(UTC).date()
-    if source == "osm":
+    if source in ("osm", "tidal_areas"):
         try:
             return min(loaded, date.fromisoformat(str(vintage)[:10]))
         except ValueError:

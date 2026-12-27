@@ -193,7 +193,7 @@ def test_age_counts_from_the_data_and_not_from_when_it_was_loaded(tmp_path: Path
     assert "STALE" in found[0].line() and "refresh every 7" in found[0].line()
     # Review #17, item 7: what a region does not have was not mentioned, and read as fine.
     lacking = [a.source for a in found if a.state == "missing"]
-    assert lacking == ["places", "hpms", "padus", "terrain"]
+    assert lacking == ["tidal_areas", "places", "hpms", "padus", "terrain"]
     assert freshness.resolve(["stale"], found) == [a.source for a in found if a.source != "tiger"]
 
 

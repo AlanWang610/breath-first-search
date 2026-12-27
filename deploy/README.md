@@ -79,13 +79,17 @@ file, and a build writes them beside the feed's times. After editing them alone,
 deploy/regions/boston.yaml` writes just those (ADR 0135, ADR 0079): no download, and no other column or
 row. A plan made from then on prints the terms and asks the live feed.
 
+Beaches by the sea and tidal flats are in a table of their own (ADR 0156). A region loaded before there was one is
+`tidal_areas: missing` in `region-status`. `longrun load-tidal-areas data/osm/boston.osm.pbf --region boston` gives it
+that and nothing else, in under a minute: no download, and no street, level or graph is touched.
+
 A build does not notice that a region's polygon has changed: the clipped extract is kept, and the
 steps that are done stay done. After an edit to it, delete the clip (`data/osm/NAME.osm.pbf`) and
 build with `--force`.
 
 | Refreshed | Sources |
 |---|---|
-| weekly | OSM, GTFS, Overture places, and the graph with them |
+| weekly | OSM, its beaches and tidal flats, GTFS, Overture places, and the graph with them |
 | quarterly | Overture buildings |
 | yearly | HPMS, PAD-US, NHD, TIGER, 3DEP and canopy |
 

@@ -220,11 +220,15 @@ def test_a_window_is_given_a_start_that_is_clear_of_the_tide(
     assert _pick(list(rows.values())).start.time() == time(11, 30)
     [flag] = found.flags
     assert flag.holds == (HIGH_WATER - timedelta(minutes=90), HIGH_WATER + timedelta(minutes=90))
-    assert "taken to be clear from 11:32" in (flag.detail or "")
+    # Of a beach nobody knows which part is under water, nor from when it is not (ADR 0156).
+    tidal = "tidal" in tag
+    assert ("taken to be clear from 11:32" in (flag.detail or "")) is tidal
+    assert ("does not say how far up the beach the tide comes" in (flag.detail or "")) is not tidal
     request = PlanRequest(mode="repair", date=START.date(), start_window=ctx.start_window)
     [said] = when_open([found, swept], etas, request)
     assert said.startswith("HIGH WATER AT YOUR HOUR")
-    assert "A start at 11:30 is clear of it" in said, (
+    then = "is clear of it" if tidal else "gets there away from high water"
+    assert f"A start at 11:30 {then}." in said, (
         "to the minute, and not the wait to the low at 16:55"
     )
 

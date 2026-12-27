@@ -86,3 +86,8 @@ afresh was 200, and 60 ms for the dry gaps, which are asked for only in a window
 ## What would make us revisit it
 
 A runner who would sooner climb a gate at six than run at eight. The order is one tuple.
+
+## Addendum, 2026-12-27: a start is not said to be clear of a beach
+
+A start that finds a gate open, or tidal ground clear, is said to. Of a beach nobody knows how far up the tide comes, so a
+start is said to get there "away from high water" ([ADR 0156](0156-the-tide-is-asked-of-the-ground-the-line-is-on.md)).

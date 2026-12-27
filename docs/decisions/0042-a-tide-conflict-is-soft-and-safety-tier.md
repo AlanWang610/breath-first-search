@@ -150,3 +150,10 @@ ones in it. The sweep now asks this scorer at every start, and `tidal=yes` groun
 that fails the plan and before hard heat. What is said above of an out-and-back stands: where no start clears both
 ways, the reason says that every start meets one. The flag says from when the ground is taken to be clear, which is the end
 of the window about high water and hours before the low.
+
+## Addendum, 2026-12-27: the ground is asked, and not only the way
+
+No way in six regions was tagged as a beach, so the second row of each kind in the table above had never been used. [ADR
+0156](0156-the-tide-is-asked-of-the-ground-the-line-is-on.md) loads beaches by the sea and tidal flats as areas and asks
+where the line is inside one. A beach is the beach of the table and a tidal flat is its `tidal=yes`, for three hours about
+high water and not one and a half.

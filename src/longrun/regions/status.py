@@ -39,6 +39,7 @@ RASTERS: dict[str, tuple[str, str]] = {
 RESOLUTION: dict[str, str] = {
     "ways": "each OSM way",
     "railways": "each OSM way",
+    "tidal_areas": "each OSM area",
     "nodes": "each OSM node",
     "places": "each Overture place",
     "amenities": "each OSM feature",

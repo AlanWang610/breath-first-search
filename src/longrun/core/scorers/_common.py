@@ -381,18 +381,43 @@ class RouteFrame:
         return start + parts * (self._cum_m[edges + 1] - start)
 
     def _beside(self, shape: Any, within_m: float) -> tuple[Span, ...]:
-        import shapely
-
         from longrun.core.geo.around import around
 
         if shape is None or shape.is_empty:
             return ()
         at = self._edges_within(shape, within_m)
+        return self._spans(at, *self._cut(at, around(shape, within_m)))
+
+    def inside(self, shape: Any) -> tuple[Span, ...]:
+        """Every stretch of the route inside an area in the route's own metres, in order.
+
+        Not one that only touches it or runs along its edge: a promenade is often drawn on the
+        line a beach ends at.
+        """
+        import shapely
+
+        at = self._edges_within(shape, 0.0)
+        parts, which = self._cut(at, shape)
+        long = shapely.length(parts) > 0.0
+        parts, which = parts[long], which[long]
+        middles = shapely.line_interpolate_point(parts, 0.5, normalized=True)
+        within = shapely.contains_properly(shape, middles)
+        return self._spans(at, parts[within], which[within])
+
+    def _cut(self, edges: Any, ground: Any) -> tuple[Any, Any]:
+        """The parts of these edges that are on some ground, and which edge each is of."""
+        import shapely
+
         parts, which = shapely.get_parts(
-            shapely.intersection(self._edges[at], around(shape, within_m)), return_index=True
+            shapely.intersection(self._edges[edges], ground), return_index=True
         )
         some = ~shapely.is_empty(parts)
-        parts, edges = parts[some], at[which[some]]
+        return parts[some], which[some]
+
+    def _spans(self, at: Any, parts: Any, which: Any) -> tuple[Span, ...]:
+        import shapely
+
+        edges = at[which]
         # Where an edge only touches the shape the part is a point, which is both its ends.
         dot = shapely.get_type_id(parts) == shapely.GeometryType.POINT
         ends = [
