@@ -1100,15 +1100,14 @@
   "waypoints": {
     "by_kind": {
       "crew": 8,
-      "food": 33,
+      "food": 26,
       "water": 1
     },
     "by_scorer": {
       "crew_points": 8,
-      "resupply_schedule": 27,
-      "services_along": 7
+      "resupply_schedule": 27
     },
     "max_offset_m": 305.1,
-    "total": 42
+    "total": 35
   }
 }

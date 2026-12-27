@@ -70,14 +70,17 @@ def straight(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("longrun.core.routing.cached.CachedRouter", lambda inner, *_, **__: inner)
 
 
-def _places(root: Path, *places: tuple[str, float, float, str | None]) -> None:
-    """`(kind, metres along the street, metres off it, opening hours)`."""
+def _places(
+    root: Path, *places: tuple[str, float, float, str | None], **tags: list[str | None]
+) -> None:
+    """`(kind, metres along the street, metres off it, opening hours)`, and more tags by name."""
     rows = [*places]
     if not any(kind == "toilets" for kind, *_ in places):
         # On the street itself, so that what is looked for is water and nothing else.
         rows += [("toilets", m, 0.0, None) for m in range(3_000, LONG_M, 3_000)]
     gpd.GeoDataFrame(
-        {"kind": [r[0] for r in rows], "opening_hours": [r[3] for r in rows]},
+        {"kind": [r[0] for r in rows], "opening_hours": [r[3] for r in rows]}
+        | {key: [*said, *[None] * (len(rows) - len(said))] for key, said in tags.items()},
         geometry=[Point(LON0 + r[2] * EAST, LAT0 + r[1] * NORTH) for r in rows],
         crs="EPSG:4326",
     ).to_file(root / "amenities.gpkg", driver="GPKG")
@@ -187,6 +190,67 @@ def test_water_that_is_shut_when_the_run_gets_there_is_not_gone_by(tmp_path: Pat
     )
     plan, _ = _repair(tmp_path)
     assert _off(plan, 10_000, 500) < 5 and _off(plan, 13_000, 300) > 250
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        {"access": "private"},
+        {"access": "no"},
+        {"access": "customers"},
+        {"seasonal": "spring;summer;autumn"},
+        {"seasonal": "yes"},
+        {"operational_status": "broken"},
+        {"wetap:status": "broken"},
+    ],
+)
+def test_nobody_is_sent_to_water_they_may_not_use(tmp_path: Path, tags: dict[str, str]) -> None:
+    """In Boston a run was taken 208 m off its line to a tap marked private, and told to carry
+    less for it. The run here is in January."""
+    near = ("drinking_water", 13_000, 300, None)
+    further = ("drinking_water", 10_000, 500, None)
+    _places(tmp_path, near, further, **{key: [said] for key, said in tags.items()})
+    plan, _ = _repair(tmp_path, "--date", "2026-01-15")
+    assert _off(plan, 10_000, 500) < 5 and _off(plan, 13_000, 300) > 250
+
+
+def test_a_tap_that_is_shut_then_is_no_mark_on_the_course(tmp_path: Path) -> None:
+    """A watch announced water at three fountains drained for the winter."""
+    _places(
+        tmp_path,
+        ("drinking_water", 5_000, 0, None),
+        ("drinking_water", 9_000, 0, None),
+        seasonal=["yes"],
+    )
+
+    def water(date: str) -> list[int]:
+        plan, _ = _repair(tmp_path, "--score-only", "--date", date)
+        return [round(w.cum_dist_m / 1000) for w in plan.waypoints if w.kind == "water"]
+
+    assert water("2026-01-15") == [9] and water("2026-07-15") == [5, 9]
+
+
+def test_a_broken_tap_is_not_brought_back_by_another_source(tmp_path: Path) -> None:
+    """The one at Pier 14 in San Francisco, "detached from base", was open water for the copy of
+    it a metre away. One across a yard is another tap."""
+    _places(tmp_path, ("drinking_water", 13_000, 0, None), ("drinking_water", 9_000, 0, None))
+    (tmp_path / "amenities.gpkg").rename(tmp_path / "places.gpkg")
+    broken: list[str | None] = ["broken", "broken"]
+    _places(
+        tmp_path,
+        ("drinking_water", 13_001, 1, None),
+        ("drinking_water", 9_030, 5, None),
+        **{"wetap:status": broken},
+    )
+    plan, _ = _repair(tmp_path, "--score-only")
+    assert [round(w.cum_dist_m / 1000) for w in plan.waypoints if w.kind == "water"] == [9]
+
+
+def test_a_tap_for_customers_is_said_to_be_the_only_one(tmp_path: Path) -> None:
+    _places(tmp_path, ("drinking_water", 13_000, 300, None), access=["customers"])
+    plan, _ = _repair(tmp_path)
+    [gap] = _gaps(plan)
+    assert (gap.detail or "").endswith("mapped within 2 km of it is for customers")
 
 
 def test_with_none_near_the_sheet_says_so_and_the_router_is_not_asked(tmp_path: Path) -> None:

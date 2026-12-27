@@ -97,7 +97,7 @@ test("a preference changed for one run goes with the request and is not saved", 
   const surface = run.getByRole("group", { name: "Surface" });
   // Not the one `library` saves: the profile is the suite's, and that would be no change.
   await surface.getByLabel("prefer").selectOption("paved");
-  await surface.getByLabel("how strongly (0 to 1)").fill("0.3");
+  await surface.getByLabel("how strongly (-1 to 1)").fill("0.3");
   await expect(run.locator("summary")).toContainText("1 changed");
   expect((await submitted(page)).overrides).toEqual({ surface: "paved", "surface.weight": 0.3 });
   expect(await (await page.request.get("/api/profile")).json()).toEqual(saved);

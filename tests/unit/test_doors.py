@@ -843,6 +843,35 @@ def test_a_town_beside_the_route_is_not_taken_for_a_bridge_named_after_it(
     assert "Washington Square Park, here" in str(made)
 
 
+def test_a_station_or_a_door_beside_the_route_is_taken_though_a_county_has_its_name(
+    house: House, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Andrew station, 2.4 km from a run in Boston, was refused for Andrew County in Missouri."""
+    here = PLACES["the middle"][0][1]
+    near = {"lat": str(here.lat), "lon": str(here.lon)}
+    found = {
+        "andrew": {"display_name": "Andrew, 496, Southampton Street", "type": "station"},
+        "1 beacon street": {"display_name": "One Beacon, 1, Beacon Street", "type": "office"},
+        "central": {"display_name": "Central, Main Street", "type": "restaurant"},
+    }
+
+    def answered(args: Any, contact: str) -> list[dict[str, Any]]:
+        if args.get("viewbox"):
+            return [{"category": "building", **found[args["q"]], **near}]
+        name = args["q"].title().replace("1 ", "1, ")
+        there = {"category": "boundary", "type": "administrative", "lat": "10.8", "lon": "-10.0"}
+        return [{"display_name": f"{name}, Missouri", **there}]
+
+    monkeypatch.setenv("LONGRUN_NOMINATIM_USER_AGENT", "a test")
+    monkeypatch.setattr("longrun.core.data.geocode._get", answered)
+    path = str(house.path)
+    for name, by in (("Andrew", "Andrew, 496"), ("1 Beacon Street", "One Beacon, 1")):
+        made = house.tool("edit_plan", plan_path=path, operation="via", place=name)
+        assert by in str(made)
+    with pytest.raises(Exception, match=r"nearest 'Central' that was found is [\d,]+ km"):
+        house.tool("edit_plan", plan_path=path, operation="via", place="Central")
+
+
 def test_the_geocode_tool_says_whose_answer_it_is(house: House, geocoder: None) -> None:
     answer = house.tool("geocode", query="The Finish")
     assert len(answer["places"]) == 2

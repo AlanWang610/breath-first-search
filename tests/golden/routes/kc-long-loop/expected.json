@@ -1334,7 +1334,7 @@
       "bailout": 3,
       "crew": 15,
       "crossing": 2,
-      "food": 50,
+      "food": 42,
       "hazard": 4,
       "medical": 2,
       "toilet": 2,
@@ -1346,9 +1346,9 @@
       "crossings": 2,
       "hazards": 4,
       "resupply_schedule": 48,
-      "services_along": 10
+      "services_along": 2
     },
     "max_offset_m": 666.0,
-    "total": 82
+    "total": 74
   }
 }

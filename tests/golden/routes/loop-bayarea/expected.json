@@ -493,7 +493,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "791c5c939fb523007892ec9e08a3f2a6557c05b696e31b8990aeed87c4f81226",
+  "measurements_sha256": "fc6e402ab3169c5782fd33b5537b754cc0300bcfd3ae6cf02e0b7ba2396a96c7",
   "pacing": {
     "duration_s": 2832.4,
     "finish": "2026-09-15T08:47:12"
@@ -1131,7 +1131,7 @@
       },
       "waypoints": {
         "food": 195,
-        "toilet": 11,
+        "toilet": 10,
         "water": 4
       },
       "worst": []
@@ -1181,12 +1181,12 @@
         "max_toilet_gap_m": 6035.866,
         "max_water_gap_m": 7553.112,
         "parks_checked": false,
-        "toilet_count": 11,
+        "toilet_count": 10,
         "water_count": 4
       },
       "waypoints": {
         "food": 252,
-        "toilet": 11,
+        "toilet": 10,
         "water": 4
       },
       "worst": []
@@ -1386,17 +1386,16 @@
     "by_kind": {
       "bailout": 6,
       "crew": 5,
-      "food": 252,
-      "toilet": 11,
+      "food": 195,
+      "toilet": 10,
       "water": 4
     },
     "by_scorer": {
       "bailouts": 6,
       "crew_points": 5,
-      "resupply_schedule": 210,
-      "services_along": 57
+      "resupply_schedule": 209
     },
     "max_offset_m": 422.4,
-    "total": 278
+    "total": 220
   }
 }

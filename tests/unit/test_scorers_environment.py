@@ -28,12 +28,12 @@ from longrun.core.geo.solar import (
     utc_offset_from_longitude,
 )
 from longrun.core.preferences.floors import DRY_GAP_HARD_MIN, WBGT_HARD_C
+from longrun.core.scorers._hours import is_open
 from longrun.core.scorers.heat import WBGT_SOFT_C, severity_for, vapour_pressure_hpa, wbgt_c
 from longrun.core.scorers.lighting import lit_state
 from longrun.core.scorers.resupply_schedule import (
     HEAT_SCALE_AT_FLOOR,
     heat_scaled,
-    is_open,
 )
 from longrun.core.scorers.sun import _cloud_factors
 

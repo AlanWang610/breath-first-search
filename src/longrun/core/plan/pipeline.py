@@ -54,6 +54,7 @@ from longrun.core.plan.warnings import (
     told_apart,
 )
 from longrun.core.scorers.registry import NO_STAND_INS, run_late, run_scorers
+from longrun.core.scorers.services import RESUPPLY_CATEGORIES
 from longrun.core.verify.checks import gap_indices
 from longrun.core.verify.runner import gpx_verify
 
@@ -366,18 +367,37 @@ def merge_waypoints(results: list[ScorerResult]) -> list[PlanWaypoint]:
     Sorting by `(cum_dist_m, kind, label)` is a total order for the same reason
     `ScorerResult.worst` has one: without it the list reorders between runs and anything
     counting it flaps.
+
+    Water, a toilet or a shop that is shut when the run gets there is not among them. Only
+    `services_along` has it then, which does not ask the hour, and a watch announced water at
+    fountains that the plan's own figures held to be drained for the winter.
     """
     rank = {name: index for index, name in enumerate(WAYPOINT_PRIORITY)}
     best: dict[tuple[str, float, float, int, str], PlanWaypoint] = {}
+
+    def key_of(waypoint: PlanWaypoint) -> tuple[str, float, float, int, str]:
+        return (
+            waypoint.kind,
+            round(waypoint.position.lat, 6),
+            round(waypoint.position.lon, 6),
+            round(waypoint.cum_dist_m),
+            waypoint.label if waypoint.kind == "crossing" else "",
+        )
+
+    hours = next((r for r in results if r.name == "resupply_schedule"), None)
+    # Of a pass that asked. With no hour, or an old answer, nobody knows what is shut.
+    asked = hours is not None and bool(hours.measurements) and not hours.kept
+    open_then = {key_of(each) for each in hours.waypoints} if hours is not None else set()
     for result in results:
         for waypoint in result.waypoints:
-            key = (
-                waypoint.kind,
-                round(waypoint.position.lat, 6),
-                round(waypoint.position.lon, 6),
-                round(waypoint.cum_dist_m),
-                waypoint.label if waypoint.kind == "crossing" else "",
-            )
+            key = key_of(waypoint)
+            if (
+                asked
+                and result.name == "services_along"
+                and waypoint.kind in RESUPPLY_CATEGORIES
+                and key not in open_then
+            ):
+                continue
             held = best.get(key)
             if held is None or rank.get(waypoint.scorer, 99) < rank.get(held.scorer, 99):
                 best[key] = waypoint
@@ -469,7 +489,12 @@ def build_plan(
         *by_ferry(cues),
         *([] if cues is None else no_turns(cues)),
         *clock_change(scored.route, scored.etas),
-        *explicit_warnings(scored.results, scored.segments, coverage),
+        *explicit_warnings(
+            scored.results,
+            scored.segments,
+            coverage,
+            scored.etas[0] if scored.etas else None,
+        ),
     ]
     return Plan(
         id=plan_id or f"{scored.route.id}-{uuid.uuid4().hex[:8]}",

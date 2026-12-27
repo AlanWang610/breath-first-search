@@ -23,14 +23,18 @@ other: the same rounds, clock, calls, distance rules, locks, avoided ground, arb
 planner still asks nobody.
 
 * **Which place.** Within 1 km of the line, open when the run gets there, not in an area to stay out of.
-  Best is the shortest longest wait that is left, with the minutes of the trip added.
+  Not one that OSM says is private, for permit holders, broken or for customers, nor one out of its season:
+  `seasonal=yes` is shut from November to March. A private or broken one no longer counts on any line, gone
+  to or not, and neither does another source's copy of it. A place shut when the run gets there is no mark on
+  the course. Best is the shortest longest wait that is left, with the minutes of the trip added.
 * **Whether it is worth a try** is asked of the scorer's own limits before anything is drawn. It has to
   take a flag off, or a hard one down to a soft, or make it milder and leave no more than three quarters
   of the gap in one piece.
 * **How it is drawn.** Twice: from close by, which is out to the tap and back, and from 1250 m either side,
   which finds the street over that goes by it. For one tap 726 m off, the first added 1,795 m and the second
   478. A dead end up to the tap is kept, where every other one is cut off. A way that ends more than 200 m
-  from the tap, the reach the scorer counts, is thrown away: that is a tap behind a fence.
+  from the tap, the reach the scorer counts, is thrown away. A tap behind a fence but nearer than that
+  still counts as reached, as it does on every line.
 * **Two or three at once**, where no single one is enough. A gap over twice its limit cannot be broken into
   two that are under it, and one stop then makes two hard flags of one, which is worse by the rule. Each stop
   is its own short piece, and the line between them stays and is not locked.

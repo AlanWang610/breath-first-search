@@ -165,8 +165,9 @@ def tries(attempts: Sequence[Attempt]) -> str:
     terminal, the sheet, the page and the notes: each had its own, taken at another moment."""
     done = sum(each.outcome == "rerouted" for each in attempts)
     # A gap with no stop near it was looked at, and nothing was tried on it.
-    tried = sum(each.outcome != "no_stop" for each in attempts)
-    return f"{tried} stretch(es) tried, {done} rerouted"
+    unhelped = sum(each.outcome == "no_stop" for each in attempts)
+    more = f"; {unhelped} more had no stop worth a try" if unhelped else ""
+    return f"{len(attempts) - unhelped} stretch(es) tried, {done} rerouted{more}"
 
 
 #: Why the rounds ended when the clock ended them, whichever rounds those were.

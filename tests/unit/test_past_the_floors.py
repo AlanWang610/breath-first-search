@@ -24,6 +24,7 @@ from longrun.core.plan.warnings import (
     HOT_SAID,
     TRAFFIC_SAID,
     explicit_warnings,
+    heat_unread,
     past_the_floors,
 )
 from longrun.core.preferences.store import STATED_SURFACE_WEIGHT, state_overrides
@@ -101,6 +102,60 @@ def test_dangerous_heat_is_a_warning_with_how_hot() -> None:
         said = explicit_warnings([old], SEGMENTS, _nothing_checked())
         assert not any(HOT_SAID in w for w in said)
         assert f"for 2026-07-15 12:00, when it was {was}" in next(w for w in said if HEAT_SAID in w)
+
+
+def test_what_is_said_of_kept_heat_is_only_what_was_read_and_when() -> None:
+    """A run read on 1.9 of its 5.2 km was "within the safety limit" once it was refreshed with
+    the weather service down, and July's flags were January's."""
+    july, january = datetime(2026, 7, 15, 12, 0), datetime(2027, 1, 10, 15, 45)
+    old = [
+        _flag(i, "wbgt_above_hard_floor", scorer="heat_stress").model_copy(
+            update={"measured_for": july}
+        )
+        for i in range(10, 20)
+    ]
+    heat = ScorerResult(
+        name="heat_stress",
+        carried_from=january,
+        not_renewed="no forecast",
+        measurements=[
+            SegmentMeasurement(segment_id=s.id, values={"wbgt_c": 14.6}, confidence=1.0)
+            for s in SEGMENTS[:10]
+        ],
+    )
+    # For the very same start: what a pass that could look said of it still holds.
+    [said] = heat_unread([heat], SEGMENTS, january)
+    assert said.startswith(f"{HEAT_SAID} on 4.0 of 8.0 km: no weather was read there.")
+    # For another: how much of it was read, and when.
+    [said] = heat_unread([heat], SEGMENTS, datetime(2027, 1, 20, 5, 0))
+    assert said == (
+        f"{HEAT_SAID} for this start. What is here was read for 2027-01-10 15:45 on 4.0 of 8.0 km, "
+        "when it was within the safety limit (WBGT up to 14.6 C). The rest was not read then "
+        "either, which means unknown, not cool. Look at the forecast before you go."
+    )
+    # Flags older than the reading are dated, and are not of the day that was read.
+    for start in (january, datetime(2027, 1, 20, 5, 0)):
+        [said] = heat_unread([heat.model_copy(update={"flags": old})], SEGMENTS, start)
+        assert "For 2026-07-15 12:00 at least 4.0 km was past the safety limit." in said
+        assert "15:45, when it was past" not in said and "km, when it was past" not in said
+    # One piece of it with a reading is not a reading.
+    few = heat.model_copy(
+        update={
+            "measurements": [heat.measurements[0].model_copy(update={"segment_id": SEGMENTS[0].id})]
+        }
+    )
+    short = [SEGMENTS[0].model_copy(update={"length_m": 5.0}), *SEGMENTS[1:]]
+    [said] = heat_unread([few], short, datetime(2027, 1, 20, 5, 0))
+    assert "within the safety limit" not in said and "on 7.6 of 7.6 km" in said
+    # A refresh of the buses alone carries the heat of the day before, which nobody asked about.
+    carried = heat.model_copy(update={"not_renewed": None})
+    assert "for this start" in heat_unread([carried], SEGMENTS, july)[0]
+    # A hot run asked about again at its own hour is as hot as it was.
+    hot = heat.model_copy(
+        update={"flags": [f.model_copy(update={"measured_for": None}) for f in old]}
+    )
+    assert HOT_SAID in past_the_floors([hot], SEGMENTS, january)[0]
+    assert past_the_floors([hot], SEGMENTS, july) == []
 
 
 def test_a_line_that_only_ends_on_a_dangerous_road_is_not_headed_by_it() -> None:

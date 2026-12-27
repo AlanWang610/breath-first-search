@@ -667,8 +667,10 @@ def _flags_table(plan: Plan) -> str:
             f'<td><span class="pill unverified">unverified</span></td><td></td>'
             f"<td><code>{_e(doubt.reason_code)}</code><br>{_e(doubt.line)}</td></tr>"
         )
+    start = plan.etas[0] if plan.etas else None
     unread = "".join(
-        f"<p><strong>{_e(line)}</strong></p>" for line in heat_unread(plan.results, plan.segments)
+        f"<p><strong>{_e(line)}</strong></p>"
+        for line in heat_unread(plan.results, plan.segments, start)
     )
     if not rows:
         return unread + "<p>No segment was flagged by any scorer that ran.</p>"

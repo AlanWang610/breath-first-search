@@ -30,6 +30,7 @@ from collections.abc import Callable, Sequence
 from datetime import date as date_type
 from datetime import datetime
 from datetime import time as time_type
+from itertools import pairwise
 from math import ceil, cos, floor, radians
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -1147,10 +1148,19 @@ def _place(
     def titled(place: Place) -> str:
         return place.name.partition(",")[0].strip()
 
+    def at_door(place: Place) -> bool:
+        # "One Beacon, 1, Beacon Street, Boston": what is in the house may come before its number.
+        parts = place.name.split(", ")
+        doors = (f"{number} {street}" for number, street in pairwise(parts) if number[:1].isdigit())
+        return wanted in map(spelled, doors)
+
     def named(place: Place) -> bool:
-        number, _, rest = place.name.partition(", ")
-        door = f"{number} {rest.partition(',')[0]}" if number[:1].isdigit() else ""
-        return wanted in (spelled(titled(place)), spelled(door))
+        return wanted == spelled(titled(place)) or at_door(place)
+
+    def surely(place: Place) -> bool:
+        """What nothing of the same name elsewhere is put before: a station is called after a
+        place somewhere else as often as not, and a door is a door."""
+        return at_door(place) or (named(place) and place.kind in _STATIONS)
 
     # The nearest of the matches, because there is a Union Station in every other city. A via that
     # is still far off would draw a line across the state rather than fail.
@@ -1165,7 +1175,10 @@ def _place(
         round_it = geocode(text, Lookups(cache), viewbox=_box_round(route.points, reach_m))
         here = sorted((p for p in round_it.places if away(p) <= reach_m), key=away)
         ground = [p for p in round_it.places if p in here and p.category in GROUNDS]
-        used, found = next((p for p in here if p in ground and named(p)), None), round_it
+        found = round_it
+        used = next((p for p in here if p in ground and named(p)), None) or next(
+            (p for p in here if surely(p)), None
+        )
         if used is None:
             found = geocode(text, Lookups(cache))
             used = min(found.places, key=away, default=None)
@@ -1196,6 +1209,10 @@ def _place(
 _TOWNS = frozenset(
     "administrative city town village hamlet suburb municipality county state".split()
 )
+
+
+#: And of where a train stops.
+_STATIONS = frozenset({"station", "halt"})
 
 
 def _box_round(points: Sequence[RoutePoint], reach_m: float) -> tuple[float, ...]:

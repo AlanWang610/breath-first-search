@@ -1219,7 +1219,7 @@
     "by_kind": {
       "bailout": 6,
       "crew": 3,
-      "food": 3,
+      "food": 2,
       "hazard": 11,
       "toilet": 3
     },
@@ -1227,10 +1227,9 @@
       "bailouts": 6,
       "crew_points": 3,
       "hazards": 11,
-      "resupply_schedule": 5,
-      "services_along": 1
+      "resupply_schedule": 5
     },
     "max_offset_m": 522.9,
-    "total": 26
+    "total": 25
   }
 }
