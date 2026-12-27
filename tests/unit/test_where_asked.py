@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 
 from longrun.cli.main import app
 from longrun.core.data.cache import SqliteCache
+from longrun.core.data.replay import Tape
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.context import Budget
 from longrun.core.models.geometry import LatLon, Pin, Route, RoutePoint
@@ -251,6 +252,26 @@ def test_each_question_has_its_own_recording_and_a_replay_asks_nothing(tmp_path:
         budget = Budget()
         assert CachedRouter(World(), cache, budget, graph="g").route(ends) == drawn
     assert (asked, len(World.asked), budget.api_calls_used) == (3, 3, 0)
+
+
+@pytest.mark.parametrize("following", [False, True])
+def test_a_recording_from_before_there_was_the_question_still_makes_its_plan(
+    tmp_path: Path, following: bool
+) -> None:
+    """Offline it was a miss, and every plan with a place far from any way could not be made."""
+    ends = [HOME, at(1000, 0)]
+    with SqliteCache(tmp_path / "c.sqlite", offline=False) as cache:
+        asked = CachedRouter(World(), cache, Budget(), graph="g")
+        body = route_body(ends, details=("osm_way_id",))
+        cache.tape = tape = Tape()
+        then = asked._answered(body, ends, wait_s=1.0)
+    with SqliteCache(tmp_path / "c.sqlite", offline=True) as cache:
+        if following:
+            cache.tape = Tape(tape.to_keep())
+        replayed = CachedRouter(World(), cache, Budget(), graph="g").route(ends)
+        assert cache.tape is None or cache.tape.missing is None
+    drawn = then[0]["points"]["coordinates"]
+    assert [replayed.points[-1].lon, replayed.points[-1].lat] == drawn[-1]
 
 
 def test_what_is_sent_is_in_the_key_only_where_it_is_there() -> None:

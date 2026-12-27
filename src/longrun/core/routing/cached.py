@@ -447,6 +447,14 @@ class CachedRouter:
         self, body: dict[str, Any], waypoints: list[LatLon], *, wait_s: float
     ) -> list[dict[str, Any]]:
         args = route_args(body, waypoints, self.graph)
+        if (
+            "snap_preventions" in args
+            and getattr(self.cache, "offline", False)
+            and peek(self.cache, ROUTE_TOOL, args, STATIC_DAY) is None
+        ):
+            # A recording from before there was such a question makes the plan it made then. Not
+            # `CacheMiss`, which a plan that follows its own record takes note of and refuses.
+            raise RouterUnavailable("offline, and nobody asked this when the plan was recorded")
 
         def answer() -> dict[str, Any]:
             try:

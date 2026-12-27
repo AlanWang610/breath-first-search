@@ -45,7 +45,8 @@ the first answer had them: so a start above a tunnel stays above it when the fin
 a car tunnel, 5 would have been driven to inside it.
 
 Where the second answer cannot be had, the first stands. In the cache's key the field is there only where it
-was sent, so every answer recorded before is still found.
+was sent, so every answer recorded before is still found. Offline, a question nobody asked when the plan was
+recorded is one whose answer cannot be had: the plan is the one that was made then.
 
 No router's configuration changes and none has to be restarted.
 
@@ -82,10 +83,8 @@ refused. None of the points asked was one.
 
 ## Recordings
 
-Three goldens hold a place that is far from any way, and were recorded again. `loop-bayarea` gained one
-small question and `kc-long-loop` six, with every other answer the same and nothing in either plan moved.
-The graph `ozarks-thin` was drawn on is gone, so all of its router answers are new: the line, flags and
-checks are the same, and it now has the drives between meeting places.
+None was made again. Three goldens hold a place that is far from any way (`loop-bayarea`, `kc-long-loop` and
+`ozarks-thin`, whose graph is gone), and replay as they were.
 
 ## The rounds, and a failed check
 
@@ -93,5 +92,5 @@ checks are the same, and it now has the drives between meeting places.
 failed a check. The help is from before there was a step 9. Step 9 has no condition: "on failure, return to
 step 6 with the failing segment". `MAX_VERIFY_ROUNDS` are extra rounds, the tests of them run with no
 others, and the README of the golden `ozarks-thin` counts the way round it tried with `rounds: 0`. So the
-behaviour is what is meant, and the help of both commands and both tools now says it. To have a line scored
-and left alone there is `longrun repair --score-only`.
+behaviour is what is meant, and the help of `plan` and its tool now says it. A repair of 0 rounds is given no
+router, so it reroutes nothing, and its help says that.

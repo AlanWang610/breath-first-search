@@ -15,7 +15,7 @@
     "boundaries": "tiger-2025"
   },
   "region": "ozarks",
-  "graph": "2026-12-24T21:21:14Z+lts3+aadtMO2025.7d732323",
+  "graph": "2026-09-13+lts1",
   "extra": {
     "transit_stops_vintage": "M26.3 corrected this. The pin used to read gtfs-mbta: PostGISLayerStore.vintage() took the most recent GTFS row anywhere, and no Ozarks row existed to prefer over Boston's because no agency here publishes a feed. The store is now asked for this region's vintage, the transit_stops pin is read off the frozen frame's own feeds, and a re-freeze of this empty layer removed the pin rather than keeping it. No pin is the true answer for a corridor no agency serves.",
     "canopy": "not fetched. The DSM over Mark Twain National Forest is terrain plus canopy and that arithmetic has never met a real forest, but the canopy raster is a separate national fetch this build has not made for any region - so its absence here is the same absence every other golden carries, not a choice about this one."

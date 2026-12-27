@@ -270,11 +270,13 @@ SHUT_CHECKS = (5, 6)
 #: there are checks that fail on a place (2, 3, 5, 6 and 8), so that each can have one.
 MAX_VERIFY_ROUNDS = 5
 
-#: Said wherever a runner sets the number of rounds, 0 as well.
-CHECKS_TOO = (
-    f"A stretch that fails a check is tried besides, up to {MAX_VERIFY_ROUNDS} of them, "
-    "with 0 as well."
+#: Said wherever a runner sets the number of rounds. A plan has a router whatever they are, and a
+#: repair of 0 rounds has none.
+_CHECKS_BESIDES = (
+    f"A stretch that fails a check is tried besides, up to {MAX_VERIFY_ROUNDS} of them"
 )
+CHECKS_TOO = f"{_CHECKS_BESIDES}, with 0 as well."
+CHECKS_BUT_WITH_0 = f"{_CHECKS_BESIDES}. With 0 nothing is rerouted."
 
 
 class IntentUnavailable(RuntimeError):

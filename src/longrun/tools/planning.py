@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from longrun.agent.loop import CHECKS_TOO
+from longrun.agent.loop import CHECKS_BUT_WITH_0, CHECKS_TOO
 from longrun.core.models.context import PLAN_MINUTES_MAX, PLAN_MINUTES_MIN
 from longrun.core.models.measurement import FlagKind
 from longrun.core.models.plan import Plan
@@ -30,7 +30,7 @@ from longrun.tools.base import ToolSettings, ends_of, router_for, unavailable
 _MINUTES = (
     f"`minutes` is how long the search for a better line may take, {PLAN_MINUTES_MIN:g} to "
     f"{PLAN_MINUTES_MAX:g}: 3 when left out, and a run of 80 km or more often needs 6. "
-    f"`rounds` is the most stretches to reroute for their flags. {CHECKS_TOO}"
+    "`rounds` is the most stretches to reroute for their flags. "
 )
 
 
@@ -43,6 +43,7 @@ def register(server: Any, settings: ToolSettings) -> None:
             "avoid_high_stress keeps it off busier roads. alternatives=N scores N of the router's "
             "other lines between the same two ends as well, each a plan.json of its own. "
             + _MINUTES
+            + CHECKS_TOO
         ),
     )
     def plan(
@@ -107,7 +108,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         description=(
             "Scope 6.1 repair mode: improve a GPX where it is flagged, keep the rest of the "
             "line as given, score it, and write plan.json. `via` are points the line is taken by, "
-            "each 'lat,lon' or a name. score_only reroutes nothing. " + _MINUTES
+            "each 'lat,lon' or a name. score_only reroutes nothing. " + _MINUTES + CHECKS_BUT_WITH_0
         ),
     )
     def repair(

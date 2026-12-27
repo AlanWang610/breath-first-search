@@ -857,19 +857,21 @@ def test_a_start_time_somebody_gave_is_never_mistaken_for_the_default(
     assert times == [scored]
 
 
-def test_every_door_says_that_a_failed_check_is_tried_with_no_rounds_too() -> None:
-    """`--rounds 0` said "scores the route once", and scope 8.1 step 9 goes back whatever the
-    rounds were. Read from the options themselves, for the reason given above."""
+def test_every_door_says_what_a_failed_check_gets_with_no_rounds() -> None:
+    """`plan --rounds 0` said "scores the route once", and scope 8.1 step 9 goes back whatever the
+    rounds were. A repair of 0 rounds asks no router. Read from the options themselves, for the
+    reason given above."""
     import typer.main
 
-    from longrun.agent.loop import CHECKS_TOO
+    from longrun.agent.loop import CHECKS_BUT_WITH_0, CHECKS_TOO
     from longrun.tools.base import ToolSettings
     from longrun.tools.server import build_server
 
     commands = typer.main.get_command(app).commands  # type: ignore[attr-defined]
-    for name in ("plan", "repair"):
+    said = {"plan": CHECKS_TOO, "repair": CHECKS_BUT_WITH_0}
+    for name, words in said.items():
         [rounds] = [p for p in commands[name].params if p.name == "rounds"]
-        assert CHECKS_TOO in rounds.help
+        assert words in rounds.help
     for tool in build_server(ToolSettings())._tool_manager.list_tools():
-        if tool.name in ("plan", "repair"):
-            assert CHECKS_TOO in tool.description
+        if tool.name in said:
+            assert said[tool.name] in tool.description

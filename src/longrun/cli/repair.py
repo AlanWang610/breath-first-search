@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 import typer
 
-from longrun.agent.loop import CHECKS_TOO, MAX_ROUNDS
+from longrun.agent.loop import CHECKS_BUT_WITH_0, MAX_ROUNDS
 from longrun.core.data.cache import CacheMiss, offline_from_env
 from longrun.core.export.formats import export_plan
 from longrun.core.export.sheet_md import render_markdown
@@ -79,7 +79,9 @@ def repair(
         False, "--score-only", help="Score the line exactly as given and reroute nothing."
     ),
     rounds: int = typer.Option(
-        MAX_ROUNDS, "--rounds", help=f"Most stretches to reroute for their flags. {CHECKS_TOO}"
+        MAX_ROUNDS,
+        "--rounds",
+        help=f"Most stretches to reroute for their flags. {CHECKS_BUT_WITH_0}",
     ),
     minutes: float | None = typer.Option(
         None,
