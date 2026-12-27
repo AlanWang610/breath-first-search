@@ -6,7 +6,7 @@ where a drive crosses a path, and the gate of a drive a few metres from a paveme
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +24,7 @@ from longrun.core.pacing.on_route import pace_route
 from longrun.core.plan.unverified import sentences, unverified
 from longrun.core.plan.warnings import closed_to_runners, own_gates
 from longrun.core.scorers._gates import BARRIERS, closed_by, gates_on_line
+from longrun.core.scorers.access_hours import access_hours
 from longrun.core.scorers.legality import legality
 from longrun.core.scorers.stop_density import stop_density
 from longrun.core.verify.runner import gpx_verify
@@ -261,6 +262,44 @@ def test_a_gate_with_an_open_way_beside_it_is_nobodys_own(tmp_path: Path) -> Non
     ground.way(STREET, (0, 40), (100, 40), (900, 40), highway="residential")
     ground.gate(0, 80, locked="yes")
     assert _codes(ground.legality()[0]) == ["gate_locked"]
+
+
+# --- the clock ---------------------------------------------------------------------
+
+
+def _hours(ground: Ground, spec: str, start: datetime = START) -> ScorerResult:
+    ground.gate(0, 500, opening_hours=spec)
+    route, segments = ground.run()
+    etas = [start + timedelta(minutes=p.cum_dist_m / 200) for p in route.points]
+    return access_hours(route, segments, ground.written(), etas)
+
+
+def test_a_gate_is_asked_for_its_hours_when_the_runner_gets_there(ground: Ground) -> None:
+    result = _hours(ground, "Mo-Su 07:30-18:00")
+    [flag] = result.flags
+    assert (flag.kind, flag.reason_code) == (FlagKind.SOFT, "gate_shut_at_eta")
+    assert "at 07:02" in (flag.detail or "") and "07:30-18:00" in (flag.detail or "")
+    assert [w.kind for w in result.waypoints] == ["gate"]
+    total = next(m.values for m in result.measurements if m.segment_id == "route")
+    assert total["earliest_feasible_start_shift_min"] == pytest.approx(27.5, abs=0.1)
+
+
+def test_a_gate_that_is_open_then_is_not_told(ground: Ground) -> None:
+    result = _hours(ground, "sunrise-sunset", START.replace(hour=12))
+    assert not result.flags and not result.waypoints
+    assert any(entry.kind == "gate_hours" and entry.checked for entry in result.coverage)
+
+
+def test_hours_nobody_can_read_are_said_to_be_unread(ground: Ground) -> None:
+    result = _hours(ground, "week 1-20 08:00+")
+    assert set(_codes(result)) == {"gate_hours_unread"}
+
+
+def test_a_line_with_no_such_gate_has_no_row_for_one(ground: Ground) -> None:
+    ground.gate(0, 500)
+    route, segments = ground.run()
+    result = access_hours(route, segments, ground.written(), None)
+    assert not any(entry.kind == "gate_hours" for entry in result.coverage)
 
 
 # --- what was not read -----------------------------------------------------------

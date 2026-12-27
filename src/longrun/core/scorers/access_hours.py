@@ -27,6 +27,13 @@ one beats a standing one, and then any rule that opens the gate opens it. No rul
 is `gate_hours_unknown`, not closed. A rule for a whole park, with no geometry, is read
 where the route enters that agency's ground (`JurisdictionScan.spans`), not at 0 m.
 
+## Gates that keep hours on the map (ADR 0150)
+
+A gate node can carry `opening_hours` itself. One the line is run through is asked whether it is
+open at the arrival, by the same parser, and hours nobody could read are said to be unread. The
+clock solves it as it does a park's gate, so the flag is the same kind. A line with none has no
+row, as one with no tidal ground has none.
+
 ## The other half: tide conflicts (ADR 0042)
 
 Scope 7.6 signs this tool *"park gate and dawn-to-dusk violations at ETA; **tide conflicts
@@ -78,6 +85,7 @@ from longrun.core.data.jurisdictions import (
     unqualified_reason,
 )
 from longrun.core.data.tides import station_tides
+from longrun.core.geo.solar import utc_offset_for
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import LatLon
 from longrun.core.models.measurement import Flag, FlagKind, ScorerResult, SegmentMeasurement, Tier
@@ -93,7 +101,10 @@ from longrun.core.scorers._common import (
     vertices,
     way_tags_in_corridor,
 )
+from longrun.core.scorers._gates import gates_on_line
 from longrun.core.scorers._hours import is_open, next_open, sun_at
+from longrun.core.scorers.base import record_coverage
+from longrun.core.scorers.crossings import NODES_LAYER
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Sequence
@@ -179,6 +190,8 @@ def access_hours(
     counts: dict[str, dict[str, int]] = {}
 
     agencies, shift = _gates(route, segments, ctx, etas, result, counts)
+    mapped = _mapped_gates(route, segments, ctx, etas, result, counts)
+    shift = max((each for each in (shift, mapped) if each is not None), default=None)
     tide = _tides(route, segments, ctx, etas, result, counts)
 
     return _summarise(result, segments, counts, agencies=agencies, shift=shift, tide=tide)
@@ -317,6 +330,78 @@ def _gates(
             )
 
     return len(agencies), (max(shifts) if shifts else None)
+
+
+def _mapped_gates(
+    route: Route,
+    segments: list[Segment],
+    ctx: ScorerContext,
+    etas: list[datetime] | None,
+    result: ScorerResult,
+    counts: dict[str, dict[str, int]],
+) -> float | None:
+    """Gates on the line with `opening_hours` of their own, at arrival, and the start shift that
+    would have the last of them open. One that is shut to the runner at any hour is `legality`'s."""
+    try:
+        found = gates_on_line(route, segments, ctx)
+    except (LayerNotFound, FileNotFoundError):
+        return None  # `legality` says that nobody read the gates
+    gates = [gate for gate in found if gate.hours is not None and gate.verdict != "shut"]
+    if not gates:
+        return None
+    record_coverage(
+        result, source=NODES_LAYER, kind="gate_hours", vintage=ctx.layers.vintage(NODES_LAYER)
+    )
+    shifts: list[float] = []
+    for gate in gates:
+        arrival = _eta_for(route, etas, gate.at_m)
+        sun, state = None, None
+        if arrival is not None:
+            offset, _ = utc_offset_for(
+                gate.place.lat, gate.place.lon, arrival, ctx.utc_offset_hours
+            )
+            sun = sun_at(gate.place.lat, gate.place.lon, offset)
+            state = is_open(gate.hours, arrival, sun)
+        if state is True:
+            continue
+        code, severity = "gate_hours_unread", UNKNOWN_TIME_SEVERITY
+        why = "nobody could tell from that whether it is open when you get there"
+        if state is False and arrival is not None:
+            code, severity = "gate_shut_at_eta", CLOSED_SEVERITY
+            why = f"shut when you get there, at {arrival:%H:%M}"
+            opens = next_open(gate.hours, arrival, sun)
+            if opens is not None and opens.date() == arrival.date():
+                shifts.append(round((opens - arrival).total_seconds() / 60.0, 1))
+        segment = segment_at(segments, gate.at_m)
+        segment_id = segment.id if segment is not None else ROUTE_SUMMARY_ID
+        counts.setdefault(segment_id, {})
+        counts[segment_id][code] = counts[segment_id].get(code, 0) + 1
+        called = f"{gate.name}, " if gate.name else ""
+        result.flags.append(
+            Flag(
+                scorer=name,
+                segment_id=segment_id,
+                kind=FlagKind.SOFT,
+                tier=Tier.COMFORT,
+                severity=severity,
+                reason_code=code,
+                detail=f"{called}{gate.said} on the map: {why}",
+                ground_m=((gate.at_m, gate.at_m),),
+            )
+        )
+        result.waypoints.append(
+            PlanWaypoint(
+                position=gate.place,
+                kind="gate",
+                label=gate.name or "gate with hours",
+                cum_dist_m=gate.at_m,
+                scorer=name,
+                offset_m=0.0,
+                eta=arrival,
+                detail=code,
+            )
+        )
+    return max(shifts, default=None)
 
 
 def _by_gate(features: list[Feature]) -> list[list[Feature]]:
