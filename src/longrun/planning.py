@@ -156,6 +156,8 @@ class Asked:
     #: The notes that say a thing was read otherwise than it was written. These go on the
     #: sheet too: a terminal line is gone by the time somebody wonders at the finish time.
     read_as: list[str] = field(default_factory=list)
+    #: Whether `start_at` stands although the request has a window to choose an hour from.
+    hold_start: bool = False
 
 
 @dataclass
@@ -880,6 +882,60 @@ def already_there(path: Path, route: Route | None) -> Plan | None:
     return stored if unmoved_pieces(stored.route, route) else None
 
 
+def run_repair(
+    line: Path,
+    fields: Mapping[str, Any],
+    where: Where,
+    *,
+    cache_path: Path | None,
+    budget: Budget,
+    profile: PreferenceProfile,
+    out: Path | None,
+    forget: Sequence[str] = (),
+    start_at: datetime | None = None,
+    rounds: int | None = None,
+    neutral: bool = False,
+    must_improve: bool = False,
+    standing: Standing | None = None,
+    report: Report = lambda line: None,
+) -> Ran:
+    """Repair the GPX or stored plan at `line` (scope 6.1), for every surface that can ask for it.
+
+    `fields` are read over the request of a stored plan, and `out` is the plan file this one will
+    be written to, if any. `start_at` is an hour to keep, where there is a window to choose from.
+    Writing what comes of it is the caller's.
+    """
+    from longrun.runtime import runners_cache
+
+    route, stored, loose = read_line(line, budget)
+    with runners_cache(cache_path, offline=where.offline, root=where.root) as cache:
+        asked = build_request(
+            fields,
+            place=Places(where, cache, budget, report),
+            route=route,
+            stored=stored,
+            forget=forget,
+            curves=profile.pacing.value,
+        )
+        if start_at is not None:
+            asked = replace(asked, start_at=start_at, hold_start=True)
+        return run_plan(
+            asked,
+            where,
+            cache=cache,
+            budget=budget,
+            profile=profile,
+            route=route,
+            over=None if out is None else already_there(out, route),
+            loose=loose,
+            rounds=rounds,
+            neutral=neutral,
+            must_improve=must_improve,
+            standing=standing,
+            report=report,
+        )
+
+
 def run_plan(
     asked: Asked,
     where: Where,
@@ -894,6 +950,7 @@ def run_plan(
     avoid_high_stress: bool = False,
     standing: Standing | None = None,
     alternatives: int = 0,
+    must_improve: bool = False,
     sites: CallSites | None = None,
     report: Report = lambda line: None,
     loose: Sequence[LooseStretch] = (),
@@ -906,6 +963,8 @@ def run_plan(
 
     `over` is the stored plan `route` is scored again in place of (`already_there`). `loose` is
     where `route` jumps to a stretch the runner chose, said for as long as the line still does.
+    `must_improve` makes a line no router can be asked about a `RouterUnavailable`, where it is
+    otherwise scored as given.
 
     Offline, from a runner's own cache, this is the plan the same request made online: what its
     clock and its refusals decided is followed (`data.replay`). Where that cannot be done the plan
@@ -948,6 +1007,7 @@ def run_plan(
             report=report,
             tape=tape,
             loose=loose,
+            must_improve=must_improve,
         )
     except (RoutingError, BudgetExceeded) as exc:
         if tape is not None:
@@ -993,6 +1053,7 @@ def _run_plan(
     report: Report,
     tape: Tape | None,
     loose: Sequence[LooseStretch],
+    must_improve: bool,
 ) -> Ran:
     from longrun.agent.loop import (
         MAX_ROUNDS,
@@ -1025,6 +1086,8 @@ def _run_plan(
     where.snapshot = pin_snapshot(where.snapshot, placed, where.root)
 
     plan_args = _plan_args(request, route, given, where)
+    if asked.hold_start:
+        plan_args["start_at"] = asked.start_at.isoformat()
     offline = where.offline or cache.offline
     own = is_dated(cache, where.root, offline)
     if offline and own:
@@ -1043,6 +1106,8 @@ def _run_plan(
     elif tape is not None:
         tape.of = plan_args
     cache.tape = budget.tape = tape
+    if unrouted is not None and must_improve:
+        raise RouterUnavailable(f"{unrouted}, so there is no other way to be had")
     if unrouted is not None:
         # On the sheet and not only on the terminal: a line nobody tried to improve and one
         # that could not be improved are different plans.
@@ -1122,6 +1187,7 @@ def _run_plan(
                 snapshot=where.snapshot,
                 max_rounds=rounds,
                 keep_line=route is not None,
+                hold_start=asked.hold_start,
                 over=over,
                 loose=loose,
                 **shared,

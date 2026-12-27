@@ -565,18 +565,23 @@ def how_to_pass(request: PlanRequest, path: Path) -> str:
         return "re-route to draw through it"
     return (
         f"this plan is your own line, so the next repair takes it by the point, where there is a "
-        f"way, and keeps the rest: longrun repair {path} --out DIR"
+        f"way, and keeps the rest: {how_to_repair(path)}"
     )
 
 
-def how_to_stay_out(request: PlanRequest) -> str:
-    """How the line comes to stay out of an area that was added to `request`."""
+def how_to_stay_out(request: PlanRequest, path: Path) -> str:
+    """How the line comes to stay out of an area that was added to the plan at `path`."""
     if has_ends(request):
         return "re-route to honour it"
     return (
-        f"{OWN_LINE}, so ask for other ways past the stretch that is in the area, and choose one: "
-        "they stay out of it"
+        f"this plan is your own line, so the next repair takes it off the area, where there is a "
+        f"way round, and keeps the rest: {how_to_repair(path)}"
     )
+
+
+def how_to_repair(path: Path) -> str:
+    """Both places a runner can have their own line, stored at `path`, repaired again from."""
+    return f"Repair on the page, or longrun repair {path} --out DIR"
 
 
 #: A detour this near the line it left is still on the line's own street, looked at this often.
@@ -883,6 +888,7 @@ __all__ = [
     "freed_note",
     "has_ends",
     "how_to_pass",
+    "how_to_repair",
     "how_to_stay_out",
     "insert_via",
     "keep_locks",

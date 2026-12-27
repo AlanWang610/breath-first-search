@@ -629,7 +629,11 @@ class _Reader:
             raise CannotDo(
                 f"{name!r} is not the name of a street or place, so it cannot be avoided."
             )
-        self._needs_ends(f"stay off {name}")
+        self._needs_ends(
+            f"stay off {name}",
+            f'or have the line repaired off it: `longrun repair plan.json --avoid-name "{name}"`, '
+            "or draw an area over it on the map and press Repair",
+        )
         return Proposal(
             operation="avoid",
             place=name,
@@ -643,11 +647,18 @@ class _Reader:
         does = "add it to the plan, draw the line again and re-score it"
         if not has_ends(self.plan.request):
             # A line the runner brought is moved by a repair and by nothing here (ADR 0140).
-            does = "add it to the plan. The line is yours, so `longrun repair` then takes it there"
+            does = (
+                "add it to the plan. The line is yours, so the next repair takes it there: Repair "
+                "on the page, or `longrun repair`"
+            )
         return Proposal(operation="via", place=name, summary=f"Go via {name}: {does}.")
 
     def reroute(self) -> Proposal:
-        self._needs_ends("draw the line again")
+        self._needs_ends(
+            "draw the line again",
+            "or have it repaired, which keeps the rest of it: Repair on the page, or "
+            "`longrun repair plan.json`",
+        )
         return Proposal(
             operation="reroute",
             summary="Draw the whole line again through the plan's points, and re-score it.",
@@ -859,14 +870,14 @@ class _Reader:
                 return segment.id
         return f"km {start_m / 1000:.2f} to {end_m / 1000:.2f}"
 
-    def _needs_ends(self, what: str) -> None:
+    def _needs_ends(self, what: str, instead: str) -> None:
         from longrun.core.plan.edits import OWN_LINE
 
         request = self.plan.request
         if request.start is None or request.end is None:
             raise CannotDo(
                 f"I cannot {what}: {OWN_LINE}. Ask for another way past a stretch of it instead, "
-                "or replace one on the map."
+                f"{instead}."
             )
 
     def _day(self, word: str | None) -> date_type | None:

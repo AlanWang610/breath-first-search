@@ -517,6 +517,8 @@ def check_11_passes_through(route: Route, request: PlanRequest) -> CheckResult |
     how = "`longrun repair` of this plan takes the line by it where there is a way"
     if request.start is not None and request.end is not None:
         how += ", and `longrun edit reroute` draws all of it again through the point"
+    else:
+        how += ", as Repair on the page does"
     return _result(11, "passes_through", offenders, how if kept else None)
 
 

@@ -24,6 +24,8 @@ from longrun.core.models.plan import Plan
 from longrun.core.plan.edits import (
     OWN_LINE,
     NotAnEdit,
+    has_ends,
+    how_to_repair,
     scored_at,
     with_chosen,
 )
@@ -167,7 +169,10 @@ def reroute(
         report(note)
     request = stored.request
     if request.start is None or request.end is None:
-        raise NotAnEdit(f"{OWN_LINE}. Replace a stretch of it instead")
+        raise NotAnEdit(
+            f"{OWN_LINE}. Replace a stretch of it instead, or have it repaired, which keeps the "
+            f"rest: {how_to_repair(path)}"
+        )
 
     drawn = drawn_again(stored.manifest.drawn_with, stored.profile)
     if stored.manifest.drawn_with is None:
@@ -200,6 +205,71 @@ def reroute(
         report(text)
     report(f"redrew {was_km:.2f} -> {line.length_m / 1000:.2f} km")
     return rescore_into(path, stored, line, settings, report, only=only, policy=pad.policy)
+
+
+def repair(
+    path: Path,
+    settings: ToolSettings,
+    report: Report,
+    *,
+    minutes: float | None = None,
+    neutral: bool = False,
+) -> Plan:
+    """Repair a stored line of the runner's own again, in place (scope 6.1, ADR 0144).
+
+    `longrun repair plan.json` through the same `planning.run_repair`: the line is taken off what
+    the request avoids and by the points it asks for, then improved where it is flagged. What is
+    this function's is that it changes a plan that is there, as `reroute` does. The plan keeps its
+    id and its hour, and is left as it was when no router answers or the time ran out.
+
+    The preferences are today's under what the plan asked for itself, as for any search. A line
+    nobody drew has no vector of its own to be improved with.
+    """
+    from longrun.core.plan.attempts import tries
+    from longrun.core.plan.diff import plan_diff
+    from longrun.core.plan.refresh import RefreshDelta, Refreshed, unreached
+    from longrun.core.plan.warnings import kept_line
+    from longrun.planning import Where, budget_for, run_repair
+
+    stored = load_plan(path)
+    if has_ends(stored.request):
+        raise NotAnEdit(DRAWN_HERE)
+    ran = run_repair(
+        path,
+        {},
+        Where(
+            root=settings.root,
+            offline=settings.offline,
+            router_url=settings.router_url,
+            snapshot=settings.snapshot,
+        ),
+        cache_path=settings.cache_path,
+        budget=budget_for(minutes),
+        profile=todays_profile(stored),
+        out=path,
+        start_at=scored_at(stored),
+        neutral=neutral,
+        must_improve=True,
+        report=report,
+    )
+    assert ran.outcome.plan is not None
+    plan = ran.outcome.plan.model_copy(update={"id": stored.id})
+    short = tuple(sorted(unreached(plan) - unreached(stored)))
+    store_rescored(Refreshed(plan, RefreshDelta(), short), path)
+    report(tries(plan.attempts))
+    for line in plan_diff(stored, plan).lines():
+        report(line)
+    for result in plan.results:
+        if (kept := kept_line(result)) is not None:
+            report(f"{result.name}: {kept}")
+    return plan
+
+
+#: What a plan with a start and an end is told where a repair of it was asked for in place.
+DRAWN_HERE = (
+    "this plan was drawn between a start and an end, so there is no line of your own to keep: "
+    "re-route it instead (POST /api/plans/{id}/reroute, Re-route on the page)"
+)
 
 
 def refresh(
@@ -349,6 +419,7 @@ __all__ = [
     "load_plan",
     "open_router",
     "refresh",
+    "repair",
     "reroute",
     "rescore_into",
     "todays_profile",

@@ -233,6 +233,28 @@ class RerouteEdit(Body):
     )
 
 
+class RepairEdit(Body):
+    """`longrun repair plan.json`: improve the runner's own line again, as its request now stands.
+
+    What is asked of the run is the stored request's, as it is for a re-route, and so is the router.
+    """
+
+    #: Strict, or `true` is one minute.
+    minutes: float | None = Field(
+        default=None, strict=True, description="How long the search may take: 3 when left out."
+    )
+    neutral: bool = Field(
+        default=False, description="Draw without the runner's fitted vector or hills."
+    )
+
+    @model_validator(mode="after")
+    def _can_be_asked(self) -> RepairEdit:
+        from longrun.planning import budget_for
+
+        budget_for(self.minutes)
+        return self
+
+
 class VerdictSubmission(Body):
     """What the Judge panel sends: the fields `longrun label verdict` takes, and no others.
 
@@ -554,7 +576,7 @@ def create_app(
                 raise HTTPException(status_code=404, detail=f"no job {job_id!r}") from exc
         return _job_view(jobs, job_id, status)
 
-    # --- the gestures (scope 10.3: five in M12.2, `reroute` in M32) ------------------
+    # --- the gestures (scope 10.3: five in M12.2, `reroute` in M32, then `repair`) ---
     #
     # Every one of them takes an **id** and never a path (ADR 0036), and every one of them
     # is a `jobs.submit(work)` rather than work done on the handler's thread. `submit` is
@@ -638,7 +660,7 @@ def create_app(
         The line is left where it is, and the job says so. Drawing one through the new
         point is a routing call against a policy that was frozen when the plan began, and
         that is `/reroute` - see the note on `_drawn_without`. A repaired line has none to be
-        drawn again with: the next `longrun repair` of it goes by the point (ADR 0140).
+        drawn again with: it goes by the point at the next `/repair` (ADR 0140, 0144).
         """
         path = _writable(plan_id)
         try:
@@ -689,7 +711,7 @@ def create_app(
             return (
                 _with_request(plan, avoid_polygons=polygons),
                 f"{len(polygons)} avoid area(s) on this plan; {_drawn_without}; "
-                f"{how_to_stay_out(plan.request)}",
+                f"{how_to_stay_out(plan.request, path)}",
             )
 
         return _started(plan_id, path, lambda report: _edit_request(path, plan_id, change, report))
@@ -741,11 +763,12 @@ def create_app(
         the contract tier draws through a real one.
 
         Refused synchronously: a plan with no start and end (repair mode - there is nothing
-        to route between) and a scorer nobody answers to. A router that is down is the
-        job's failure, in its event log, because finding that out is the work.
+        to route between, and `/repair` is its step) and a scorer nobody answers to. A router
+        that is down is the job's failure, in its event log, because finding that out is the work.
         """
         import anyio
 
+        from longrun.core.plan.edits import OWN_LINE
         from longrun.core.scorers.registry import SCORERS
 
         path = _writable(plan_id)
@@ -754,8 +777,8 @@ def create_app(
         if not await anyio.to_thread.run_sync(_has_endpoints, path):
             raise HTTPException(
                 status_code=422,
-                detail="this plan's request has no start and end to route between "
-                "(a repaired route is the runner's own line, not one drawn here)",
+                detail=f"{OWN_LINE}, and drawing it again would replace it: repair it instead "
+                "(POST /api/plans/{id}/repair, Repair on the page), which keeps the rest of it",
             )
 
         return _started(
@@ -763,6 +786,26 @@ def create_app(
             path,
             lambda report: _reroute(path, plan_id, set(edit.only) or None, report),
         )
+
+    @app.post("/api/plans/{plan_id}/repair", status_code=202)
+    async def repair_plan(plan_id: str, edit: RepairEdit) -> JobView:
+        """Repair a line of the runner's own again, through the stored request (scope 6.1, 10.3).
+
+        `/reroute` for a plan that was brought and not drawn (ADR 0144): the line is taken off
+        what it is to avoid and by the points it is to pass, improved where it is flagged, and
+        kept everywhere else. Locked stretches stay as they are.
+
+        Refused synchronously: a plan with a start and an end, which `/reroute` draws again. A
+        router that is down is the job's failure, as it is there, and the plan is left as it was.
+        """
+        import anyio
+
+        from longrun.agent.edits import DRAWN_HERE
+
+        path = _writable(plan_id)
+        if await anyio.to_thread.run_sync(_has_endpoints, path):
+            raise HTTPException(status_code=422, detail=DRAWN_HERE)
+        return _started(plan_id, path, lambda report: _repair(path, plan_id, edit, report))
 
     @app.get("/api/regions")
     async def list_regions() -> list[dict[str, Any]]:
@@ -838,8 +881,8 @@ def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
 #: half of a line was already drawn under would cost that invariant and buy a line that is
 #: half one thing and half another. The honest option is a whole re-route, which is a
 #: routing call: `POST /api/plans/{id}/reroute` from the map (M32), `longrun edit reroute`
-#: from a shell. A repaired line has nothing to route between, and is told what works there
-#: (`edits.how_to_pass`).
+#: from a shell. A repaired line has nothing to route between: `POST /api/plans/{id}/repair`
+#: and `longrun repair` take it there instead (`edits.how_to_pass`).
 _drawn_without = "the stored line was drawn without it"
 
 
@@ -883,7 +926,7 @@ def _receipt(plan_id: str, plan: Any) -> Any:
     return Scratchpad(plan_id=plan_id, request=plan.request, route=plan.route, status="complete")
 
 
-# The four below are `agent.edits`, which the chat pane and the MCP tools call too: one
+# The ones below are `agent.edits`, which the chat pane and the MCP tools call too: one
 # orchestration behind every surface (scope 3.9). What is theirs is only the receipt.
 
 
@@ -947,6 +990,22 @@ def _reroute(path: Path, plan_id: str, only: set[str] | None, report: Any) -> An
     from longrun.tools.base import ToolSettings
 
     return _receipt(plan_id, reroute(path, ToolSettings.from_env(), report, only=only))
+
+
+def _repair(path: Path, plan_id: str, edit: RepairEdit, report: Any) -> Any:
+    from longrun.agent.edits import repair
+    from longrun.tools.base import ToolSettings
+
+    return _receipt(
+        plan_id,
+        repair(
+            path,
+            ToolSettings.from_env(),
+            report,
+            minutes=edit.minutes,
+            neutral=edit.neutral,
+        ),
+    )
 
 
 def _finish(outcome: Any, plans: Path, report: Any) -> Any:

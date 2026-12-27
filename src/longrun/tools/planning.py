@@ -226,12 +226,11 @@ def _run(
         BadRequest,
         Places,
         Where,
-        already_there,
         budget_for,
         build_request,
         one_vector,
-        read_line,
         run_plan,
+        run_repair,
     )
     from longrun.runtime import runners_cache
 
@@ -253,33 +252,41 @@ def _run(
         one_vector(neutral, avoid_high_stress)
         budget = budget_for(minutes)
         profile = profile_in_use()
-        route, stored, loose = read_line(Path(gpx), budget) if gpx is not None else (None, None, [])
-        with runners_cache(
-            settings.cache_path, offline=settings.offline, root=settings.root
-        ) as cache:
-            asked = build_request(
+        if gpx is not None:
+            ran = run_repair(
+                Path(gpx),
                 fields,
-                place=Places(where, cache, budget, said.append),
-                route=route,
-                stored=stored,
-                forget=forget,
-                curves=profile.pacing.value,
-            )
-            ran = run_plan(
-                asked,
                 where,
-                cache=cache,
+                cache_path=settings.cache_path,
                 budget=budget,
                 profile=profile,
-                route=route,
-                over=already_there(Path(out_dir) / "plan.json", route),
-                loose=loose,
+                out=Path(out_dir) / "plan.json",
+                forget=forget,
                 rounds=rounds,
                 neutral=neutral,
-                avoid_high_stress=avoid_high_stress,
-                alternatives=alternatives,
                 report=said.append,
             )
+        else:
+            with runners_cache(
+                settings.cache_path, offline=settings.offline, root=settings.root
+            ) as cache:
+                asked = build_request(
+                    fields,
+                    place=Places(where, cache, budget, said.append),
+                    curves=profile.pacing.value,
+                )
+                ran = run_plan(
+                    asked,
+                    where,
+                    cache=cache,
+                    budget=budget,
+                    profile=profile,
+                    rounds=rounds,
+                    neutral=neutral,
+                    avoid_high_stress=avoid_high_stress,
+                    alternatives=alternatives,
+                    report=said.append,
+                )
     except (BadRequest, RoutingError, BudgetExceeded, CacheMiss, OSError) as exc:
         return {"checked": False, "reason": str(exc), "log": said}
 
