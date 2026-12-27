@@ -35,7 +35,8 @@ four paths open on foot by their own tags, two of them trails of a park district
 not to run, and led 0.6 km round, for a lock that is as likely on the bar for cars. Of 1,745 locked gates on
 ways, 1,302 are on a road, a track or a cycleway. The two tags contradict each other and nothing here can say
 which is right, so both are said, with the kilometre, a `gate` waypoint to look out for, and check 5 undecided.
-The Atherton gate is such a one: it is on a way tagged `foot=designated`. Harvard Yard's still fails.
+The Atherton gate is such a one: it is on a way tagged `foot=designated`. A mapper's `note` on a gate in doubt is
+quoted, and that one says it is for members only. Harvard Yard's still fails.
 
 A lock on a lift gate or a bollard is in doubt and not shut: it is the bar that is locked, and people walk
 round it.

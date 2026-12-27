@@ -145,12 +145,13 @@ def test_a_lock_on_a_way_for_walkers_or_for_cars_is_said_and_has_its_waypoint(
     ground.way(PATH, *[(0, y) for y in range(0, 501, 20)], **way)
     ground.way(BEYOND, *[(0, y) for y in range(500, 1001, 20)], **way)
     ground.around()
-    ground.gate(0, 500, locked="yes", access="private")
+    ground.gate(0, 500, locked="yes", access="private", note="For members  only")
     result, segments, _ = ground.legality(ways=lambda y: PATH if y < 500 else BEYOND)
     assert not result.flags and _verdicts(result) == ["doubt"]
     assert [w.label for w in result.waypoints] == ["gate, may be shut"]
     [said] = sentences(unverified([result], segments))
     assert "km 0.50" in said and "locked=yes" in said
+    assert 'a note on the map says "For members only"' in said
 
 
 def test_nobody_on_foot_is_shut_on_a_road_too(tmp_path: Path) -> None:

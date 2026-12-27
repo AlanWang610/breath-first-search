@@ -24,6 +24,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
+from textwrap import shorten
 from typing import TYPE_CHECKING, Any, Literal
 
 from longrun.core.data.file_store import LayerNotFound
@@ -104,6 +105,10 @@ _ONE_VISIT_M = 100.0
 #: The largest property whose own gate is known for one: every way out of the ground behind it
 #: that is not shut is looked for this far.
 _PROPERTY_M = 600.0
+
+
+#: As much of a mapper's note as is quoted.
+_NOTE_CHARS = 160
 
 
 class GatesUntagged(LayerNotFound):
@@ -323,6 +328,9 @@ def _judged(
     if code is None:
         return gate
     doubt = _doubt(tags, code, kind, arms, used, on_it=on_it)
+    if doubt and (note := " ".join(str(tags.get("note") or tags.get("description") or "").split())):
+        # Often the one thing that settles it: "for exclusive use of members".
+        doubt += f'; a note on the map says "{shorten(note, _NOTE_CHARS, placeholder=" ...")}"'
     return replace(gate, verdict="doubt" if doubt else "shut", doubt=doubt)
 
 
