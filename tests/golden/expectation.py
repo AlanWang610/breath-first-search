@@ -60,6 +60,10 @@ QUANTITY_DP = 1
 #: precision of any physical quantity here and far above cross-platform f64 drift.
 HASH_DP = 6
 
+#: The same for metres, which are differences of UTM coordinates of some millions: two machines'
+#: differ by 1e-8, and of the thousands on a long route a few fell either side of a sixth place.
+HASH_METRES_DP = 2
+
 #: How many flags per scorer the expectation carries. Scope 3.4's product is the worst
 #: segments with reasons, not all of them.
 WORST_N = 5
@@ -136,7 +140,10 @@ def measurements_hash(plan: Plan) -> str:
         [
             result.name,
             measurement.segment_id,
-            sorted((key, _round(value, HASH_DP)) for key, value in measurement.values.items()),
+            sorted(
+                (key, _round(value, HASH_METRES_DP if key.endswith("_m") else HASH_DP))
+                for key, value in measurement.values.items()
+            ),
             round(measurement.confidence, HASH_DP),
         ]
         for result in sorted(plan.results, key=lambda r: r.name)

@@ -76,3 +76,8 @@ force. NWS says only what is in force now, so a day that is past cannot be recor
 where it joins it, which is rounding, and that point is now where the next detour may leave from (ADR 0123).
 So the second one is asked for from 48 m sooner. All the other rows came back from the running kcmetro graph
 as they were, and so did the plan.
+
+**Router answers recorded again on 2026-12-28.** Where an avoided street is touched to close it was
+settled by the last bits of a distance where several places had the same room, and Windows asked for
+another area than Linux had recorded. It is settled to the millimetre now (`street_block._dots`), so the
+areas are others again. The answers are from the graph `snapshot.json` names, and the plan is the same.

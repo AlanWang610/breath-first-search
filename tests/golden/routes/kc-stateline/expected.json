@@ -511,7 +511,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "6180844da68d3f76af16d28d784c4c8f2dc44602795b769d64fcb482f057e199",
+  "measurements_sha256": "5902e4d99b2b3c9d93e675acbf9ef119429ff7c034118b9d1eff226ad61328e6",
   "pacing": {
     "duration_s": 1160.3,
     "finish": "2026-09-15T08:19:20"

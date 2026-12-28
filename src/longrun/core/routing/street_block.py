@@ -156,7 +156,9 @@ def _dots(steps: _Steps, chosen: NDArray[np.bool_], clear_of: NDArray[np.bool_])
         (row, _), away = shapely.STRtree(others).query_nearest(
             at, max_distance=_ROOM_M, return_distance=True, all_matches=False
         )
-        room[row] = away
+        # Beside a straight way every step has the same room but for its last bits, and those are
+        # the machine's: one closed the street in another place on Windows than on Linux.
+        room[row] = np.round(away, 3)
     # The roomiest first, then the nearest its piece's middle, where it is on nothing else's.
     owner = steps.owner[mine]
     first = np.r_[True, owner[1:] != owner[:-1]]

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 import pytest
 import shapely
 from shapely.geometry import LineString
@@ -155,3 +156,27 @@ def test_a_street_with_nothing_beside_it_is_closed(ways: list[Any]) -> None:
 
     assert _state(found, (0, 0), (600, 0)) == "closed"
     assert found.corners.is_empty
+
+
+def test_the_last_bits_of_a_coordinate_do_not_move_what_is_closed() -> None:
+    """A path follows a stretch of the street four metres off, so no place on it has more room
+    than another. Which had was the machine's rounding, and the router was asked for another area
+    on Windows than on Linux."""
+    street = _line((0, 0), (97, 0), (201, 0), (303, 0))
+    path = _line((88, 4), (212, 4), (212, 400))
+    sides = [_line((x, -50), (x, 0)) for x in (97, 201)]
+
+    def somewhere(line: LineString, seed: int) -> Any:
+        """On the ground, in UTM metres and at a slant, each number an ulp or two off."""
+        x, y = shapely.get_coordinates(line).T
+        at = np.stack([360_000 + 0.8 * x - 0.6 * y, 4_320_000 + 0.6 * x + 0.8 * y], axis=1)
+        off = np.random.default_rng(seed).integers(-2, 3, at.shape) if seed else 0
+        return shapely.linestrings(at + np.spacing(at) * off)
+
+    def closed(seed: int) -> Any:
+        found = _found([somewhere(street, seed)], [somewhere(w, seed) for w in (path, *sides)])
+        return shapely.get_coordinates(shapely.centroid(shapely.get_parts(found.closed)))
+
+    assert len(closed(0)) == 3
+    for seed in range(1, 9):
+        np.testing.assert_allclose(closed(seed), closed(0), rtol=0, atol=0.001)
