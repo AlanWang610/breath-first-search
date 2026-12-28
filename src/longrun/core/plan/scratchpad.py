@@ -26,7 +26,7 @@ from longrun.core.models.plan import Attempt, Manifest, TradeOff
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.models.request import LockedRange, LockSource, PlanRequest
 from longrun.core.models.routing import RoutingPolicy
-from longrun.core.plan.whole import write_whole
+from longrun.core.plan.whole import read_whole, write_whole
 
 JobStatus = Literal["running", "complete", "failed"]
 
@@ -151,7 +151,7 @@ class Scratchpad(BaseModel):
 
     @classmethod
     def load(cls, path: Path | str) -> Scratchpad:
-        return cls.model_validate_json(Path(path).read_text(encoding="utf-8"))
+        return cls.model_validate_json(read_whole(Path(path)))
 
     @classmethod
     def loads(cls, blob: str) -> Scratchpad:
@@ -183,7 +183,7 @@ def plan_beside(path: Path) -> tuple[Path | None, str] | None:
 def _json(path: Path) -> dict[str, Any]:
     """The object in the file at `path`, empty where there is none to read."""
     try:
-        found = json.loads(path.read_text(encoding="utf-8"))
+        found = json.loads(read_whole(path))
     except (OSError, ValueError):
         return {}
     return found if isinstance(found, dict) else {}

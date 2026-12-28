@@ -468,7 +468,8 @@ def test_a_point_added_to_a_repaired_plan_is_gone_by_at_the_next_repair_and_that
     else:
         said = _by_page(path)
     assert not _passes(_read(path)), "the edit moves nothing"
-    assert f"longrun repair {path} --out DIR" in said
+    # JSON, and a tool's answer printed, double each backslash of a Windows path.
+    assert f"longrun repair {path} --out DIR" in said.replace("\\\\", "\\")
 
     again = tmp_path / "again"
     _shell("repair", str(path), *fixed[2:], "--out", str(again))

@@ -28,6 +28,8 @@ import yaml
 from pydantic import ValidationError
 
 from longrun.core.models.profile import PreferenceEntry, PreferenceProfile, Provenance
+from longrun.core.plan.whole import read_whole, write_whole
+from longrun.core.preferences.alone import alone_in
 from longrun.core.preferences.floors import (
     FloorViolation,
     check_traffic_tolerance,
@@ -74,7 +76,7 @@ def load_profile(path: Path | None = None) -> PreferenceProfile:
         return load_defaults()
 
     try:
-        raw = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
+        raw = yaml.safe_load(read_whole(target)) or {}
     except yaml.YAMLError as exc:
         raise ProfileError(f"could not parse profile at {target}: {exc}") from exc
 
@@ -127,14 +129,42 @@ def save_entry(
 
     Checked before it lands: the new text must load as a profile, pass the safety floors,
     and read back `entry` for `key`. Written through a temporary file, so a failure leaves
-    the old one whole.
+    the old one whole, and alone with it, so that two axes saved at once are both kept.
     """
-    import re
-
     if key not in PreferenceProfile.model_fields or key == "version":
         raise ProfileError(f"unknown preference {key!r}")
     target = path or profile_path_from_env()
-    existing = target.read_text(encoding="utf-8") if target.exists() else ""
+    with alone_in(target.parent):
+        _put_entry(key, entry, target, comment)
+    return target
+
+
+def save_stated(
+    key: str,
+    value: Any,
+    weight: float | None = None,
+    on: date | None = None,
+    path: Path | None = None,
+) -> PreferenceProfile:
+    """`state_entry` on the profile as it is on disk, and `save_entry`, as one step.
+
+    `{"cool": 0}` keeps the other parts of its axis from the file. Read before another save and
+    written after it, they would undo what that one said.
+    """
+    target = path or profile_path_from_env()
+    with alone_in(target.parent):
+        stated = state_entry(load_profile(target), key, value, weight, on)
+        _put_entry(key, getattr(stated, key), target)
+    return stated
+
+
+def _put_entry(
+    key: str, entry: PreferenceEntry[Any], target: Path, comment: str | None = None
+) -> None:
+    """What `save_entry` does, for a caller that is `alone_in` the folder."""
+    import re
+
+    existing = read_whole(target) if target.exists() else ""
     block = yaml.safe_dump({key: entry.model_dump(mode="json")}, sort_keys=False)
 
     lines = existing.splitlines(keepends=True)
@@ -163,11 +193,7 @@ def save_entry(
     if getattr(written, key) != entry:
         raise ProfileError(f"writing {key} into {target} would not read back what was written")
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    staging = target.with_name(target.name + ".tmp")
-    staging.write_text(text, encoding="utf-8", newline="")
-    staging.replace(target)
-    return target
+    write_whole(target, text)
 
 
 #: A surface preference said out loud and given no strength. The shipped entry's 0.1 belongs

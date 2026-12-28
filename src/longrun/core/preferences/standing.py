@@ -20,21 +20,20 @@ stricter floor that silently stopped applying is the worst way for this to go wr
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from threading import Lock
-from typing import IO, Any, Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from longrun.core.geo.gpx import haversine_m
 from longrun.core.models.geometry import LatLon, RoutePoint
-from longrun.core.plan.whole import write_whole
+from longrun.core.plan.whole import read_whole, write_whole
+from longrun.core.preferences.alone import alone_in
 from longrun.core.preferences.floors import (
     DEFAULT_FLOORS,
     FloorViolation,
@@ -176,20 +175,22 @@ def raise_floor(
     keep themselves safe is not taken back by the command that raises it.
     """
     path = (directory or standing_dir()) / FLOORS_FILE
-    raw = {**_read(path), name: value}
-    floors = _tightened(raw, path)
-    held = getattr(load_floors(path.parent), name)
-    if getattr(floors, name) > held:
-        raise FloorViolation(
-            f"{name} was raised to {held:g}, and {value:g} would loosen it; a floor set by "
-            f"mistake is corrected by hand in {path}"
-        )
-    if save:
-        _write(
-            path,
-            {key: getattr(floors, key) for key in raw},
-            "Safety floors raised above the shipped ones. A looser value is refused when read.",
-        )
+    _tightened({name: value}, path)  # one refused on its own makes no folder
+    with writing(directory) if save else nullcontext():
+        raw = {**_read(path), name: value}
+        floors = _tightened(raw, path)
+        held = getattr(load_floors(path.parent), name)
+        if getattr(floors, name) > held:
+            raise FloorViolation(
+                f"{name} was raised to {held:g}, and {value:g} would loosen it; a floor set by "
+                f"mistake is corrected by hand in {path}"
+            )
+        if save:
+            _write(
+                path,
+                {key: getattr(floors, key) for key in raw},
+                "Safety floors raised above the shipped ones. A looser value is refused when read.",
+            )
     return floors
 
 
@@ -273,7 +274,7 @@ def _read(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        raw = yaml.safe_load(read_whole(path)) or {}
     except yaml.YAMLError as exc:
         raise ProfileError(f"could not parse {path}: {exc}") from exc
     if not isinstance(raw, dict):
@@ -287,48 +288,11 @@ def _write(path: Path, data: dict[str, Any], header: str) -> None:
     write_whole(path, text)
 
 
-#: The file two processes agree on. Empty, and left where it is.
-LOCK_FILE = ".lock"
-
-_THREADS = Lock()
-
-
 @contextmanager
 def writing(directory: Path | None = None) -> Iterator[None]:
-    """Alone with the remarks and the notes for a read, a change and a write.
-
-    Against the API's threads and against another process: the system drops the lock when its
-    holder ends, however it ends. Not to be taken twice by one caller.
-    """
-    where = directory or standing_dir()
-    where.mkdir(parents=True, exist_ok=True)
-    with _THREADS, (where / LOCK_FILE).open("a+b") as handle:
-        _hold(handle)
-        try:
-            yield
-        finally:
-            _let_go(handle)
-
-
-if sys.platform == "win32":  # pragma: no cover
-    import msvcrt
-
-    def _hold(handle: IO[bytes]) -> None:
-        handle.seek(0)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-
-    def _let_go(handle: IO[bytes]) -> None:
-        handle.seek(0)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-
-else:
-    import fcntl
-
-    def _hold(handle: IO[bytes]) -> None:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-
-    def _let_go(handle: IO[bytes]) -> None:
-        fcntl.flock(handle, fcntl.LOCK_UN)
+    """Alone with the remarks and the notes, as `alone_in` says."""
+    with alone_in(directory or standing_dir()):
+        yield
 
 
 __all__ = [

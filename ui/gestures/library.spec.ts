@@ -229,6 +229,40 @@ test("an edit leaves a version, and the two are compared on the page", async ({ 
   await expect(open.getByLabel("Comparison")).toContainText("The same line.");
 });
 
+test("a comparison is shown only while the box says what was compared", async ({ app }) => {
+  await app.open();
+  const open = app.page.locator(".open-plan");
+  for (const segment of [9, 12]) {
+    await say(app, `lock segment ${segment}`);
+    await app.write(() => chat(app).getByRole("button", { name: "Lock it" }).last().click());
+  }
+  await open.getByText("2 earlier versions").click();
+  const box = open.getByLabel("This plan with");
+  const compare = open.getByRole("button", { name: "Compare" });
+  const shown = open.getByLabel("Comparison");
+
+  await compare.click();
+  await expect(shown).toBeVisible();
+  await box.selectOption("v1");
+  await expect(shown).toHaveCount(0);
+
+  // An answer that comes after the box was changed is not shown under the new choice.
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await app.page.route("**/diff?a=1", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const came = app.page.waitForResponse((r) => r.url().endsWith("/diff?a=1"));
+  await compare.click();
+  await box.selectOption("v2");
+  answer();
+  await (await came).finished();
+  await expect(shown).toHaveCount(0);
+  await box.selectOption("v1");
+  await expect(shown).toBeVisible();
+});
+
 test("every export button gives a file, or says why it cannot", async ({ app }) => {
   await app.open();
   const exports = app.page.locator(".exports");

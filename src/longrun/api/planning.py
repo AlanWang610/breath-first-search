@@ -18,6 +18,7 @@ from pydantic import Field, model_validator
 # globals. Not a cycle: `app.py` imports this module inside `create_app`.
 from longrun.api.app import JobView, _plan_path
 from longrun.api.body import Body
+from longrun.core.plan.whole import read_whole
 
 if TYPE_CHECKING:  # pragma: no cover
     from fastapi import FastAPI
@@ -107,7 +108,7 @@ def _find_alternatives(
     from longrun.core.plan.scratchpad import Scratchpad
     from longrun.tools.base import ToolSettings
 
-    stored = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    stored = Plan.model_validate_json(read_whole(path))
     settings = ToolSettings.from_env()
     found = alternatives_for(
         stored,
@@ -136,8 +137,8 @@ def _current_alternatives(path: Path, kept: Path) -> dict[str, Any]:
 
     if not kept.is_file():
         return {"found": None, "reason": None}
-    found = StretchAlternatives.model_validate_json(kept.read_text(encoding="utf-8"))
-    stored = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    found = StretchAlternatives.model_validate_json(read_whole(kept))
+    stored = Plan.model_validate_json(read_whole(path))
     if (reason := stale(found, stored)) is not None:
         return {"found": None, "reason": reason}
     return {"found": found.model_dump(mode="json"), "reason": None}
@@ -152,7 +153,7 @@ def _move_start(path: Path, plan_id: str, at: time_type, report: Any) -> Any:
     from longrun.runtime import RESCORE_LATENCY_BUDGET_S, open_context
     from longrun.tools.base import ToolSettings
 
-    stored = Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    stored = Plan.model_validate_json(read_whole(path))
     settings = ToolSettings.from_env()
     start_at = scored_at(stored, at=at)
     affected = affected_scorers(stored, start_at=start_at)

@@ -118,7 +118,7 @@ class RegionSource:
             return question()
         except (errors.UndefinedTable, errors.InvalidSchemaName, errors.InsufficientPrivilege):
             why = f"the database has no tables to read for {self.region}"
-        except (errors.OperationalError, errors.InterfaceError):
+        except (errors.OperationalError, errors.InterfaceError, ConnectionError, TimeoutError):
             why = f"the region database for {self.region} " + (
                 f"did not answer in {ANSWER_LIMIT_S:.0f} s"
                 if given_up.is_set()

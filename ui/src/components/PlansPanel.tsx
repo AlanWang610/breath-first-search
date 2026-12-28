@@ -6,7 +6,7 @@
  * column of buttons on every row. A refresh is a job like any edit. A comparison and an
  * export change nothing, so they answer where they were asked.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, EXPORT_FORMATS } from "../api";
 import type { ExportFormat, Plan, PlanDiff, PlanSummary, PlanVersion } from "../api";
 import { versionText, whatDiffers } from "../lib/plan";
@@ -122,6 +122,13 @@ function Refresh({ plan, busy, onRefresh }: Pick<Props, "busy" | "onRefresh"> & 
   );
 }
 
+interface Answer {
+  plan: Plan;
+  chosen: string;
+  diff?: PlanDiff;
+  error?: string;
+}
+
 function Compare({
   id,
   plan,
@@ -135,13 +142,12 @@ function Compare({
 }) {
   const [versions, setVersions] = useState<PlanVersion[]>([]);
   const [against, setAgainst] = useState("");
-  const [diff, setDiff] = useState<PlanDiff | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // With what was compared: a difference is placed along the side the comparison had on the map.
+  const [answer, setAnswer] = useState<Answer | null>(null);
+  const asked = useRef(0);
 
   // Every edit makes a version, and `plan` is replaced whenever one lands.
   useEffect(() => {
-    setDiff(null);
-    setError(null);
     setAgainst("");
     api
       .versions(id)
@@ -155,17 +161,21 @@ function Compare({
   const picked = earlier.find((version) => chosen === `v${version.number}`);
 
   async function compare() {
-    setError(null);
+    const mine = ++asked.current;
+    const other = chosen.slice(1);
+    let got: Pick<Answer, "diff" | "error">;
+    setAnswer(null);
     try {
-      const other = chosen.slice(1);
-      setDiff(
-        await api.diff(id, chosen.startsWith("v") ? { a: Number(other) } : { other }),
-      );
+      got = { diff: await api.diff(id, chosen.startsWith("v") ? { a: Number(other) } : { other }) };
     } catch (e) {
-      setDiff(null);
-      setError((e as Error).message);
+      got = { error: (e as Error).message };
     }
+    // A slow answer does not take the place of a later one.
+    if (mine === asked.current) setAnswer({ ...got, plan, chosen });
   }
+
+  // Only while it is about what is on the map and in the box.
+  const { diff, error } = answer?.plan === plan && answer.chosen === chosen ? answer : {};
 
   // With another plan the differences are measured along this one; between versions the
   // second side is the plan on the map.

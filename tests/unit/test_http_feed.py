@@ -316,7 +316,7 @@ def test_a_host_the_environment_exempts_is_not_sent_to_the_proxy(
 def test_a_proxy_that_cannot_be_used_is_said_and_not_gone_round(
     public_dns: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("https_proxy", raising=False)  # first: to Windows it is the same name
     monkeypatch.setenv("HTTPS_PROXY", "socks5://127.0.0.1:1")
-    monkeypatch.delenv("https_proxy", raising=False)
     with pytest.raises(httpx.UnsupportedProtocol, match="socks5"):
         get_public_bytes(PAGE, _ctx(SqliteCache()))

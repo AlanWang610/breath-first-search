@@ -215,7 +215,7 @@ def test_a_boston_plan_goes_to_bostons_router(
 def test_with_no_region_file_every_door_says_where_it_looked_and_what_to_set(
     door: Any, elsewhere: Path
 ) -> None:
-    said = door(elsewhere)
+    said = door(elsewhere).replace("\\\\", "\\")  # as JSON writes a Windows path
     assert str(elsewhere / "deploy/regions") in said and "LONGRUN_REGIONS_DIR" in said
     assert "no built region" not in said
 
@@ -281,7 +281,8 @@ def test_the_region_a_page_reads_of_is_the_checkouts(
     now = status.region_now(None, regions_dir() / "here.yaml")
     assert asked == {"root": installed, "terrain": installed / "data/terrain"}
     assert now.renew is not None
-    assert now.renew.startswith(f"uv run --directory {installed} longrun build-region deploy/")
+    config = Path("deploy/regions/here.yaml")
+    assert now.renew.startswith(f"uv run --directory {installed} longrun build-region {config}")
 
 
 def test_health_says_what_is_missing(elsewhere: Path, monkeypatch: pytest.MonkeyPatch) -> None:

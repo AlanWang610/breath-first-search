@@ -72,15 +72,16 @@ def register(server: Any, settings: ToolSettings) -> None:
             ProfileError,
             describe_entry,
             load_profile,
-            save_entry,
+            save_stated,
             state_entry,
         )
 
         try:
             held = profile_in_use()
-            stated = state_entry(load_profile(), key, value, weight, on=date.today())
             if confirmed:
-                save_entry(key, getattr(stated, key))
+                stated = save_stated(key, value, weight, on=date.today())
+            else:
+                stated = state_entry(load_profile(), key, value, weight, on=date.today())
         except (ProfileError, ValueError) as exc:
             return unavailable("profile_set", str(exc))
         return {

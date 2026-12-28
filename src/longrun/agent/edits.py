@@ -31,6 +31,7 @@ from longrun.core.plan.edits import (
 )
 from longrun.core.plan.versions import store_plan, store_rescored
 from longrun.core.plan.warnings import JUMPS_SAID
+from longrun.core.plan.whole import read_whole
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.data.base import Cache
@@ -45,7 +46,7 @@ Report = Callable[[str], Any]
 
 
 def load_plan(path: Path) -> Plan:
-    return Plan.model_validate_json(path.read_text(encoding="utf-8"))
+    return Plan.model_validate_json(read_whole(path))
 
 
 def with_request(plan: Plan, **fields: Any) -> Plan:

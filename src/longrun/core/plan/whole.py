@@ -7,6 +7,7 @@ server error about a plan that was going well.
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -14,6 +15,8 @@ from uuid import uuid4
 #: Windows does not put a file in the place of one that is open, and a read is short.
 TRIES = 40
 WAIT_S = 0.05
+#: Nor does it open one that is being put in place. Elsewhere no permission means no permission.
+READ_TRIES = TRIES if os.name == "nt" else 1
 
 
 def write_whole(path: Path, text: str) -> None:
@@ -35,6 +38,16 @@ def write_whole(path: Path, text: str) -> None:
         staging.unlink(missing_ok=True)
 
 
+def read_whole(path: Path) -> str:
+    """The text at `path`, which `write_whole` may be putting another in the place of."""
+    for _ in range(READ_TRIES - 1):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            time.sleep(WAIT_S)
+    return path.read_text(encoding="utf-8")
+
+
 def unwritable(path: Path, *, folder: bool = False) -> str | None:
     """Why no file can be written at `path`, or with `folder` none in it, or `None`.
 
@@ -51,4 +64,4 @@ def unwritable(path: Path, *, folder: bool = False) -> str | None:
     return None
 
 
-__all__ = ["unwritable", "write_whole"]
+__all__ = ["read_whole", "unwritable", "write_whole"]

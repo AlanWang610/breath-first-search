@@ -317,7 +317,7 @@ def container_launch(
         "LONGRUN_ROUTER_JAR": jar.as_posix(),
         "LONGRUN_ROUTER_CONFIG": direct.config.as_posix(),
     }
-    if hasattr(os, "getuid"):
+    if sys.platform != "win32":
         env["LONGRUN_ROUTER_USER"] = f"{os.getuid()}:{os.getgid()}"
     project = f"longrun-router-{entry.region}"
     argv = ["docker", "compose", "-p", project, "-f", str(COMPOSE), "up", "--detach"]

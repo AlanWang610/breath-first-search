@@ -7,6 +7,7 @@ each is tested at the scorer it reaches rather than at the file it is kept in.
 from __future__ import annotations
 
 import dataclasses
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -451,6 +452,24 @@ def test_a_floor_that_is_not_a_number_is_refused_typed_or_written(floor: str, va
         (standing_dir() / FLOORS_FILE).write_text(f"{floor}: {value.replace('inf', '.inf')}\n")
     with pytest.raises(ProfileError, match="finite"):
         load_standing()
+
+
+def test_two_floors_raised_at_once_are_both_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from longrun.core.preferences import standing
+
+    tightened = standing._tightened
+
+    def slowly(raw: dict[str, Any], path: Path) -> SafetyFloors:
+        time.sleep(0.05)
+        return tightened(raw, path)
+
+    monkeypatch.setattr(standing, "_tightened", slowly)
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(raise_floor, ["wbgt_hard_c", "dry_gap_hard_min"], [27.0, 40.0]))
+    held = standing.load_floors()
+    assert (held.wbgt_hard_c, held.dry_gap_hard_min) == (27.0, 40.0)
 
 
 def test_a_note_takes_no_infinite_radius() -> None:

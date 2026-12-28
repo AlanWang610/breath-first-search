@@ -96,21 +96,14 @@ def _do(proposal: Proposal, plan_path: Path, settings: ToolSettings) -> bool:
     from longrun.core.data.cache import CacheMiss
     from longrun.core.plan.edits import NotAnEdit
     from longrun.core.plan.versions import OutOfTime
-    from longrun.core.preferences.store import load_profile, save_entry, state_entry
+    from longrun.core.preferences.store import profile_path_from_env, save_stated
     from longrun.core.routing.base import RoutingError
 
     try:
         if proposal.operation == "preference":
             assert proposal.key is not None
-            stated = state_entry(
-                load_profile(None),
-                proposal.key,
-                proposal.value,
-                weight=proposal.weight,
-                on=date.today(),
-            )
-            where = save_entry(proposal.key, getattr(stated, proposal.key))
-            typer.echo(f"saved {proposal.key} to {where}")
+            save_stated(proposal.key, proposal.value, proposal.weight, on=date.today())
+            typer.echo(f"saved {proposal.key} to {profile_path_from_env()}")
         else:
             said: list[str] = []
 

@@ -8,6 +8,7 @@ how they are kept from drifting apart.
 from __future__ import annotations
 
 import json
+import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -208,6 +209,35 @@ def test_the_weight_a_panel_starts_a_surface_at_is_the_one_it_would_be_given(
     axes = {axis["key"]: axis for axis in client.get("/api/profile/axes").json()["axes"]}
     saved = client.put("/api/profile/surface", json={"value": "dirt"}).json()["surface"]
     assert saved["weight"] == axes["surface"]["weight"]["starts"]
+
+
+def test_saves_that_overlap_are_all_kept(
+    client: Any, profile: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each row of the panel has a Save of its own, and two can be pressed at once."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from longrun.core.preferences import store
+
+    checked = store._check_floors
+
+    def slowly(held: Any) -> Any:  # between every read of the file and the write after it
+        time.sleep(0.05)
+        return checked(held)
+
+    monkeypatch.setattr(store, "_check_floors", slowly)
+    said = [
+        ("water_gap_max_min", 45),
+        ("toilet_gap_max_min", 50),
+        ("sun", {"cool": 0.4}),
+        ("sun", {"hot": -0.7}),
+    ]
+    with ThreadPoolExecutor(len(said)) as pool:
+        answers = pool.map(lambda s: client.put(f"/api/profile/{s[0]}", json={"value": s[1]}), said)
+        assert [answer.status_code for answer in answers] == [200] * len(said)
+    held = load_profile(profile)
+    assert (held.water_gap_max_min.value, held.toilet_gap_max_min.value) == (45, 50)
+    assert (held.sun.value.cool, held.sun.value.hot) == (0.4, -0.7)
 
 
 def test_the_panel_lists_the_floors_the_runner_raised(client: Any, profile: Path) -> None:

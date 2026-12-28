@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from longrun.core.plan import whole
-from longrun.core.plan.whole import write_whole
+from longrun.core.plan.whole import read_whole, write_whole
 
 
 def test_a_file_read_while_it_is_written_is_one_of_the_two(tmp_path: Path) -> None:
@@ -21,7 +22,7 @@ def test_a_file_read_while_it_is_written_is_one_of_the_two(tmp_path: Path) -> No
 
     def reading() -> None:
         while not done.is_set():
-            seen.append(path.read_text(encoding="utf-8") in texts)
+            seen.append(read_whole(path) in texts)
 
     reader = threading.Thread(target=reading)
     reader.start()
@@ -69,3 +70,26 @@ def test_a_job_and_a_plan_are_both_written_so(
 
     assert scratchpad.write_whole is write_whole
     assert versions.write_whole is write_whole
+
+
+def test_a_file_that_is_being_put_in_place_is_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows opens nothing at a name another file is being given."""
+    path = tmp_path / "plan.json"
+    path.write_text("new", encoding="utf-8")
+    real, refusals = Path.read_text, [PermissionError("denied")] * 2
+
+    def read_text(self: Path, *args: Any, **given: Any) -> str:
+        if refusals:
+            raise refusals.pop()
+        return real(self, *args, **given)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(whole, "WAIT_S", 0.0)
+    monkeypatch.setattr(whole, "READ_TRIES", 3)
+    assert read_whole(path) == "new"
+
+    refusals[:] = [PermissionError("denied")] * 3
+    with pytest.raises(PermissionError):
+        read_whole(path)

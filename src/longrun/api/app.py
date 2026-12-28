@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, Field, model_validator
 
 from longrun.api.body import Body
+from longrun.core.plan.whole import read_whole
 
 if TYPE_CHECKING:  # pragma: no cover
     from fastapi import FastAPI
@@ -987,7 +988,7 @@ def _has_endpoints(path: Path) -> bool:
     """Whether a stored plan's request names a start and an end - read off the event loop."""
     from longrun.core.models.plan import Plan
 
-    request = Plan.model_validate_json(path.read_text(encoding="utf-8")).request
+    request = Plan.model_validate_json(read_whole(path)).request
     return request.start is not None and request.end is not None
 
 
@@ -1067,7 +1068,7 @@ def _sheet_html(path: Path) -> str:
     from longrun.core.export.sheet_html import render_html
     from longrun.core.models.plan import Plan
 
-    return render_html(Plan.model_validate_json(path.read_text(encoding="utf-8")))
+    return render_html(Plan.model_validate_json(read_whole(path)))
 
 
 def _measured_view(path: Path, goldens: Path) -> dict[str, Any]:
@@ -1077,7 +1078,7 @@ def _measured_view(path: Path, goldens: Path) -> dict[str, Any]:
     from longrun.core.models.plan import Plan
     from longrun.goldens import golden_names
 
-    plan_json = path.read_text(encoding="utf-8")
+    plan_json = read_whole(path)
     measured = measured_from_plan(Plan.model_validate_json(plan_json))
     return {
         "metrics": [
@@ -1110,7 +1111,7 @@ def _record_verdict(path: Path, submission: VerdictSubmission, labeler: str) -> 
 
     verdict = record_verdict(
         Ledger(labels_dir_from_env()),
-        path.read_text(encoding="utf-8"),
+        read_whole(path),
         golden=submission.golden,
         would_run=submission.would_run,
         reason=submission.reason,
@@ -1194,7 +1195,7 @@ def _version() -> str:
 def _read_json(path: Path) -> Any:
     import json
 
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(read_whole(path))
 
 
 #: Characters a plan id may not contain. `\\` and `/` are separators; `:` is the one

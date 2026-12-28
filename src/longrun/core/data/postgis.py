@@ -599,6 +599,8 @@ def why_not_connected(dsn: str, exc: Exception) -> str:
     if "@" in str(parts.get("host") or "") or isinstance(exc, UnicodeError):
         return unread
     said = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+    if isinstance(exc, psycopg.errors.ConnectionTimeout) and parts.get("host"):
+        said = f"{parts['host']}: {said}"  # which it does not say itself
     password = str(parts.get("password") or "")
     # One that is the user's name too, as the default's is, hides nothing.
     return said if password in ("", parts.get("user")) else said.replace(password, "...")

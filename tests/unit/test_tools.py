@@ -1059,6 +1059,9 @@ def test_what_a_driver_says_of_an_address_is_told_without_its_password() -> None
 
     from longrun.core.data.postgis import DEFAULT_DSN, why_not_connected
 
+    late = psycopg.errors.ConnectionTimeout("connection timeout expired")
+    said = why_not_connected("postgresql://u:secret@db.example:1/x", late)
+    assert said == "db.example: connection timeout expired"
     split = psycopg.OperationalError("failed to resolve host 'ret@localhost'")
     assert "does not parse" in why_not_connected("postgresql://u:sec@ret@localhost/x", split)
     label = UnicodeError("label empty or too long")

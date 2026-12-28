@@ -28,6 +28,7 @@ from longrun.agent.chat import Proposal, Reply, Selection, Turn
 from longrun.api.app import JobView, _plan_path, _receipt
 from longrun.api.body import Body
 from longrun.core.plan.versions import PlanVersion
+from longrun.core.plan.whole import read_whole
 
 if TYPE_CHECKING:  # pragma: no cover
     from fastapi import FastAPI
@@ -297,12 +298,9 @@ def _kept_at(plans: Path, plan_id: str) -> Path:
 def _state(key: str, stated: StatedPreference) -> tuple[dict[str, Any], str | None]:
     from longrun.core.preferences.remarks import profile_in_use
     from longrun.core.preferences.standing import floor_note
-    from longrun.core.preferences.store import load_profile, save_entry, state_entry
+    from longrun.core.preferences.store import save_stated
 
-    profile = state_entry(
-        load_profile(None), key, stated.value, weight=stated.weight, on=date_type.today()
-    )
-    save_entry(key, getattr(profile, key))
+    profile = save_stated(key, stated.value, stated.weight, on=date_type.today())
     said = floor_note(key, getattr(profile, key).value)
     return profile_in_use().model_dump(mode="json"), said
 
@@ -527,7 +525,7 @@ def _answer(path: Path, kept: Path, message: Message) -> Reply:
     plan = load_plan(path)
     shown = None
     if kept.is_file():
-        shown = StretchAlternatives.model_validate_json(kept.read_text(encoding="utf-8"))
+        shown = StretchAlternatives.model_validate_json(read_whole(kept))
         # The page has stopped drawing these, so "use B" cannot mean one of them.
         shown = None if stale(shown, plan) else shown
     return read_message(
