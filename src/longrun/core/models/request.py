@@ -22,8 +22,19 @@ EntryMode = Literal["generate", "repair"]
 LockSource = Literal["user", "loop"]
 
 
+#: The longest window read as running past midnight. "22:00-02:00" is a night; "09:00-06:00"
+#: is far more likely to be two hours the wrong way round than a wish to leave any time but
+#: breakfast.
+LONGEST_NIGHT = timedelta(hours=12)
+
+
 class TimeWindow(BaseModel):
-    """A range of acceptable start times, swept by `start_time_optimizer` (scope 7.7)."""
+    """A range of acceptable start times, swept by `start_time_optimizer` (scope 7.7).
+
+    One that ends earlier in the day than it begins runs past midnight, which is how a runner
+    leaves the heat behind. Its day is the evening it opens, and that is the plan's date: every
+    clock time read back against such a plan goes through `at`, because 00:30 is the next day.
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -32,9 +43,28 @@ class TimeWindow(BaseModel):
 
     @model_validator(mode="after")
     def _check_order(self) -> TimeWindow:
-        if self.latest < self.earliest:
+        first, last = self.on(date(2000, 1, 1))
+        if last - first > LONGEST_NIGHT and self.past_midnight:
             raise ValueError("start window ends before it begins")
         return self
+
+    @property
+    def past_midnight(self) -> bool:
+        return self.latest < self.earliest
+
+    def at(self, day: date, clock: time) -> datetime:
+        """The moment a start at `clock` names in the window that opens on `day`."""
+        after = self.past_midnight and clock <= self.latest
+        return datetime.combine(day + timedelta(days=int(after)), clock)
+
+    def day_of(self, start: datetime) -> date:
+        """The day the window that holds `start` opens: the day before, after midnight."""
+        after = self.past_midnight and start.time() <= self.latest
+        return start.date() - timedelta(days=int(after))
+
+    def on(self, day: date) -> tuple[datetime, datetime]:
+        """The first and last starts of the window that opens on `day`."""
+        return datetime.combine(day, self.earliest), self.at(day, self.latest)
 
 
 class TimeConstraints(BaseModel):
@@ -45,6 +75,27 @@ class TimeConstraints(BaseModel):
     arrive_by: datetime | None = None
     earliest_start: datetime | None = None
     total_budget: timedelta | None = None
+
+    @property
+    def any(self) -> bool:
+        """Whether the runner gave any limit at all; none is not a limit that was met."""
+        return any((self.arrive_by, self.earliest_start, self.total_budget))
+
+    def moved(self, by: timedelta) -> TimeConstraints:
+        """The same limits on another day: the same time on the clock, that many days on."""
+        return self.model_copy(
+            update={
+                "arrive_by": self.arrive_by and self.arrive_by + by,
+                "earliest_start": self.earliest_start and self.earliest_start + by,
+            }
+        )
+
+
+#: Two places along a line this near each other are one place, in metres. Distances are summed
+#: from the start and rounded at the last bit, so a lock that ends where a stretch begins can say
+#: that it ends 5e-12 m into it; and a way round joins the line where its coordinates are
+#: rounded, which is centimetres.
+TOUCH_M = 0.1
 
 
 class LockedRange(BaseModel):
@@ -84,6 +135,20 @@ class LockedRange(BaseModel):
             raise ValueError("locked range must have positive length")
         return self
 
+    def holds(self, start_m: float, end_m: float) -> bool:
+        """Whether some of a stretch is locked. One that only touches the lock's end is not.
+
+        The one place a lock is compared with a stretch (ADR 0123): with bare `<` a lock left by
+        the round before held the gap that begins where it ends, and nobody was asked to close it.
+        """
+        if end_m - start_m <= 2 * TOUCH_M:
+            return self.start_m < (start_m + end_m) / 2.0 < self.end_m
+        return min(self.end_m, end_m) - max(self.start_m, start_m) > TOUCH_M
+
+    def covers(self, at_m: float) -> bool:
+        """Whether a place is in the lock, either end included."""
+        return self.start_m - TOUCH_M <= at_m <= self.end_m + TOUCH_M
+
 
 class PlanRequest(BaseModel):
     """A plan to produce, in either entry mode (scope 6.1)."""
@@ -93,6 +158,10 @@ class PlanRequest(BaseModel):
     start: LatLon | None = None
     end: LatLon | None = None
     via: list[LatLon] = Field(default_factory=list)
+    #: Points the *planner* chose so the line comes out near `target_distance_km` (ADR 0068),
+    #: in the order they are run. Never the runner's: a detour may leave one behind, where a
+    #: point in `via` may not be. Stored so a redraw of the plan keeps its length.
+    shape_via: list[LatLon] = Field(default_factory=list)
     loop: bool = False
     start_time: time | None = None
     #: Hours from UTC at the route's location. Pinned rather than looked up: there is no
@@ -109,6 +178,9 @@ class PlanRequest(BaseModel):
 
     @model_validator(mode="after")
     def _check_mode(self) -> PlanRequest:
+        if self.loop and self.end is None:
+            # A loop ends where it starts, so naming the end is optional.
+            self.end = self.start
         if self.mode == "generate" and (self.start is None or self.end is None):
             raise ValueError("generate mode needs a start and an end")
         if self.start_time and self.start_window:

@@ -68,6 +68,7 @@ test("unlock mine releases the lock the map set", async ({ app }) => {
 
 test("a via is one click, and it lands in route order", async ({ app }) => {
   await app.open();
+  await app.withoutRepair();
 
   const before = await app.stored();
   expect(before.request.via).toHaveLength(0);
@@ -90,7 +91,7 @@ test("a via is one click, and it lands in route order", async ({ app }) => {
   expect(after.request.via).toHaveLength(1);
   await expect(app.page.locator("ol.events")).toContainText("via 1 of 1");
   // And the panel says the line did not move, which is the honest half of this gesture:
-  // `RoutingPolicy` is frozen and re-routing under a new one is a separate gesture.
+  // taking the runner's own line there is a separate one, Repair.
   await expect(app.page.locator("ol.events")).toContainText("was drawn");
 });
 
@@ -98,6 +99,7 @@ test("an avoid area is drawn corner by corner and stored unrounded by the client
   app,
 }) => {
   await app.open();
+  await app.withoutRepair();
 
   const before = await app.stored();
   expect(before.request.avoid_polygons).toHaveLength(0);
@@ -163,15 +165,16 @@ test("an over-cap area comes back refused, in the server's own words", async ({ 
   expect((await app.stored()).request.avoid_polygons).toHaveLength(0);
 });
 
-test("a repaired plan offers no re-route, and says why at the button", async ({ app }) => {
+test("a repaired plan offers a repair and no re-route, and what the server refuses is shown", async ({ app }) => {
   await app.open();
 
-  // The seeded plans are `longrun repair` output: the line is the runner's own and the
-  // request has no start and end. A Re-route button that was live here would send a job
-  // the server refuses with a 422, so it is off - and the reason is on the page rather
-  // than in a tooltip nobody hovers.
-  const reroute = app.page.getByRole("button", { name: "Re-route", exact: true });
-  await expect(reroute).toBeVisible();
-  await expect(reroute).toBeDisabled();
-  await expect(app.page.getByText("no start and end to route between")).toBeVisible();
+  // The seeded plans are `longrun repair` output: the line is the runner's own and the request
+  // has no start and end. Drawing it again would replace it, so the button is the other one.
+  await expect(app.page.getByRole("button", { name: "Re-route", exact: true })).toHaveCount(0);
+  await expect(app.page.getByText("This route is your own line.")).toBeVisible();
+  await expect(app.page.locator("section.edit-panel")).not.toContainText("longrun");
+
+  await app.page.getByLabel("Minutes for the repair").fill("20");
+  await app.page.getByRole("button", { name: "Repair", exact: true }).click();
+  await expect(app.page.locator("div.error")).toHaveText("a plan may search for 1 to 10 minutes, not 20");
 });

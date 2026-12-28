@@ -20,7 +20,7 @@ That is 39.54 m per step and **3954.0 m** in total. Points are indexed 0-100 bel
 |---|---|---|---|---|
 | 101 | 0-20 | 790.8 m | `highway=footway, surface=asphalt, lit=yes` | benign opening |
 | 102 | 20-30 | 395.4 m | `highway=residential, maxspeed=25 mph, sidewalk=both` | low LTS |
-| 103 | 30-40 | 395.4 m | `highway=primary, maxspeed=80, lanes=6, sidewalk=no` | **LTS 4** |
+| 103 | 30-40 | 395.4 m | `highway=primary, maxspeed=80, lanes=6, sidewalk=no` | **LTS 4**; no `shoulder` tag, so a warning says that nobody knows |
 | 104 | 40-60 | 790.8 m | `highway=track, surface=gravel` | **sustained unpaved** |
 | 105 | 60-70 | 395.4 m | `highway=motorway, foot=no` | **illegal on foot** |
 | 106 | 70-100 | 1186.2 m | `highway=footway, surface=asphalt` | benign close |
@@ -87,16 +87,20 @@ Two properties this fixture is built to demonstrate, both visible in `expected.j
 - The canyon does **not** shade the route at 07:00. The sun is barely up and almost due
   east, the street runs east–west, and a canyon parallel to the sun's azimuth is lit down
   its axis. Shade appears where geometry puts it, not where buildings are.
-- `heat_stress` reports WBGT around **18 °C** at 15–16 °C and high humidity, well under the
+- `heat_stress` reports WBGT around **14 °C** at 15–16 °C under a low sun, well under the
   26 °C soft threshold — so the flag path stays untested here on purpose. A hot-region
   golden is what would exercise it (scope §11 test region 2).
+
+- `cell_coverage` flags a 3.1 km gap. The hand-drawn line runs due east off the Embarcadero, so
+  from its first kilometre it is over the Bay, where the FCC's map draws nothing (ADR 0076).
 
 ## The forecast cassette
 
 `cache.sqlite` is a recorded Open-Meteo forecast for 2026-09-12 at the route's two sample
 sites, written by `longrun freeze-cassette` — the same `route_forecast` a scorer calls, so
-it holds exactly the keys a scorer will ask for. It is permanent: a forecast for a past
-date can never be re-fetched, which is also why `request.yaml` pins an absolute date.
+it holds exactly the keys a scorer will ask for. It is permanent: the forecast that was made
+for a past date can never be re-fetched, which is also why `request.yaml` pins an absolute
+date. AirNow's files and the FCC's map were added on 2026-12-24.
 
 `request.yaml` pins `utc_offset_hours: -7`. Longitude alone gives −8, and 12 September is
 Pacific Daylight Time; an hour of error is fifteen degrees of solar azimuth.
@@ -154,16 +158,16 @@ is committed under Caltrans' conditions of use (ADR 0059). `cache.sqlite` holds 
 exactly as `caltrans_lcs` fetched it on 2026-10-29: 1,369 records, 2.8 MB of the cassette.
 It is filed under the pinned date, because a cache key is the plan's day. So:
 
-- Both lines answer, `checked: true` at tier 2, and check 6 moves from `skipped` to
-  `passed`. Every jurisdiction answered and no closure is hard.
-- **Ten soft `closure_nearby` flags**, nine on `s00008` and one on `s00010`. Every one is
-  an I-80 lane closure on the Bay Bridge, placed as a chord from its San Francisco end to
-  Yerba Buena Island. The route's latitude, 37.7955, crosses those chords at 1.67-2.23
-  km.
-  - The chords cross the route rather than running along it, and a chord is held below
-    the hard-flag line anyway, so none can be hard.
-  - Their windows are 28-31 October 2026, weeks after the pinned 12 September. They flag
-    because `closure_nearby` reports any closure within 60 m whatever its window, and
-    only the hard gate reads the clock.
+- Both lines answer, `checked: true` at tier 2, and no closure is hard. Check 6 is `skipped`
+  all the same: 511 SF Bay has no key here and the city's portal is not recorded, and Caltrans'
+  answer is not theirs (ADR 0013, addendum of 2026-12-25; it was `passed` before).
+- **Not one is flagged**, though ten of its records are within 60 m of the line: I-80 lane
+  closures on the Bay Bridge, each placed as a chord from its San Francisco end to Yerba
+  Buena Island, which the route's latitude crosses at 1.67-2.23 km.
+  - Their windows are 28-31 October 2026, weeks after the pinned 12 September. Works that
+    ended an hour before a run or begin two hours after it are not told of (ADR 0013,
+    addendum of 2026-12-26). Ten of them were soft flags here until then.
+  - A run on one of those days would have them as `closure_nearby` and nothing harder: the
+    chords cross the route rather than running along it.
 
-Re-recording moves these flags. A file read on another day has other closures in it.
+Re-recording can bring flags. A file read on another day has other closures in it.

@@ -198,9 +198,15 @@ def test_offline_defaults_to_off_when_unset() -> None:
     assert offline_from_env({}) is False
 
 
-def test_cache_is_in_memory_when_no_directory_is_configured() -> None:
-    """The default must not create files anywhere (scope 4.4)."""
-    assert cache_path_from_env({}) == ":memory:"
+def test_the_cache_is_beside_the_profile_unless_told_otherwise() -> None:
+    """With nothing set, a second plan asks nobody again (scope 4.4, ADR 0145)."""
+    from longrun.core.data import cache
+
+    assert cache_path_from_env({}) == cache.USER_CACHE_DIR / "cache.sqlite"
+    assert cache_path_from_env({"LONGRUN_CACHE_DIR": " "}) == cache.USER_CACHE_DIR / "cache.sqlite"
+    assert cache_path_from_env({"LONGRUN_CACHE_DIR": "none"}) == ":memory:"
+    assert cache.cache_file(Path("none")) == ":memory:"
+    assert cache.cache_file(Path("mine.sqlite")) == Path("mine.sqlite")
 
 
 def test_cache_directory_is_honoured_when_set(tmp_path: Path) -> None:
@@ -489,3 +495,47 @@ def test_a_windowed_read_returns_a_transform_that_describes_its_array(tmp_path: 
         assert abs(offset_px - round(offset_px)) < 1e-9, (
             f"{axis} origin is {offset_px:.4f} pixels from the source origin, not a whole one"
         )
+
+
+# --- zipped layers (ADR 0091) -------------------------------------------------
+
+
+def test_a_large_layer_is_frozen_zipped_and_reads_back_the_same(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    from longrun.cli import freeze
+
+    ways = gpd.GeoDataFrame(
+        {"way_id": [1, 2], "highway": ["residential", None]},
+        geometry=[LineString([(-94.6, 39.0), (-94.6, 39.01)]), LineString([(0, 0), (1, 1)])],
+        crs="EPSG:4326",
+    )
+    path = tmp_path / "ways.gpkg"
+    assert freeze._write_layer(ways, path) == 2 and path.exists()
+    plain = FileLayerStore(tmp_path)._load("ways")
+
+    monkeypatch.setattr(freeze, "PACK_ABOVE_BYTES", 0)
+    freeze._write_layer(ways, path)
+    # One file, or the store would read whichever copy the last freeze left behind.
+    assert [p.name for p in tmp_path.iterdir()] == ["ways.gpkg.zip"]
+    store = FileLayerStore(tmp_path)
+    assert store.has_layer("ways")
+    zipped = store._load("ways")
+    assert zipped.equals(plain) and list(zipped.columns) == list(plain.columns)
+
+    monkeypatch.undo()
+    freeze._write_layer(ways, path)
+    assert [p.name for p in tmp_path.iterdir()] == ["ways.gpkg"]
+
+
+def test_packing_a_layer_twice_gives_the_same_bytes(tmp_path: Path) -> None:
+    from longrun.cli.freeze import pack_layer
+
+    packed = []
+    for _ in range(2):
+        (tmp_path / "nodes.gpkg").write_bytes(b"x" * 4000)
+        packed.append(pack_layer(tmp_path / "nodes.gpkg").read_bytes())
+    assert packed[0] == packed[1] and len(packed[0]) < 400

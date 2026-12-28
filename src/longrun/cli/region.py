@@ -14,12 +14,13 @@ extract and a live PostGIS:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 import typer
 
-from longrun.core.data.postgis import dsn_from_env
+from longrun.core.data.postgis import dsn_from_env, why_not_connected
 
 
 def load_osm(
@@ -60,8 +61,9 @@ def load_osm(
     target = dsn or dsn_from_env()
     try:
         connection = psycopg.connect(target, connect_timeout=10)
-    except psycopg.OperationalError as exc:
-        typer.echo(f"error: could not connect to {target}: {exc}", err=True)
+    except (psycopg.Error, UnicodeError) as exc:
+        why = why_not_connected(target, exc)
+        typer.echo(f"error: could not connect to the database: {why}", err=True)
         raise typer.Exit(code=2) from exc
 
     size_mb = pbf.stat().st_size / 1e6
@@ -85,6 +87,36 @@ def load_osm(
     if report.total == 0:
         typer.echo("error: the extract produced no features", err=True)
         raise typer.Exit(code=1)
+    if schema == "osm":
+        load_tidal_areas(pbf, region=region, dsn=dsn, source_url=source_url)
+
+
+def load_tidal_areas(
+    pbf: Path = typer.Argument(..., help="OSM extract of the region, as `load-osm` takes it."),
+    region: str = typer.Option(..., "--region", help="Region name for meta.layer_vintage."),
+    dsn: str | None = typer.Option(None, "--dsn", help="PostGIS connection string."),
+    source_url: str | None = typer.Option(
+        None, "--source-url", help="Where the extract came from, recorded with the vintage."
+    ),
+) -> None:
+    """Load a region's beaches by the sea and tidal flats, and nothing else (ADR 0156).
+
+    `load-osm` and a region build do this too. By itself it gives a region that is loaded already
+    what it lacks: its streets, their levels and its graph are left as they are.
+    """
+    if not pbf.exists():
+        typer.echo(f"error: no such file: {pbf}", err=True)
+        raise typer.Exit(code=2)
+    try:
+        import osmium  # noqa: F401
+    except ImportError as exc:
+        typer.echo("error: the ingest extra is not installed: uv sync --extra ingest", err=True)
+        raise typer.Exit(code=2) from exc
+    from longrun.core.data.tidal_areas import load_tidal_areas as load
+
+    with _connect(dsn) as connection:
+        report = load(pbf, connection, region=region, source_url=source_url)
+    typer.echo(f"{region}: {report.line()}, vintage {report.vintage}")
 
 
 def _connect(dsn: str | None) -> Any:
@@ -98,8 +130,9 @@ def _connect(dsn: str | None) -> Any:
     target = dsn or dsn_from_env()
     try:
         return psycopg.connect(target, connect_timeout=10)
-    except psycopg.OperationalError as exc:
-        typer.echo(f"error: could not connect to {target}: {exc}", err=True)
+    except (psycopg.Error, UnicodeError) as exc:
+        why = why_not_connected(target, exc)
+        typer.echo(f"error: could not connect to the database: {why}", err=True)
         raise typer.Exit(code=2) from exc
 
 
@@ -159,7 +192,7 @@ def load_gtfs(
         None, "--region", help="Region name for meta.layer_vintage. Default: the spec's."
     ),
     feeds: str | None = typer.Option(
-        None, "--feeds", help="Comma-separated `id=path.zip` pairs, e.g. bart=data/gtfs/bart.zip."
+        None, "--feeds", help="Comma-separated `id=path.zip` pairs, e.g. metro=data/gtfs/metro.zip."
     ),
     spec_path: Path | None = typer.Option(
         None, "--spec", help="Load the feeds a region spec declares, with their sources."
@@ -228,9 +261,39 @@ def load_gtfs(
         raise typer.Exit(code=1)
 
 
+def region_terms(
+    spec_path: Path = typer.Argument(..., help="Region spec YAML, whose `gtfs` holds them."),
+    dsn: str | None = typer.Option(None, "--dsn", help="PostGIS connection string."),
+) -> None:
+    """Write a region file's transit terms and live addresses over the loaded ones (ADR 0135).
+
+    A feed's licence, its link, its credit, its redistribution basis and where it publishes
+    GTFS-realtime (ADR 0079), in `gtfs.feeds`: what a build would write, without fetching or
+    loading a timetable. Nothing else is changed.
+    """
+    from longrun.core.data.gtfs import record_feed_terms
+    from longrun.regions.build import RegionSpec
+
+    spec = RegionSpec.load(spec_path)
+    with _connect(dsn) as connection:
+        changed, absent = record_feed_terms(connection, spec.name, spec.gtfs)
+    count = f"{len(changed)} of {len(spec.gtfs)}"
+    typer.echo(f"{spec.name}: terms and live addresses of {count} feed(s) written")
+    for feed in changed:
+        source = spec.gtfs[feed]
+        live = {"trips": source.realtime_trips, "alerts": source.realtime_alerts}
+        asked = " and ".join(what for what, url in live.items() if url)
+        typer.echo(
+            f"  {feed}: {source.licence or 'not recorded'}" + (f"; live {asked}" if asked else "")
+        )
+    if absent:
+        typer.echo(f"  not loaded for {spec.name}, so left alone: {', '.join(absent)}")
+
+
 def build_region(
     spec_path: Path = typer.Argument(
-        ..., help="Region spec YAML, e.g. deploy/regions/bayarea.yaml."
+        ...,
+        help="Region spec YAML, e.g. deploy/regions/<name>.yaml, or a polygon as GeoJSON.",
     ),
     dsn: str | None = typer.Option(None, "--dsn", help="PostGIS connection string."),
     manifest: Path | None = typer.Option(
@@ -240,18 +303,42 @@ def build_region(
     only: str | None = typer.Option(
         None, "--only", help="Comma-separated step names to run, e.g. layers,coverage_report."
     ),
+    refresh: str | None = typer.Option(
+        None,
+        "--refresh",
+        help=(
+            "Fetch sources again and re-run what reads them: `stale` for every one past its "
+            "refresh cadence, `all`, or names, e.g. osm,gtfs."
+        ),
+    ),
+    graph: bool = typer.Option(
+        True, "--graph/--no-graph", help="Build the routing graph too. Needs a JDK."
+    ),
+    name: str | None = typer.Option(
+        None, "--name", help="With a GeoJSON polygon: the region's name. Defaults to the file's."
+    ),
 ) -> None:
     """Build a region: the five idempotent steps of scope 13.
 
     Resumable. A run that dies in step 2 picks up in step 2 rather than re-fetching a
     hundred megabytes of TIGER to get there, and a step whose input does not exist is
     recorded as `blocked` with the reason rather than skipped silently.
+
+    Given a polygon rather than a spec (scope 10.1), the spec, router entry and graph config are
+    derived from it first, as `region-init` does, and an existing region of that name is built
+    from its own spec only if the polygon is the same.
     """
+    from longrun.regions import freshness
     from longrun.regions.build import RegionSpec
     from longrun.regions.build import build_region as run
 
     if not spec_path.exists():
         typer.echo(f"error: no such region spec: {spec_path}", err=True)
+        raise typer.Exit(code=2)
+    if spec_path.suffix.lower() in (".geojson", ".json"):
+        spec_path = _spec_for_polygon(spec_path, name)
+    elif name is not None:
+        typer.echo("error: --name goes with a GeoJSON polygon; a spec has its own name", err=True)
         raise typer.Exit(code=2)
 
     try:
@@ -265,7 +352,28 @@ def build_region(
     typer.echo(f"building region {spec.name!r} from {spec_path}")
 
     with _connect(dsn) as connection:
-        report = run(spec, connection, target, force=force, only=steps, log=typer.echo)
+        renew: list[str] | None = None
+        if refresh is not None:
+            asked = [s.strip() for s in refresh.split(",") if s.strip()]
+            try:
+                renew = freshness.resolve(asked, freshness.ages(connection, spec))
+            except ValueError as exc:
+                typer.echo(f"error: {exc}", err=True)
+                raise typer.Exit(code=2) from exc
+            if not renew:
+                typer.echo("nothing to refresh: every source is within its cadence")
+                return
+            typer.echo(f"refreshing {', '.join(renew)}")
+        report = run(
+            spec,
+            connection,
+            target,
+            force=force,
+            only=steps,
+            skip=() if graph else ("graph",),
+            refresh=renew,
+            log=typer.echo,
+        )
 
     typer.echo(f"manifest: {target}")
     failed = [name for name, record in report.steps.items() if record.status == "failed"]
@@ -274,6 +382,81 @@ def build_region(
         raise typer.Exit(code=1)
     if not report.complete:
         typer.echo("incomplete: some steps have not run")
+
+
+def _spec_for_polygon(polygon: Path, name: str | None) -> Path:
+    """The spec for a polygon given to `build-region`, written by `region-init` if there is none."""
+    import re
+
+    from longrun.regions.build import RegionSpec
+
+    region = name or re.sub(r"[^a-z0-9]+", "-", polygon.stem.lower()).strip("-")
+    spec_path = Path(f"deploy/regions/{region}.yaml")
+    if spec_path.exists():
+        import geopandas as gpd
+
+        given = gpd.read_file(polygon).to_crs(4326).union_all()
+        if not RegionSpec.load(spec_path).shape().equals(given):
+            typer.echo(
+                f"error: region {region!r} exists with another polygon; give this one a --name, "
+                f"or edit {spec_path}",
+                err=True,
+            )
+            raise typer.Exit(code=2)
+        return spec_path
+    region_init(polygon, name=region, fetch=True, refresh=False, force=False)
+    return spec_path
+
+
+def region_status(
+    region: str | None = typer.Argument(None, help="One region. Every spec without it."),
+    dsn: str | None = typer.Option(None, "--dsn", help="PostGIS connection string."),
+    as_json: bool = typer.Option(
+        False, "--json", help="What each region loaded, as data. Asks the database nothing."
+    ),
+) -> None:
+    """Say what each region loaded, who can be asked there, and how old its sources are.
+
+    What loaded, at what resolution and under which adapters is read from what `build-region`
+    recorded. The ages are asked of the database, against scope 5's refresh cadence. The map's
+    region panel shows both. Changes nothing.
+
+    Exits 1 unless everything was looked for, found, and is within its cadence, so a scheduled
+    job can act on it. What is missing, or cannot be told, is not current.
+    """
+    from longrun.core.data.where import no_regions, regions_dir
+    from longrun.regions.status import region_now, region_statuses, router_answers
+
+    specs = regions_dir()
+    found = [s for s in region_statuses(probe=router_answers) if region in (None, s.name)]
+    if not found:
+        typer.echo(
+            f"error: no such region spec: {specs / f'{region}.yaml'}"
+            if any(specs.glob("*.yaml"))
+            else f"error: no region file was read: {no_regions()}",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    if as_json:
+        typer.echo(json.dumps([s.model_dump(mode="json") for s in found], indent=2))
+        return
+    for status in found:
+        for line in status.lines():
+            typer.echo(line)
+
+    behind = False
+    # After what the build recorded, which is worth reading on a machine with no database.
+    with _connect(dsn) as connection:
+        for status in found:
+            now = region_now(connection, specs / f"{status.name}.yaml")
+            typer.echo(f"{status.name}, by source:")
+            for line in now.lines():
+                # A feed's gap the build found too is in the lines above.
+                if line not in status.notes:
+                    typer.echo(f"  {line}")
+            behind = behind or now.behind
+    if behind:
+        raise typer.Exit(code=1)
 
 
 def region_config(
@@ -297,9 +480,9 @@ def region_config(
     `--check` is what CI runs.
     """
     from longrun.regions.build import RegionSpec
-    from longrun.regions.routers import load_registry, render_config
+    from longrun.regions.routers import REGISTRY_PATH, load_registry, render_config
 
-    registry = load_registry()
+    registry = load_registry(REGISTRY_PATH)
     if not registry:
         typer.echo("error: no router registry at deploy/regions/routers.yaml", err=True)
         raise typer.Exit(code=2)
@@ -353,7 +536,7 @@ def promote_adapter(
     bbox: str | None = typer.Option(
         None,
         "--bbox",
-        help="W,S,E,N the page answers for; required for a PAD-US class like padus:NGO:29.",
+        help="W,S,E,N the page answers for; required for a park manager that is not federal.",
     ),
 ) -> None:
     """Draft an adapter for a jurisdiction, for a human to finish (scope 7.10).
@@ -363,17 +546,17 @@ def promote_adapter(
     about a URL become a source of record, which inverts the point of tiers.
     """
     from longrun.adapters.base import valid_jurisdiction_id
-    from longrun.adapters.promote import draft_adapter, drafts_parse
+    from longrun.adapters.promote import draft_adapter, drafts_parse, needs_extent
     from longrun.core.models.jurisdiction import Jurisdiction
 
     if not valid_jurisdiction_id(jurisdiction_id):
         typer.echo(
             f"error: {jurisdiction_id!r} is not a jurisdiction id. Expected "
-            f"tiger:{{state|county|place}}:{{geoid}} or padus:{{CODE}}[:{{statefp}}].",
+            f"tiger:{{state|county|place}}:{{geoid}} or padus:{{CODE}}[:{{statefp}}:{{manager}}].",
             err=True,
         )
         raise typer.Exit(code=2)
-    if kind not in ("closures", "trail_status", "access_hours", "speed_survey"):
+    if kind not in ("closures", "trail_status", "access_hours", "speed_survey", "park_facility"):
         typer.echo(f"error: unknown kind {kind!r}", err=True)
         raise typer.Exit(code=2)
 
@@ -401,7 +584,8 @@ def promote_adapter(
             extent=extent,
         )
     except ValueError as exc:
-        typer.echo(f"error: {exc}; pass --bbox W,S,E,N", err=True)
+        wanted = "; pass --bbox W,S,E,N" if extent is None and needs_extent(jurisdiction_id) else ""
+        typer.echo(f"error: {exc}{wanted}", err=True)
         raise typer.Exit(code=2) from exc
     if not drafts_parse(draft):
         typer.echo("error: the draft did not parse; this is a bug in promote.py", err=True)
@@ -419,7 +603,7 @@ def promote_adapter(
 
 def adapter_coverage(
     kind: str = typer.Option(
-        "all", "--kind", help="closures|trail_status|access_hours|speed_survey|all."
+        "all", "--kind", help="closures|trail_status|access_hours|speed_survey|park_facility|all."
     ),
     state: str | None = typer.Option(
         None, "--state", help="Two-digit FIPS: list every jurisdiction in one state."
@@ -436,7 +620,6 @@ def adapter_coverage(
     counted. A key that is not set counts as not covered - the adapter exists and nothing
     can ask it.
     """
-    import json
     from dataclasses import asdict
     from typing import get_args
 
@@ -536,6 +719,11 @@ def adapter_coverage(
             f"  population in a covered county: {s['county_population_share']:.1%}; "
             f"places covered: {s['places_covered']} of {s['places_total']}"
         )
+        if own := s.get("own_roads"):
+            typer.echo(
+                f"  with a source for their own roads, and not only a state's: "
+                f"{own['county']} counties, {own['place']} places"
+            )
         if largest:
             for row in largest_places(rows, k, largest):  # type: ignore[arg-type]
                 decided = decided_by.get((row.id, k))
@@ -645,8 +833,6 @@ def nps_units(
     work and public domain (`adapters/portals/nps_units.py` names the service). Deterministic,
     so a rebuild from the same download and date is the same bytes.
     """
-    import json
-
     from longrun.adapters.portals.nps_units import UNITS, build_units, write_units
 
     units = build_units(json.loads(boundaries.read_text(encoding="utf-8")), read_on=read_on)
@@ -658,10 +844,10 @@ def nps_units(
 
 def _router_entry(region: str) -> Any:
     from longrun.regions.graphhopper import LaunchError, resolve_entry
-    from longrun.regions.routers import load_registry
+    from longrun.regions.routers import REGISTRY_PATH, load_registry
 
     try:
-        return resolve_entry(region, load_registry())
+        return resolve_entry(region, load_registry(REGISTRY_PATH))
     except LaunchError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
@@ -694,7 +880,7 @@ def router_jar() -> None:
 def router_import(
     region: str = typer.Argument(..., help="Region name from deploy/regions/routers.yaml."),
     force: bool = typer.Option(
-        False, "--force", help="Remove an existing graph first. Without it one is refused."
+        False, "--force", help="Replace an existing graph. Without it one is refused."
     ),
     xmx: str | None = typer.Option(
         None, "--xmx", help="Heap, e.g. 8g. Defaults to the registry's."
@@ -706,25 +892,85 @@ def router_import(
     """Build a region's graph with the `lts` encoded value (ADR 0001). Replaces import-lts.ps1.
 
     Reads `JAVA_HOME` (else `java` on PATH) and the region's generated config. Refuses an
-    existing graph without `--force`, because GraphHopper would load it and exit 0.
+    existing graph without `--force`, because GraphHopper would load it and exit 0. A config with
+    elevation reads the region's staged 3DEP ground, and stages it first if there is none. An
+    existing graph is replaced once the new one is whole, and stays if it never is.
     """
-    from longrun.regions.graphhopper import LaunchError, import_launch, java_executable
+    import subprocess
+    from contextlib import nullcontext
+
+    from longrun.regions.graphhopper import (
+        ImportFailed,
+        LaunchError,
+        datareader_file,
+        graph_location,
+        grid_path,
+        ground_grid,
+        import_launch,
+        java_executable,
+        marks_no_sidewalk,
+        run_import,
+        settle,
+        tagged_as,
+        wants_ground,
+    )
 
     entry = _router_entry(region)
+    chosen = config or entry.config_path
+    hilly = chosen.exists() and wants_ground(chosen)
     try:
+        if chosen.exists():
+            settle(graph_location(chosen))
         launch, stale = import_launch(
-            entry, java=java_executable(), force=force, xmx=xmx, config=config
+            entry,
+            java=java_executable(),
+            force=force,
+            xmx=xmx,
+            config=config,
+            ground=grid_path(region) if hilly else None,
         )
     except LaunchError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
-    if stale is not None:
-        import shutil
-
-        typer.echo(f"removing: {stale} (--force)")
-        shutil.rmtree(stale)
     typer.echo(f"region:  {entry.region}\nconfig:  {launch.config}\ngraph:   {launch.graph}")
-    _run_jvm(launch.argv)
+    if stale is not None:
+        typer.echo("replaces the graph there once this one is whole (--force)")
+
+    def run(argv: list[str]) -> int:
+        typer.echo("running: " + " ".join(argv))
+        return subprocess.run(argv, check=False).returncode  # noqa: S603 - argv we built
+
+    dem, elevation = _extract_ground(region) if hilly else (None, None)
+    levels = tagged_as(datareader_file(launch.config))
+    built_from = {
+        "graph": levels.read_text(encoding="utf-8").strip() if levels.exists() else None,
+        "elevation": elevation,
+        "region": region,
+    }
+    try:
+        with ground_grid(region, dem) if dem else nullcontext():
+            run_import(launch, built_from, run)
+    except ImportFailed as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=exc.code or 1) from exc
+    if not marks_no_sidewalk(launch.graph):
+        typer.echo(
+            "no road in this graph is marked as having no sidewalk: nobody mapped one here, or "
+            "the extract was tagged before that was written, and `build-region` tags it again"
+        )
+
+
+def _extract_ground(region: str) -> tuple[Path, str]:
+    from longrun.core.data.rasters import terrain_root
+    from longrun.regions.build import RegionSpec
+    from longrun.regions.terrain import graph_ground
+
+    spec = RegionSpec.load(Path(f"deploy/regions/{region}.yaml"))
+    dem, vintage = graph_ground(
+        region, spec.osm_bbox or spec.bounds(), root=terrain_root(), log=typer.echo
+    )
+    typer.echo(f"ground:  {dem} ({vintage})")
+    return dem, vintage
 
 
 def router_serve(
@@ -735,16 +981,33 @@ def router_serve(
     config: Path | None = typer.Option(
         None, "--config", help="Another config for this region, e.g. ADR 0001's fallback."
     ),
+    docker: bool = typer.Option(
+        False, "--docker", help="Serve it in a container of its own, detached (scope 4.4)."
+    ),
 ) -> None:
     """Serve a region's graph with the stock jar on its registry port (ADR 0026).
 
     Replaces run.ps1. Refuses a missing graph rather than letting the stock jar import one.
     """
-    from longrun.regions.graphhopper import LaunchError, java_executable, serve_launch
+    from longrun.regions.graphhopper import (
+        LaunchError,
+        container_launch,
+        graph_location,
+        java_executable,
+        serve_launch,
+        settle,
+    )
 
     entry = _router_entry(region)
+    chosen = config or entry.config_path
     try:
-        launch = serve_launch(entry, java=java_executable(), xmx=xmx, config=config)
+        if chosen.exists():
+            settle(graph_location(chosen))
+        launch = (
+            container_launch(entry, xmx=xmx, config=config)
+            if docker
+            else serve_launch(entry, java=java_executable(), xmx=xmx, config=config)
+        )
     except LaunchError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
@@ -754,41 +1017,26 @@ def router_serve(
         else f"the port {launch.config} names"
     )
     typer.echo(f"region:    {entry.region}\nconfig:    {launch.config}\nlistening: {where}")
+    if docker:
+        import os
+        import subprocess
+
+        try:
+            done = subprocess.run(launch.argv, check=False, env={**os.environ, **launch.env})
+        except FileNotFoundError as exc:
+            typer.echo("error: no `docker` on PATH", err=True)
+            raise typer.Exit(code=2) from exc
+        raise typer.Exit(code=done.returncode)
     _run_jvm(launch.argv)
-
-
-def _download(url: str, target: Path, *, md5_url: str | None = None) -> Path:
-    """Stream `url` to `target` through a `.part` file, checking an md5 when one is published."""
-    import hashlib
-
-    import httpx
-
-    target.parent.mkdir(parents=True, exist_ok=True)
-    want = None
-    if md5_url:
-        published = httpx.get(md5_url, timeout=60, follow_redirects=True)
-        published.raise_for_status()
-        want = published.text.split()[0].strip().lower()
-    partial = target.with_name(target.name + ".part")
-    digest = hashlib.md5()  # noqa: S324 - the publisher's checksum, not security
-    with httpx.stream("GET", url, timeout=600, follow_redirects=True) as response:
-        response.raise_for_status()
-        with partial.open("wb") as out:
-            for chunk in response.iter_bytes():
-                digest.update(chunk)
-                out.write(chunk)
-    if want is not None and digest.hexdigest() != want:
-        partial.unlink(missing_ok=True)
-        raise ValueError(f"{url}: md5 {digest.hexdigest()} does not match the published {want}")
-    partial.replace(target)
-    return target
 
 
 def _national(url: str, name: str, refresh: bool) -> Path:
     """A national index cached under data/national, fetched once unless --refresh."""
+    from longrun.regions.inputs import fetch
+
     target = Path("data/national") / name
     if refresh or not target.exists():
-        _download(url, target)
+        fetch(url, target)
     return target
 
 
@@ -811,7 +1059,6 @@ def region_init(
     Dataset), GTFS feeds (the Mobility Database catalog), a port and a heap. What none of
     them can answer - FCC coverage, a feed's redistribution grant - is left out and said.
     """
-    import json
     import re
     import shutil
     from datetime import date
@@ -826,7 +1073,7 @@ def region_init(
         typer.echo(f"error: {name!r} is not a region name (lower case, digits, dashes)", err=True)
         raise typer.Exit(code=2)
     spec_path = Path(f"deploy/regions/{name}.yaml")
-    registry = load_registry()
+    registry = load_registry(REGISTRY_PATH)
     if (spec_path.exists() or name in registry) and not force:
         typer.echo(f"error: region {name!r} exists; --force to overwrite its spec", err=True)
         raise typer.Exit(code=2)
@@ -844,6 +1091,13 @@ def region_init(
     index = json.loads(
         _national(derive.GEOFABRIK_INDEX, "geofabrik-index-v1.json", refresh).read_text()
     )
+    if derive.outside_us(shape, index):
+        typer.echo(
+            f"error: {polygon} is outside the US. Terrain, basins, traffic counts, parks and "
+            "place boundaries are read from federal sources that stop there",
+            err=True,
+        )
+        raise typer.Exit(code=2)
     extracts = derive.choose_extracts(shape, index)
     typer.echo(
         "  osm: "
@@ -871,13 +1125,15 @@ def region_init(
     extract_mb: float | None = None
     if fetch and extracts:
         from longrun.regions.clip import clip_extracts
+        from longrun.regions.inputs import fetch as download
+        from longrun.regions.inputs import fetch_feed
 
         sources: list[Path] = []
         for extract in extracts:
             source = Path("data/osm") / extract.filename
             if not source.exists():
                 typer.echo(f"  downloading {extract.url}")
-                _download(extract.url, source, md5_url=extract.md5_url)
+                download(extract.url, source, md5_url=extract.md5_url)
             sources.append(source)
         extract_mb = clip_extracts(
             sources,
@@ -886,12 +1142,14 @@ def region_init(
             log=lambda line: typer.echo(f"  {line}"),
         ).size_mb
         for feed in feeds:
-            target = Path(f"data/gtfs/{name}/{feed.key}.zip")
-            try:
-                _download(feed.url, target)
-                typer.echo(f"  gtfs {feed.key}: {target.stat().st_size / 1e6:.1f} MB")
-            except (httpx.HTTPError, OSError, ValueError) as exc:
-                notes.append(f"gtfs: {feed.key} did not download ({exc}); its entry stays")
+            why = fetch_feed(
+                feed.key,
+                [url for url in (feed.url, feed.mirror_url) if url],
+                Path(f"data/gtfs/{name}/{feed.key}.zip"),
+                log=typer.echo,
+            )
+            if why is not None:
+                notes.append(f"gtfs: {feed.key} did not download ({why}); its entry stays")
 
     port = derive.next_port(entry.port for key, entry in registry.items() if key != name)
     xmx = derive.heap_for(extract_mb)
@@ -917,7 +1175,7 @@ def region_init(
     if name not in registry:
         with REGISTRY_PATH.open("a", encoding="utf-8") as out:
             out.write(f"\n{derive.quoted(name)}:\n  port: {port}\n  xmx: {xmx}\n")
-    entry = load_registry()[name]
+    entry = load_registry(REGISTRY_PATH)[name]
     entry.config_path.write_text(render_config(entry, spec_path), encoding="utf-8")
 
     typer.echo(f"wrote {spec_path}, {polygon_target}, {entry.config_path}")
@@ -925,12 +1183,7 @@ def region_init(
     for note in notes:
         typer.echo(f"  left out: {note}")
     typer.echo(
-        "next:\n"
-        f"  uv run longrun build-region {spec_path}\n"
-        f"  uv run python deploy/graphhopper/scripts/add_lts_tags.py "
-        f"data/osm/{name}.osm.pbf data/osm/{name}-lts.osm.pbf\n"
-        f"  uv run longrun router-import {name}\n"
-        f"  uv run longrun router-serve {name}"
+        f"next:\n  uv run longrun build-region {spec_path}\n  uv run longrun router-serve {name}"
     )
 
 
@@ -940,10 +1193,13 @@ def register(app: typer.Typer) -> None:
     app.command("router-import")(router_import)
     app.command("router-serve")(router_serve)
     app.command("load-osm")(load_osm)
+    app.command("load-tidal-areas")(load_tidal_areas)
     app.command("load-tiger")(load_tiger)
     app.command("load-nhd")(load_nhd)
     app.command("load-gtfs")(load_gtfs)
+    app.command("region-terms")(region_terms)
     app.command("build-region")(build_region)
+    app.command("region-status")(region_status)
     app.command("region-config")(region_config)
     app.command("promote-adapter")(promote_adapter)
     app.command("adapter-coverage")(adapter_coverage)

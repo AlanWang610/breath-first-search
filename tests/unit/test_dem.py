@@ -13,6 +13,7 @@ from longrun.core.geo.dem import (
     ElevationProfile,
     elevation_profile,
     grades,
+    spikes,
     strip_spikes,
 )
 from longrun.core.models.geometry import Route, RoutePoint
@@ -88,6 +89,29 @@ def test_a_genuine_step_is_preserved() -> None:
     """A cliff that does not come back is real, however large."""
     elevations: list[float | None] = [100.0, 100.0, 900.0, 900.0, 900.0]
     assert strip_spikes(elevations) == elevations
+
+
+def test_a_hole_several_samples_wide_is_one_artifact() -> None:
+    """Two bad cells passed check 4 where one failed it."""
+    elevations: list[float | None] = [100.0, 500.0, 510.0, 106.0, 107.0]
+    assert spikes(elevations) == [(1, 2)]
+    assert strip_spikes(elevations) == pytest.approx([100.0, 102.0, 104.0, 106.0, 107.0])
+
+
+def test_a_jump_at_either_end_of_a_line_is_an_artifact_if_no_ground_is_that_steep() -> None:
+    route = _route(8)  # its points are far closer than 400 m
+    ends: list[float | None] = [500.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 500.0]
+    assert spikes(ends, route) == [(0, 0), (7, 7)]
+    assert strip_spikes(ends, route=route) == [100.0] * 8
+
+    far = route.model_copy(
+        update={
+            "points": [
+                p.model_copy(update={"cum_dist_m": i * 900.0}) for i, p in enumerate(route.points)
+            ]
+        }
+    )
+    assert spikes(ends, far) == []  # 400 m of climb in 900 m is a mountain
 
 
 def test_spike_removal_tolerates_gaps_and_short_inputs() -> None:

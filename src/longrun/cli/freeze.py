@@ -20,17 +20,25 @@ a fixture that agreed with nothing.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typer
 
 from longrun.core.data.air import route_air_quality
+from longrun.core.data.airnow import route_airnow
+from longrun.core.data.alerts import route_alerts
 from longrun.core.data.cache import SqliteCache
+from longrun.core.data.fcc_lte import route_lte
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore, _resolution_m
 from longrun.core.data.forecast import DEFAULT_SPACING_M, route_forecast
-from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, PostGISLayerStore, dsn_from_env
+from longrun.core.data.postgis import (
+    DEFAULT_LAYER_TABLES,
+    PostGISLayerStore,
+    dsn_from_env,
+    why_not_connected,
+)
 from longrun.core.geo.gpx import GpxError, gpx_read
 from longrun.core.geo.segments import corridor
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
@@ -47,7 +55,7 @@ if TYPE_CHECKING:  # pragma: no cover
 #: else goes through `polygons_intersecting`, which in `PostGISLayerStore` is the same
 #: `ST_Intersects` against the same corridor polygon — the three method names on the
 #: protocol describe what a *scorer* is asking, not three different predicates.
-POINT_LAYERS = frozenset({"nodes", "amenities", "transit_stops"})
+POINT_LAYERS = frozenset({"nodes", "amenities", "places", "transit_stops"})
 
 #: The layers a fixture carries. Fewer than `DEFAULT_LAYER_TABLES` on purpose: freezing a
 #: layer no scorer reads inflates the corridor extract for nothing, and the cap on
@@ -62,8 +70,10 @@ DEFAULT_LAYERS: tuple[str, ...] = (
     "ways",
     "nodes",
     "amenities",
+    "places",
     "parks",
     "railways",
+    "tidal_areas",
     "flowlines",
     "transit_stops",
     "transit_timetable",
@@ -120,10 +130,34 @@ def _write_layer(frame: GeoDataFrame, path: Path) -> int:
         seen.add(lowered)
         keep.append(column)
     trimmed = frame[keep]
-    if path.exists():
-        path.unlink()
+    packed = path.with_name(f"{path.name}.zip")
+    # Both, or a layer that crossed the line since the last freeze would leave its old copy
+    # beside the new one, and the store reads the unzipped one first.
+    for stale in (path, packed):
+        stale.unlink(missing_ok=True)
     trimmed.to_file(path, driver="GPKG")
+    if path.stat().st_size > PACK_ABOVE_BYTES:
+        pack_layer(path)
     return len(trimmed)
+
+
+#: A frozen layer over this is committed zipped. Smaller ones are left as they are: `ogrinfo`
+#: and a database browser open a plain GeoPackage, and there is nothing to save.
+PACK_ABOVE_BYTES = 1024 * 1024
+
+
+def pack_layer(path: Path) -> Path:
+    """Replace a GeoPackage with a zip of it, the same bytes whenever it is packed."""
+    from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+    packed = path.with_name(f"{path.name}.zip")
+    # A fixed date, or packing one layer twice would be a change to commit.
+    member = ZipInfo(path.name, (1980, 1, 1, 0, 0, 0))
+    member.compress_type = ZIP_DEFLATED
+    with ZipFile(packed, "w") as archive:
+        archive.writestr(member, path.read_bytes(), compresslevel=9)
+    path.unlink()
+    return packed
 
 
 def _is_simple(column: Any) -> bool:
@@ -241,8 +275,9 @@ def freeze_fixture(
     target = dsn or dsn_from_env()
     try:
         connection = psycopg.connect(target, connect_timeout=10)
-    except psycopg.OperationalError as exc:
-        typer.echo(f"error: could not connect to {target}: {exc}", err=True)
+    except (psycopg.Error, UnicodeError) as exc:
+        why = why_not_connected(target, exc)
+        typer.echo(f"error: could not connect to the database: {why}", err=True)
         raise typer.Exit(code=2) from exc
 
     out.mkdir(parents=True, exist_ok=True)
@@ -290,6 +325,8 @@ def freeze_fixture(
                 # carries it: every other OSM layer came out of the same file.
                 if layer == "ways":
                     pins.osm_extract_date = vintage
+                    # And its traffic counts and posted speeds are on the ways.
+                    pins.hpms_vintage = store.schema_vintage("hpms")
             typer.echo(f"froze {layer}: {count} features, vintage {vintage or 'unrecorded'}")
 
         if "transit_timetable" in wanted:
@@ -367,7 +404,9 @@ def asked_stops(plan_path: Path) -> list[str]:
     from longrun.core.models.plan import Plan
 
     plan = Plan.model_validate_json(plan_path.read_text(encoding="utf-8"))
-    return sorted({board.stop_key for result in plan.results for board in result.departures})
+    boards = [board for result in plan.results for board in result.departures]
+    # Where another agency's bus was the answer, the stop it was asked of as well.
+    return sorted({key for b in boards for key in (b.stop_key, b.asked_key) if key})
 
 
 def _snapshot_region(snapshot: Path) -> str | None:
@@ -446,6 +485,7 @@ def _merge_pins(
         merged.canopy_version = fresh.canopy_version
     if fresh.osm_extract_date is not None:
         merged.osm_extract_date = fresh.osm_extract_date
+        merged.hpms_vintage = fresh.hpms_vintage
     return merged
 
 
@@ -517,11 +557,20 @@ def freeze_cassette(
             profile=PreferenceProfile(),
             budget=Budget(),
         )
-        forecast = route_forecast(route, ctx, date.date(), spacing_m=spacing_m)
+        # The whole local day, whatever hour the plan starts: west of Greenwich its evening
+        # is the next UTC day, which is a key of its own (ADR 0075).
+        whole_day = [date, date + timedelta(hours=23)]
+        forecast = route_forecast(route, ctx, date.date(), also=whole_day, spacing_m=spacing_m)
         # Air quality is a second endpoint on its own grid, so it is a second set of keys.
         # Recorded here rather than in a separate command because a golden needs both, and
-        # a cassette that carries one and not the other is a route that half-scores.
-        air = route_air_quality(route, ctx, date.date())
+        # a cassette that carries one and not the other is a route that half-scores. PurpleAir
+        # is left out on purpose: its terms forbid passing its data on, and a cassette does.
+        air = route_air_quality(route, ctx, date.date(), etas=whole_day)
+        airnow = route_airnow(route, ctx, date.date(), air.utc_offset_hours)
+        lte = route_lte(route, ctx)
+        # What is in force now, so only for a run NWS can speak for: a past day records nothing.
+        ctx.made_on, ctx.made_at = datetime.now().date(), datetime.now(UTC)
+        warnings = route_alerts(route, ctx, date.date())
         adapters = (
             _record_adapters(route, ctx, date, readings=with_extraction) if with_adapters else None
         )
@@ -532,9 +581,19 @@ def freeze_cassette(
         state = site.provider if site.hours else f"none ({site.reason})"
         typer.echo(f"  site {site.site.index} at {site.site.cum_dist_m / 1000:.1f} km: {state}")
     typer.echo(f"  air quality: {sum(1 for s in air.sites if s.hours)} of {len(air.sites)} site(s)")
+    typer.echo(
+        f"  airnow: {len(airnow.areas)} area(s) near, {len(airnow.monitors)} PM2.5 monitor(s)"
+        + "".join(f"; {r}" for r in (airnow.forecast_reason, airnow.observed_reason) if r)
+    )
+    typer.echo(f"  lte map: {'; '.join(lte.reasons) or 'read for every carrier'}")
+    typer.echo(
+        f"  weather warnings: {len(warnings.alerts)} on the line, {len(warnings.zones)} zone(s)"
+        + "".join(f"; {reason}" for reason in warnings.reasons)
+    )
     for line in [*(adapters or []), *(routes or [])]:
         typer.echo(f"  {line}")
-    typer.echo(f"wrote {out}: {recorded} key(s), {ctx.budget.api_calls_used} API call(s)")
+    asked = ctx.budget.api_calls_used + ctx.budget.router_calls_used
+    typer.echo(f"wrote {out}: {recorded} key(s), {asked} API call(s)")
     if not forecast.answered and not air.answered:
         typer.echo("error: nothing was recorded", err=True)
         raise typer.Exit(code=1)

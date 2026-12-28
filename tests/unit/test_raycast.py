@@ -201,3 +201,26 @@ def test_a_corridor_narrower_than_the_search_radius_is_reported_as_truncated() -
     """Rays running off the raster report open sky, which is a different claim (scope 3.6)."""
     assert horizon_is_truncated((200, 200), CELL_M)
     assert not horizon_is_truncated((1000, 1000), CELL_M)
+
+
+# --- which rung a plan gets (scope 6.4) ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("spent", "rung"), [(0.0, 0), (0.4, 0), (0.55, 1), (0.75, 2), (0.9, 3), (1.5, 3)]
+)
+def test_the_rung_drops_as_the_plans_time_runs_out(spent: float, rung: int) -> None:
+    """ "Ray-cast resolution degrades *before* the time budget is exceeded, not after"."""
+    from types import SimpleNamespace
+
+    from longrun.core.geo.svf import rung_for
+    from longrun.core.models.context import Budget
+
+    budget = Budget(latency_budget_s=100.0)
+    budget.started_at -= spent * 100.0
+    chosen = rung_for(SimpleNamespace(budget=budget))  # type: ignore[arg-type]
+    assert chosen is LADDER[rung]
+    rung_for(SimpleNamespace(budget=budget))  # type: ignore[arg-type]
+    assert len(budget.degradation) == (1 if rung else 0)
+    if rung:
+        assert LADDER[rung].rung in budget.degradation[0]

@@ -8,6 +8,8 @@ detour ratio is the one number the regulariser reads.
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -23,7 +25,8 @@ from longrun.core.plan.metrics import (
     metrics_with_router,
     shortest_legal_length,
 )
-from longrun.core.routing.base import NullRouter
+from longrun.core.plan.versions import list_versions
+from longrun.core.routing.base import NullRouter, RouterUnavailable
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 
 ROUTE = Route(
@@ -213,8 +216,10 @@ def test_the_command_writes_the_metrics_back_only_when_asked(tmp_path: Path) -> 
     CliRunner().invoke(app, ["metrics", str(plan_file)])
     assert Plan.model_validate_json(plan_file.read_text(encoding="utf-8")).metrics == {}
 
+    before = plan_file.read_bytes()
     CliRunner().invoke(app, ["metrics", str(plan_file), "--write"])
     assert Plan.model_validate_json(plan_file.read_text(encoding="utf-8")).metrics
+    assert [v.path.read_bytes() for v in list_versions(plan_file) if not v.current] == [before]
 
 
 def test_a_file_that_is_not_a_plan_exits_two_rather_than_traces(tmp_path: Path) -> None:
@@ -254,6 +259,40 @@ def test_with_no_reason_given_an_unmeasured_ratio_says_no_router_answered() -> N
     assert filled["reasons"] == ["no router answered, so the detour ratio is unmeasured"]
 
 
+def test_the_tool_answers_with_what_the_command_prints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("mcp.server.mcpserver", reason="the `tools` extra is not installed")
+    from longrun.tools import planning
+    from longrun.tools.base import ToolSettings
+    from longrun.tools.server import build_server
+
+    def ask(path: Path, *, offline: bool = False, **given: bool) -> dict[str, object]:
+        server = build_server(ToolSettings(root=tmp_path, offline=offline))
+        found: dict[str, object] = server._tool_manager.get_tool("metrics").fn(str(path), **given)
+        return found
+
+    path = tmp_path / "plan.json"
+    path.write_text(_stored_plan().model_dump_json(), encoding="utf-8")
+    before = path.read_bytes()
+    monkeypatch.setattr(planning, "router_for", lambda *_: _Router(ROUTE.length_m / 2))
+    asked = ask(path)
+    assert (asked["fraction_lts3_plus"], asked["lts4_count"]) == (0.25, 2)
+    assert asked["detour_ratio"] == 2.0 and asked["reasons"] == []
+
+    for without in (ask(path, detour=False), ask(path, offline=True)):
+        assert without["checked"] is True and without["detour_ratio"] is None
+        assert "not asked for" in str(without["reasons"])
+
+    def nowhere(*_: object) -> None:
+        raise RouterUnavailable("no region covers the run")
+
+    monkeypatch.setattr(planning, "router_for", nowhere)
+    assert "no region covers" in str(ask(path)["reasons"])
+    assert ask(tmp_path / "none.json")["checked"] is False
+    assert path.read_bytes() == before
+
+
 def _stored_plan() -> Plan:
     """The smallest plan that carries a hostility summary."""
     from datetime import date
@@ -264,3 +303,31 @@ def _stored_plan() -> Plan:
         route=ROUTE,
         results=[_hostility(0.25, 2)],
     )
+
+
+def test_the_published_table_is_of_the_recorded_plans_as_they_are() -> None:
+    """Scope 7.1: "published for a set of reference routes". The table stood for three months
+    while the plans under it were recorded again and five more were added."""
+    root = Path(__file__).parents[2]
+    text = (root / "docs" / "tuning.md").read_text(encoding="utf-8")
+    rows = re.findall(
+        r"^\| `([\w-]+)` \| [\w ]+ \| (.+?) \| (.+?) \| (.+?) \| .+? \| (.+?) \|$", text, re.M
+    )
+
+    recorded = []
+    for path in sorted((root / "tests" / "golden" / "routes").glob("*/expected.json")):
+        said = json.loads(path.read_text(encoding="utf-8"))["scorers"]["segment_hostility"][
+            "summary"
+        ]
+        length = said["length_m"]
+        recorded.append(
+            (
+                path.parent.name,
+                f"{length:.0f} m",
+                f"{said['fraction_lts3_plus']:.1%}",
+                str(said["lts4_count"]),
+                f"{said['scored_m'] / length:.0%}",
+            )
+        )
+
+    assert rows == recorded

@@ -14,6 +14,7 @@ nothing, and that is the failure mode the coverage tests exist to catch.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
 
@@ -67,6 +68,15 @@ def unavailable(
             )
         ],
     )
+
+
+#: What a scorer says of a line that the safety scorers had already ruled out (ADR 0129).
+NOT_NEEDED = "not scored: the line was left for its safety before this was looked at"
+
+
+def left_early(results: Iterable[ScorerResult]) -> bool:
+    """Whether a line was left for its safety, and nothing else was asked of it."""
+    return any(entry.reason == NOT_NEEDED for each in results for entry in each.coverage)
 
 
 def record_coverage(

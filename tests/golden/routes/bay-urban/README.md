@@ -45,34 +45,34 @@ the M4 adapter registry, `hazards` needs NHD, `bailouts` needs GTFS.
 
 ## What the OSM layers changed, and what to read in them
 
-Segments went from 9 to 51. That is scope's segment rule working rather than a tuning
+Segments went from 9 to 51 (46 since the change below). That is scope's segment rule working rather than a tuning
 change: with no way ids a route is cut into uniform ~250 m pieces, and with them it is cut
 at way-change boundaries.
 
-**Seven HARD legality flags on a waterfront route is not a bug, and it took checking.**
-Two are pier gangways tagged `foot=private, bridge=yes, layer=1`, snapped 2 m and 20 m from
-the line. Three more are at 1655–1726 m where the route leaves the promenade and runs onto
-The Embarcadero itself (`highway=primary, foot=no, lanes=4`), its Muni busway
-(`access=no`), and the Bay Street ramp (`primary_link, foot=no`, snapped 0.1 m). The route
-really does go there. This is `repair` mode doing its job on a route with problems in it.
+**Four HARD legality flags on a waterfront route is not a bug, and it took checking.**
+One is a pier gangway tagged `foot=private, bridge=yes, layer=1`, up to 24 m from the line. Two
+are at 1655-1708 m, where the route leaves the promenade and runs onto The Embarcadero itself
+(`highway=primary, foot=no, lanes=4`) and its Muni busway (`access=no`). The last is a private
+service way at 1850 m, up to 16 m off. The route really does go there. This is `repair` mode doing
+its job on a route with problems in it.
 
-**One crossing on a 2 km San Francisco route is also right, and checking it caught a
-wrong explanation.** Eighteen ways meet the route line; twelve are `service` driveways and
-parking aisles, below `crossings.MIN_REPORTED_RANK`. Four are secondary or above, and
-three of those — The Embarcadero as `primary` and again as `secondary`, and one of the two
-Bay Street `primary_link` ramps — are ways the route *runs along*, which `own_way_ids`
-excludes. What is left is the **other** Bay Street ramp, way 368095536, and it is
-`primary_link` rather than the secondary road a first reading of the code suggested. It
-carries no `maxspeed`, so it would classify as `unsignalized_primary_crossing_unknown_speed`
-at severity 0.7 — except that `signal_positions` finds a `traffic_signals` node within 30 m,
-which is correct: Bay Street at The Embarcadero is a signalized intersection. Hence
-`unsignalized: 0` and no flag.
+There were seven until December 2026, when a point began to be read as on the way its stretch
+*follows* and not on whichever is nearest the point. The Bay Street ramp (`primary_link, foot=no`)
+was one of the three that went: the line comes within 0.1 m of it and leaves it at once, 13 m away
+by the next point.
 
-That correction came from a sabotage, not from reading. Lowering the threshold to
-`tertiary` changed nothing, because no tertiary way meets this route — a vacuous sabotage
-of exactly the kind M2.2 hit. Raising it to `primary` was the one that bit, and it bit
-`synthetic-hazards` while leaving `bay-urban` untouched, which is what proved the surviving
-crossing was primary-class all along.
+**Three crossings, all in the seventy metres where the route goes over The Embarcadero.** Eighteen
+ways meet the route line; twelve are `service` driveways and parking aisles, below
+`crossings.MIN_REPORTED_RANK`. Four count: The Embarcadero as `primary` and again as `secondary`,
+and the two Bay Street `primary_link` ramps, which are one divided road and one crossing. The route goes over them aslant, from
+30 m on one side of each to 30 m on the other.
+
+This said one until 2026-12-25, and explained the others as ways the route *runs along*. It
+does not: a point or two is nearest to each on the way over, and `crossings` left out any way a
+point was matched to. It asks which side of a road the route is on now (ADR 0002, addendum).
+
+None is flagged. The scorer finds `traffic_signals` nodes within 30 m of each, which is
+correct: Bay Street at The Embarcadero is a signalized intersection. Hence `unsignalized: 0`.
 
 **62% of route points snap to a way within 25 m**, so 38% of the route carries no tags at
 all: `legality` reports 776 m of 2027 m as unknown and `surface_profile` reports 70%
@@ -98,6 +98,6 @@ different paddings agree exactly.
 
 `route.gpx` is interpolated between six real waypoints. The fixtures were built by the
 script recorded in the M2.6 commit; `cache.sqlite` was recorded with
-`longrun freeze-cassette` **before** 2026-09-12, because a forecast for a past date can
-never be re-fetched. Do not regenerate the cassette — re-record only if the route or the
-sampling changes, and then only against a future date.
+`longrun freeze-cassette` before 2026-09-12. Its evening, which is the next UTC day, was added
+on 2026-12-24 from Open-Meteo's archives (ADR 0075); what was there was not touched. Do not
+regenerate the cassette: an archive's hours are not the forecast that was recorded.

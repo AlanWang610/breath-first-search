@@ -16,6 +16,8 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Iterable
+
     from longrun.core.models.plan import Plan
     from longrun.core.models.transit import DepartureBoard
 
@@ -64,12 +66,35 @@ def bailout_rows(plan: Plan) -> list[BailoutRow]:
     return rows
 
 
+#: What a runner calls the board a coverage entry is about.
+_BOARDS = {
+    "transit_departures": "Departures at the finish",
+    "bailout_transit": "Departures from the stops on the way",
+}
+
+
 def unread(plan: Plan) -> list[str]:
-    """Why a board could not be read, one line per kind that could not, for the sheet."""
+    """Why a board could not be read, one line per kind that could not, for the sheet.
+
+    A stop passed over because nobody knows whether anything leaves it that day has no board to
+    say so, and the runner standing beside it should be told. The finish's own reason stands
+    where its times would have, and is not given again here.
+    """
+    from longrun.core.scorers._common import ROUTE_SUMMARY_ID
+
+    bailouts = plan.result("bailouts")
+    looked = bailouts is not None and any(
+        m.segment_id == ROUTE_SUMMARY_ID and m.values.get("transit_checked")
+        for m in bailouts.measurements
+    )
+    finish = finish_board(plan)
+    said = finish.reason if finish is not None and not finish.checked else None
     return [
-        f"{entry.kind.replace('_', ' ')}: not read - {entry.reason}"
+        f"{_BOARDS.get(entry.kind, entry.kind.replace('_', ' '))} were not read: {entry.reason}"
         for entry in plan.coverage.entries
-        if entry.source == "transit_timetable" and not entry.checked
+        if not entry.checked
+        and not (entry.kind == "transit_departures" and said and said in (entry.reason or ""))
+        and (entry.source == "transit_timetable" or (looked and entry.kind == "bailout_transit"))
     ]
 
 
@@ -77,19 +102,28 @@ def feed_credits(plan: Plan) -> list[str]:
     """One credit per feed a board was read from: what its licence requires, and the terms.
 
     Separate from the scope 14 table's `gtfs` row, which can only say "per agency": the
-    terms are per feed, and MassDOT's require the credit to be printed.
+    terms are per feed, and MassDOT's require the credit to be printed. A feed whose agency
+    publishes none says so in its `licence`; only one nobody has looked for is "not recorded"
+    (ADR 0135).
     """
+    return credits_of(board for result in plan.results for board in result.departures)
+
+
+def credits_of(boards: Iterable[DepartureBoard]) -> list[str]:
+    """The same for boards that are on no plan, once for each feed."""
     seen: dict[str, DepartureBoard] = {}
-    for result in plan.results:
-        for board in result.departures:
-            if board.vintage and board.vintage not in seen:
-                seen[board.vintage] = board
+    for board in boards:
+        if board.vintage:
+            seen.setdefault(board.vintage, board)
     lines: list[str] = []
     for vintage in sorted(seen):
         board = seen[vintage]
-        credit = f"{board.attribution}; " if board.attribution else ""
-        lines.append(f"Transit schedule {vintage}: {credit}{board.licence or 'terms not recorded'}")
+        credit = board.attribution or ""
+        if credit:  # a notice of whole sentences has its own full stop
+            credit += " " if credit.endswith(".") else "; "
+        link = f"terms at {board.licence_url}" if board.licence_url else "terms not recorded"
+        lines.append(f"Transit schedule {vintage}: {credit}{board.licence or link}")
     return lines
 
 
-__all__ = ["BailoutRow", "bailout_rows", "feed_credits", "finish_board", "unread"]
+__all__ = ["BailoutRow", "bailout_rows", "credits_of", "feed_credits", "finish_board", "unread"]

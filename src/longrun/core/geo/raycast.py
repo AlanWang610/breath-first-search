@@ -128,28 +128,46 @@ def horizon_profile(
     d_row = -np.cos(azimuths)[None, :] / cell_m
     d_col = np.sin(azimuths)[None, :] / cell_m
 
-    tallest = np.zeros((origin_r.shape[0], config.azimuths), dtype=np.float64)
+    # A tile is cut with the search radius around every point it owns, so its rays cannot
+    # leave it and the bounds need checking once rather than at all 250 steps.
+    reach = config.steps * config.step_m / cell_m
+    contained = bool(
+        origin_r.size
+        and origin_r.min() >= reach
+        and origin_r.max() < height - reach
+        and origin_c.min() >= reach
+        and origin_c.max() < width - reach
+    )
+    flat = surface.ravel()
+
+    # The steepest rise over run, turned into an angle once at the end: the arctangent keeps
+    # their order, and taking it at every step was a third of the cast.
+    steepest = np.zeros((origin_r.shape[0], config.azimuths), dtype=np.float64)
     for step in range(1, config.steps + 1):
         distance = step * config.step_m
         sample_r = origin_r + distance * d_row
         sample_c = origin_c + distance * d_col
 
-        inside = (sample_r >= 0) & (sample_r < height) & (sample_c >= 0) & (sample_c < width)
-        if not inside.any():
-            # Every ray has left the raster; nothing further out can be sampled. This is a
-            # real limit, not an absence of obstructions - `horizon_is_truncated` reports it.
-            break
-
-        heights = _sample(surface, sample_r, sample_c, height, width)
-        rise = heights - base
-        angle = np.where(
-            inside & (rise > MIN_OBSTRUCTION_M) & np.isfinite(rise),
-            np.arctan2(rise, distance),
-            0.0,
+        if contained:
+            cells = sample_r.astype(np.int64)
+            cells *= width
+            cells += sample_c.astype(np.int64)
+            rise = flat.take(cells) - base
+        else:
+            inside = (sample_r >= 0) & (sample_r < height) & (sample_c >= 0) & (sample_c < width)
+            if not inside.any():
+                # Every ray has left the raster; nothing further out can be sampled. This is
+                # a real limit, not an absence of obstructions - `horizon_is_truncated`
+                # reports it.
+                break
+            rise = _sample(surface, sample_r, sample_c, height, width) - base
+            rise[~inside] = 0.0
+        # False for NaN, which is ground nobody has seen: it blocks nothing.
+        np.maximum(
+            steepest, rise / distance, out=steepest, where=np.asarray(rise > MIN_OBSTRUCTION_M)
         )
-        np.maximum(tallest, angle, out=tallest)
 
-    return tallest
+    return np.arctan(steepest)
 
 
 def _sample(

@@ -169,23 +169,23 @@ def test_two_cities_of_the_same_name_stay_distinct() -> None:
 
 
 def test_a_federal_agency_resolves_without_a_state() -> None:
-    park = from_padus_row("NPS", "Yosemite", "FED", "06")
+    park = from_padus_row("NPS", "NPS", "FED", "06")
     assert park is not None and park.id == "padus:NPS"
     assert park.level == "park" and park.agency == "NPS"
 
 
-def test_a_city_managed_park_carries_its_state() -> None:
+def test_a_city_managed_park_carries_its_state_and_its_city() -> None:
     """`CITY` names a class of manager. Without the state this one id would claim every
-    municipal park in America."""
-    park = from_padus_row("CITY", "Golden Gate Park", "LOC", "06")
-    assert park is not None and park.id == "padus:CITY:06"
+    municipal park in America, and without the city every one in California."""
+    park = from_padus_row("CITY", "San Francisco, City and County of", "LOC", "06")
+    assert park is not None and park.id == "padus:CITY:06:city-and-county-of-san-francisco"
+    assert park.name == "City and County of San Francisco"
 
 
 def test_one_agency_on_two_state_lines_sits_in_both_states() -> None:
     """M17. One record per id is right - `padus:NPS` is one agency - but it used to keep
     only the first row's state, so the Kansas unit of a Missouri-and-Kansas route was never
-    put to Kansas's feed. The first name is kept so the sheet's label cannot depend on the
-    order the rows arrived in."""
+    put to Kansas's feed."""
     from shapely.geometry import box
 
     found = jurisdictions_from_frames(
@@ -206,7 +206,7 @@ def test_one_agency_on_two_state_lines_sits_in_both_states() -> None:
     )
     nps = [j for j in found if j.id == "padus:NPS"]
     assert len(nps) == 1
-    assert nps[0].name == "First Unit"
+    assert nps[0].name == "National Park Service"
     assert set(nps[0].within) == {"tiger:state:29", "tiger:state:20"}
 
 
@@ -214,9 +214,9 @@ def test_the_source_s_own_manager_type_decides_who_is_federal() -> None:
     """`Mang_Type` is PAD-US saying so; the code list is the fallback for a fixture frozen
     without the column. A code the list has never heard of is still national when the row
     says `FED`."""
-    federal = from_padus_row("BOEM", "Somewhere offshore", "FED", "12")
+    federal = from_padus_row("BOEM", None, "FED", "12")
     assert federal is not None and federal.id == "padus:BOEM"
-    corps = from_padus_row("USACE", "A Corps lake", None, "29")
+    corps = from_padus_row("USACE", None, None, "29")
     assert corps is not None and corps.id == "padus:USACE"
 
 
@@ -422,9 +422,10 @@ def test_a_loop_through_a_park_twice_is_two_runs() -> None:
 def test_a_park_with_no_geometry_places_nothing_rather_than_failing() -> None:
     from shapely.geometry import Polygon
 
-    from longrun.core.data.jurisdictions import park_spans
+    from longrun.core.data.jurisdictions import ParkRow, park_spans
 
-    assert park_spans(_east([0.0, 0.1]), [(None, "padus:NPS"), (Polygon(), "padus:NPS")]) == {}
+    rows = [ParkRow(None, "padus:NPS"), ParkRow(Polygon(), "padus:NPS")]
+    assert park_spans(_east([0.0, 0.1]), rows) == {}
 
 
 # --- absence ----------------------------------------------------------------

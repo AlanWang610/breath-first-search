@@ -335,8 +335,19 @@ def _publish_pairs(ledger: Ledger, directory: Path, *, dry_run: bool) -> int:
     return written
 
 
+def _waiting(cases: Path) -> list[str]:
+    """The cases that ask a question nobody has published an answer to."""
+    return sorted(
+        path.parent.name
+        for path in cases.glob("*/case.yaml")
+        if not (path.parent / "label.yaml").is_file()
+    )
+
+
 @label_app.command("status")
-def status() -> None:
+def status(
+    cases: Path = typer.Option(DEFAULT_CASES_DIR, "--cases", help="tests/eval cases."),
+) -> None:
     """What is in your ledger, and what of it could be published."""
     from longrun.core.labels.answers import probe_agreement
 
@@ -359,6 +370,8 @@ def status() -> None:
         # "no preference" on pairs that were distinct by construction is evidence of that.
         typer.echo(f"  no-preference rate {counts['none'] / len(answers):.0%} of answered pairs")
 
+    if waiting := _waiting(cases):
+        typer.echo(f"eval cases nobody has rated: {', '.join(waiting)}")
     if not verdicts:
         typer.echo("verdicts: none yet; start with `longrun label show --golden NAME`")
         return
@@ -493,7 +506,7 @@ def seed(
             except httpx.HTTPError as exc:
                 raise _fail(
                     f"no router answering at {resolved.url} ({exc}); start it with "
-                    f"`longrun router-serve {resolved.region or 'bayarea'}`"
+                    f"`longrun router-serve {resolved.region or '<region>'}`"
                 ) from None
             checked.add(resolved.url)
         outcome = seed_request(

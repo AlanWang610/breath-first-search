@@ -82,3 +82,9 @@ the next reader wires `PlanRequest.via` into the GPX.
 re-scorings. Today it does not, and `merge_waypoints` dedups on `(kind, position at 6dp)`,
 which is enough for a GPX and not enough for "the user hid this one". That question belongs
 with M13's editing surface.
+
+## Addendum, M34, 2026-12-24
+
+The writers do now synthesise the markers: `core/export/markers.py`, every 5 km by default,
+`--markers 1mi` for miles and `none` for none. They are made on export and are still not in
+`plan.json` (ADR 0081).

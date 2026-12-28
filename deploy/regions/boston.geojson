@@ -11,31 +11,31 @@
   {
    "type": "Feature",
    "properties": {
-    "name": "Boston core - Charles basin, Back Bay, Cambridge"
+    "name": "Greater Boston - Hopkinton and Concord to Salem, the Blue Hills to Danvers"
    },
    "geometry": {
     "type": "Polygon",
     "coordinates": [
      [
       [
-       -71.15,
-       42.31
+       -71.56,
+       42.12
       ],
       [
-       -71.02,
-       42.31
+       -70.8,
+       42.12
       ],
       [
-       -71.02,
-       42.4
+       -70.8,
+       42.62
       ],
       [
-       -71.15,
-       42.4
+       -71.56,
+       42.62
       ],
       [
-       -71.15,
-       42.31
+       -71.56,
+       42.12
       ]
      ]
     ]

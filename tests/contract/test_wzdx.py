@@ -18,7 +18,7 @@ the truth."* Each has a test here. The live-network check is separate and `netwo
 from __future__ import annotations
 
 import json
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +26,9 @@ import pytest
 
 from longrun.adapters.base import AdapterContext
 from longrun.adapters.wzdx import kdot, maricopa, modot
-from longrun.adapters.wzdx.client import fetch_feed, wzdx_args
+from longrun.adapters.wzdx.client import fetch_feed, lapsed, wzdx_args
 from longrun.adapters.wzdx.feed import (
+    _without,
     feed_publisher,
     feed_version,
     parse_timestamp,
@@ -70,6 +71,12 @@ def test_each_feed_parses_at_its_own_spec_version(short: str, version: str, adap
     assert features, f"{short} parsed to nothing"
     assert all(f.tier == 1 for f in features)
     assert all(f.kind == "closures" for f in features)
+
+
+def test_a_description_that_begins_with_the_roads_does_not_say_them_twice() -> None:
+    """Arizona's do: "MILL AVE and UNIVERSITY DR - MILL AVE and UNIVERSITY DR - road work"."""
+    assert _without("MILL AVE and 7TH ST", "MILL AVE and 7TH ST - road work") == "road work"
+    assert _without("MILL AVE", "MILL AVE is restricted") == "MILL AVE is restricted"
 
 
 def test_the_four_zero_feed_uses_the_old_envelope_key() -> None:
@@ -179,6 +186,104 @@ def test_a_parsed_time_is_naive_utc_so_two_feeds_share_one_clock() -> None:
 
 
 # --- the failure cases the README names -------------------------------------
+
+
+READ = datetime(2026, 9, 11, 1)
+
+
+def _lapsed(payload: dict[str, Any], places: dict[str, tuple[str, ...]], at: datetime) -> Any:
+    return lapsed(payload["feed_info"], places, at)
+
+
+def test_a_publisher_that_stopped_sending_to_a_shared_feed_is_seen_to_have() -> None:
+    """Maricopa's envelope is dated the day it is read, whoever has stopped. As recorded on
+    2026-09-11, Peoria had last sent anything on 2025-12-23 and Tempe on 2024-09-18."""
+    payload = _payload("maricopa")
+    ten = {each["data_source_id"]: each for each in payload["feed_info"]["data_sources"]}
+    places = {f"tiger:place:{i:07d}": (name,) for i, name in enumerate(sorted(ten))}
+    names = {place: name for place, (name,) in places.items()}
+    out = {names[place]: why for place, why in _lapsed(payload, places, READ).items()}
+    assert out == {
+        "Peoria": "they were last sent on 2025-12-23",
+        "Tempe": "they were last sent on 2024-09-18",
+    }
+    # A feed frozen whole is dated by when it was read, and then everybody has lapsed.
+    assert len(_lapsed(payload, places, datetime(2026, 12, 25))) == len(ten)
+    # One it no longer lists has gone.
+    payload["feed_info"]["data_sources"].remove(ten["Phoenix"])
+    assert _lapsed(payload, {"tiger:place:0455000": ("Phoenix",)}, READ) == {
+        "tiger:place:0455000": "they are no longer sent to this feed as Phoenix"
+    }
+
+
+@pytest.mark.parametrize(
+    ("given", "why"),
+    [
+        (None, "the feed says nowhere when they were last sent"),
+        ("", "the feed says nowhere when they were last sent"),
+        (
+            "12/24/2024",
+            "the feed says in a way nobody can read (12/24/2024) when they were last sent",
+        ),
+        ("2030-01-01T00:00:00Z", "they were last sent on 2030-01-01"),
+        ("2026-09-12T00:59:00Z", None),
+        ("2026-08-28T01:00:00Z", None),
+        ("2026-08-28T00:59:59Z", "they were last sent on 2026-08-28"),
+    ],
+)
+def test_only_a_recent_date_says_that_a_publisher_is_still_sending(
+    given: str | None, why: str | None
+) -> None:
+    payload = _payload("maricopa")
+    for each in payload["feed_info"]["data_sources"]:
+        if each["data_source_id"] == "Phoenix":
+            each["update_date"] = given
+    found = _lapsed(payload, {"tiger:place:0455000": ("Phoenix",)}, READ)
+    assert found.get("tiger:place:0455000") == why
+
+
+def _put(cache: SqliteCache, short: str, payload: dict[str, Any]) -> None:
+    key = args_hash(wzdx_args(f"wzdx.{short}", DAY))
+    cache.put(f"adapter.wzdx.{short}", key, str(DAY), payload)
+
+
+def test_the_adapter_holds_each_publisher_to_when_the_feed_was_read() -> None:
+    with SqliteCache() as cache:
+        _put(cache, "maricopa", _payload("maricopa"))
+        found = maricopa.CLOSURES.fetch(None, DAY, _ctx(cache))
+    # Stored now and recorded in September, so all of it is old.
+    assert found.answered and set(found.lapsed) == set(maricopa.CLOSURES.covers.sources)
+
+
+def test_a_whole_feed_is_held_to_its_own_date_and_a_states_sources_are_not() -> None:
+    """Washington's two sources are dated 2022 and 2025, over records changed this month."""
+    now = datetime.now(UTC)
+    payload = _payload("kdot")
+    info = payload["road_event_feed_info"]
+    info["data_sources"][0]["update_date"] = "2022-06-14T00:00:00Z"
+    with SqliteCache() as cache:
+        info["update_date"] = f"{now - timedelta(days=13):%Y-%m-%dT%H:%M:%SZ}"
+        _put(cache, "kdot", payload)
+        live = kdot.CLOSURES.fetch(None, DAY, _ctx(cache))
+        info["update_date"] = "2026-09-11T00:49:59Z"
+        _put(cache, "kdot", payload)
+        old = kdot.CLOSURES.fetch(None, DAY, _ctx(cache))
+    assert (live.stopped, live.lapsed) == (None, {})
+    assert old.stopped == "it was last updated on 2026-09-11"
+    assert old.answered and old.features, "what it has is still shown"
+
+
+def test_a_feed_replayed_for_want_of_a_key_is_held_to_its_date_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from longrun.adapters.wzdx import ildot
+
+    monkeypatch.delenv(ildot.CLOSURES.key.env_var, raising=False)
+    payload = json.loads((CASSETTES / "cwz_ildot.json").read_text(encoding="utf-8"))
+    with SqliteCache() as cache:
+        _put(cache, "ildot", payload)
+        found = ildot.CLOSURES.fetch(None, DAY, _ctx(cache))
+    assert found.answered and found.stopped == "it was last updated on 2026-10-28"
 
 
 def test_an_empty_result_is_an_answer_not_a_failure() -> None:
@@ -318,6 +423,29 @@ def test_every_adapter_source_has_a_licence() -> None:
 # --- live, and separate -----------------------------------------------------
 
 
+def reads(payload: Any) -> bool:
+    """Whether a live feed was read: its list is there, and what is in it parsed.
+
+    A state with no work zones today publishes an empty list, and that is an answer. Records
+    that parse to nothing are not: they would look exactly like it.
+    """
+    listed = payload.get("features") if isinstance(payload, dict) else None
+    return isinstance(listed, list) and (not listed or bool(parse_wzdx(payload)))
+
+
+def test_an_empty_feed_is_read_and_an_unreadable_one_is_not() -> None:
+    zone = {
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [-75.5, 39.1]},
+        "properties": {"core_details": {"event_type": "work-zone", "road_names": ["US 13"]}},
+    }
+    assert reads({"type": "FeatureCollection", "features": []})
+    assert reads({"type": "FeatureCollection", "features": [zone]})
+    assert not reads({"type": "FeatureCollection", "features": [{"id": "moved to v5"}]})
+    assert not reads({"error": "maintenance"})
+    assert not reads("<html>")
+
+
 @pytest.mark.network
 @pytest.mark.parametrize(("short", "version", "adapter"), FEEDS, ids=[f[0] for f in FEEDS])
 def test_the_live_feed_still_answers_at_the_recorded_version(
@@ -337,7 +465,7 @@ def test_the_live_feed_still_answers_at_the_recorded_version(
     except Exception as exc:  # noqa: BLE001 - an unreachable feed is a skip, not a failure
         pytest.skip(f"{short} unreachable: {exc}")
 
-    assert parse_wzdx(payload), f"{short} returned a payload that parsed to nothing"
+    assert reads(payload), f"{short} returned a payload that parsed to nothing"
     live = feed_version(payload)
     assert live == version, (
         f"{short} moved from WZDx {version} to {live}; re-record the cassette and check "
@@ -347,3 +475,24 @@ def test_the_live_feed_still_answers_at_the_recorded_version(
 
 def _url(short: str) -> str:
     return {"kdot": kdot.URL, "modot": modot.URL, "maricopa": maricopa.URL}[short]
+
+
+def test_a_detour_is_said_to_be_the_way_round_and_of_which_road() -> None:
+    """Kansas, 25 December: the detour of a closed bridge has the bridge's own words and a blank
+    road, and the sheet said "Closed, Bridge Construction" of the street that was open."""
+
+    def record(id_: str, **core: Any) -> dict[str, Any]:
+        said = {"description": "Closed, Bridge Construction", **core}
+        shape = {"type": "LineString", "coordinates": [[-94.65, 39.07], [-94.65, 39.08]]}
+        return {"id": id_, "geometry": shape, "properties": {"core_details": said}}
+
+    detour: dict[str, Any] = {"event_type": "detour", "road_names": [""]}
+    features = [
+        record("1", event_type="work-zone", road_names=["US 69"]),
+        record("D1", **detour, relationship={"parents": ["1", "2"]}),
+        record("D2", **detour),
+    ]
+    works, named, unnamed = parse_wzdx({"features": features})
+    assert works.detail == "US 69 - Closed, Bridge Construction"
+    assert named.detail == "Detour round the works on US 69 - Closed, Bridge Construction"
+    assert unnamed.detail == "Detour round works - Closed, Bridge Construction"

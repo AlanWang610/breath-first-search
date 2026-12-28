@@ -22,12 +22,16 @@ uv run pytest -m golden
 uv run pytest -m golden --update-golden     # then read the diff before committing
 ```
 
+When a region's graph is rebuilt, a loop golden still replays, on a graph nobody has any more.
+`python -m tests.golden.rerecord NAME --router URL --graph IDENTITY` asks the router its questions
+again and leaves the forecast as recorded.
+
 ## Why this tier exists
 
 The unit tests pin each scorer against a corridor built for it. Nothing else pins the
 *pipeline*. A change to segmentation, position weighting or arbitration alters what every
 scorer says about a whole route while leaving every unit test green — that is the gap
-these close, and it is why the run goes through `longrun repair` rather than calling
+these close, and it is why the run goes through `longrun repair --score-only` rather than calling
 scorers directly.
 
 ## Two kinds of route, and the difference matters
@@ -45,7 +49,7 @@ GeoPackages, because that is what the database gave.
 Start with one of each and resist adding more until scorer semantics stop churning. A
 golden suite grown too early becomes a tax that discourages fixing scorers.
 
-There are now **seven**: one synthetic and six real. This paragraph said "exactly two"
+There are now **ten**: one synthetic and nine real. This paragraph said "exactly two"
 until M13, having been written when `synthetic-hazards` (hand-written, every figure
 checkable) and `bay-urban` (real 3DEP terrain and 8,480 Overture buildings) were the whole
 suite. Each of those caught a class of bug the other could not — the synthetic one an
@@ -60,7 +64,8 @@ dark), `ozarks-thin` (region 3, the coverage manifest with most of the data miss
 kc-stateline's route on another day, for the one thing none of them shows: a tier-4 reading
 replayed from its cassette. `kc-say` (M28) is the only one that starts from a sentence - a
 recorded model reading of it, Nominatim's places, and the loop on the rebuilt kcmetro
-graph (ADR 0067). Each route's own
+graph (ADR 0067). `kc-long-loop` (ADR 0091) is the only one over 8 km: a 23 km loop drawn to
+a target distance and rerouted twice. Each route's own
 README opens by saying which of those it is; a new one that cannot finish that sentence is
 the tax this section warns about.
 

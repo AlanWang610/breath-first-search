@@ -28,22 +28,30 @@ miss every route this project has recorded, for no change in where the route goe
 `test_the_server_profile_still_carries_the_hard_excludes` reads the config file, so the two
 cannot drift apart quietly.
 
-**There is no hills term, because the graph has no elevation.**
-`graph.elevation.provider` is commented out in every deployed config, so `average_slope` is
-not among `graph.encoded_values` and a model naming it is rejected — which surfaces as a
-routing error, i.e. as "no route exists", which is the wrong answer to "wrong graph".
-Elevation reaches this project through `core/geo/dem.py` and the grade scorer, not through
-the router. So the hills preference is scored, never routed, and that is the same split ADR
-0001 drew between LTS scoring and LTS routing, for the same reason.
+**`scenery_vs_directness` is the profile's third term** (scope 6.3, ADR 0072). Scenery
+raises the path bonus and directness raises `distance_influence`; at 0 neither is emitted.
+
+**The hills term is the fourth, and only on a graph that has slopes.** `average_slope`
+exists where the graph was imported with elevation, and a model naming one the graph lacks
+is refused as a routing error - as "no route exists", the wrong answer to "wrong graph".
+So `with_hills` asks the router what it holds, and only when the runner has said something
+about hills. On a graph without slopes the preference is scored (`scorers/grade.py`), not
+routed, and the plan's "drawn with" line says so. **Hills never buy traffic**: no slope term
+outweighs a stress term, and `hills.CheckedHills` compares the line drawn with the one hills
+would not have touched.
 
 The `lts` encoded value is ADR 0001's, present only on a graph built by the LTS importer.
 `to_custom_model` takes `has_lts` and drops those three terms when it is false, for the
-same reason the slope term is absent entirely.
+same reason.
+
+**The sixth parameter reads sidewalks where the graph knows of them** (ADR 0133), and is on
+every collector where it does not. `on_graph` asks, only when a fit has moved the parameter.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+import re
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -106,7 +114,7 @@ SURFACE_ALIASES: dict[str, str] = {
 }
 
 #: The `road_class` values the path bonus matches, and the ones the missing-sidewalk
-#: multiplier does. Named so the emitted conditions and anything that *counts* ways by
+#: multiplier is about. Named so the emitted conditions and anything that *counts* ways by
 #: class - a fitter, a route summary - read one list rather than two that agree today.
 PATH_ROAD_CLASSES: tuple[str, ...] = ("PATH", "FOOTWAY")
 COLLECTOR_ROAD_CLASSES: tuple[str, ...] = ("SECONDARY", "TERTIARY")
@@ -117,6 +125,40 @@ def osm_unpaved_surfaces() -> frozenset[str]:
     return frozenset(value.lower() for value in UNPAVED_SURFACES) | frozenset(
         alias for alias, target in SURFACE_ALIASES.items() if target in UNPAVED_SURFACES
     )
+
+
+#: `distance_influence` in every deployed `foot` profile: seconds a kilometre of detour must
+#: save. A request may raise it and not lower it - GraphHopper 11 answers a lower one with a
+#: 400 - so directness has a term here and scenery works through the path bonus instead.
+SERVER_DISTANCE_INFLUENCE = 70.0
+
+#: The same at full directness: at the graph's 5 km/h, a detour must save about half the time
+#: it costs to walk.
+DIRECT_DISTANCE_INFLUENCE = 350.0
+
+
+#: Percent from one end of a block to the other, up or down, at each of which it counts as
+#: more of a hill. The first is where `scorers/grade.py` calls a segment one.
+HILL_STEPS_PCT = (3, 6)
+
+#: What each step is worth against flatter ground at a weight of -1, and the flatter ground
+#: against it at +1. Measured on 80 Ozarks routes: two steps of 0.6 cut the length at 6% and
+#: over by about a quarter for 2% more distance. One step of 0.3 bought detours so long that
+#: they climbed more in total than the hills they went round.
+HILL_MULTIPLIER = 0.6
+
+#: A block past the climb or descent limit the runner stated. Dearer, never closed: the only
+#: way there may be over it.
+PAST_LIMIT_MULTIPLIER = 0.3
+
+#: The encoded value the terms below name. `max_slope` is not used: one steep stretch marks the
+#: whole of a long rural edge, which is nine tenths of the Ozarks.
+SLOPE_VALUE = "average_slope"
+
+#: True on a road OpenStreetMap says has no sidewalk of its own (`lts.has_sidewalk` is False).
+#: One nobody tagged is false here: unknown is not missing (scope 12). `regions/tags.py` writes
+#: it as a tag of the same name, and a graph built before ADR 0133 has none.
+SIDEWALK_VALUE = "no_sidewalk"
 
 
 def _any_of(field: str, values: tuple[str, ...]) -> str:
@@ -243,6 +285,7 @@ def effective_params(
             path_bonus *= 1.0 + weight
         elif surface == "paved":
             unpaved *= max(MIN_MULTIPLIER, 1.0 - weight)
+        path_bonus *= 1.0 + max(0.0, float(profile.scenery_vs_directness.value))
 
     def bounded(value: float) -> float:
         return min(max(value, MIN_MULTIPLIER), MAX_MULTIPLIER)
@@ -272,16 +315,76 @@ def _surface_terms(
     ]
 
 
-def _sidewalk_terms(params: CustomModelParams) -> list[dict[str, str]]:
+def _sidewalk_terms(params: CustomModelParams, *, has_sidewalks: bool) -> list[dict[str, str]]:
     """Scope 7.1's sixth parameter: the missing-sidewalk-on-collector multiplier.
 
-    GraphHopper has no sidewalk encoded value, so the condition names the class this is
-    about: a collector with no separate footway is what puts a runner on the carriageway.
-    `lts.py` reads `sidewalk=*` off the OSM tags directly and reaches a better answer; the
-    router gets the class-level approximation and the plan sheet gets the real one. That is
-    the LTS-scoring / LTS-routing split ADR 0001 drew, for the same reason.
+    On a graph that does not say which roads lack one, it is on every collector. That is what
+    it always was, and what the pairs a fit is made from still count (`WayClass.is_collector`),
+    so leaving it out would draw a line the fit was never checked on. The plan says which.
     """
-    return _term(_any_of("road_class", COLLECTOR_ROAD_CLASSES), params.missing_sidewalk)
+    collector = _any_of("road_class", COLLECTOR_ROAD_CLASSES)
+    where = f"{SIDEWALK_VALUE} && ({collector})" if has_sidewalks else collector
+    return _term(where, params.missing_sidewalk)
+
+
+def _slope_terms(
+    params: CustomModelParams, profile: PreferenceProfile | None, *, strict: bool = False
+) -> list[dict[str, Any]]:
+    """Scope 7.1's hills term: seek or avoid, then the stated limits by direction of travel.
+
+    No slope outweighs a stress term. A road busier than the runner tolerates, and LTS 4 always,
+    is as dear as the slope terms can make a calmer one, whatever its own slope, wherever the
+    vector has a term against it. What that term takes off already counts: charged twice, one
+    kilometre of highway was worth a detour of four times the route.
+
+    The shipped vector has no such term. `strict` holds every busy road dear all the same, and
+    `hills.CheckedHills` asks for it only when a line has come back busier: asked for always, it
+    drew "avoid hills" up the quiet hills of the Ozarks to stay off roads the runner was on.
+    """
+    if profile is None:
+        return []
+    grade = profile.grade.value
+    terms: list[dict[str, str]] = []
+    for pct in HILL_STEPS_PCT:
+        hilly = f"{SLOPE_VALUE} >= {pct} || {SLOPE_VALUE} <= -{pct}"
+        terms += _term(hilly, HILL_MULTIPLIER ** -float(grade.hills))
+    dearest = HILL_MULTIPLIER ** (len(HILL_STEPS_PCT) * abs(float(grade.hills)))
+    limits = _stated_limits(profile)
+    if "max_climb_pct" in limits:
+        terms += _term(f"{SLOPE_VALUE} > {grade.max_climb_pct:g}", PAST_LIMIT_MULTIPLIER)
+    if "max_descent_pct" in limits:
+        terms += _term(f"{SLOPE_VALUE} < -{grade.max_descent_pct:g}", PAST_LIMIT_MULTIPLIER)
+    if not terms:
+        return []
+    if limits:
+        dearest *= PAST_LIMIT_MULTIPLIER
+    busy: list[dict[str, Any]] = []
+    for level in range(min(int(profile.traffic_tolerance.value), 3) + 1, 5):
+        already = min(1.0, {2: params.lts2, 3: params.lts3, 4: params.lts4}[level])
+        if already == 1.0 and not strict:
+            continue
+        condition = "else_if" if busy else "if"
+        by = _number(min(1.0, dearest / already))
+        busy.append({condition: f"lts == {level}", "multiply_by": by})
+    return [*busy, {"else": "", "do": terms}] if busy else terms
+
+
+def _stated_limits(profile: PreferenceProfile) -> set[str]:
+    """The grade limits somebody said. The shipped 10% is nobody's statement, and routing on it
+    would make a plan something other than neutral (ADR 0021); so would an inferred one.
+
+    A profile written before parts were recorded, or by hand, does not say which it means. There
+    a limit that is not the shipped one was somebody's.
+    """
+    from longrun.core.models.profile import GradePreference, Provenance
+
+    entry, shipped = profile.grade, GradePreference()
+    limits = {"max_climb_pct", "max_descent_pct"}
+    if entry.stated_parts:
+        return limits & set(entry.stated_parts)
+    if entry.provenance == Provenance.INFERRED:
+        return set()
+    return {name for name in limits if getattr(entry.value, name) != getattr(shipped, name)}
 
 
 def to_custom_model(
@@ -289,6 +392,9 @@ def to_custom_model(
     profile: PreferenceProfile | None = None,
     *,
     has_lts: bool = True,
+    has_slopes: bool = False,
+    has_sidewalks: bool = False,
+    strict_hills: bool = False,
 ) -> CostingModel:
     """Build the GraphHopper custom model this parameter vector and profile imply.
 
@@ -300,12 +406,28 @@ def to_custom_model(
     The hard excludes are not here. They are in the server profile, which a query-time
     model is merged with rather than replacing - see this module's docstring.
     """
-    priority: list[dict[str, str]] = []
+    priority: list[dict[str, Any]] = []
     if has_lts:
         priority.extend(_lts_terms(params))
     priority.extend(_surface_terms(params, profile))
-    priority.extend(_sidewalk_terms(params))
-    return {"priority": priority} if priority else {}
+    priority.extend(_sidewalk_terms(params, has_sidewalks=has_sidewalks))
+    if has_slopes and has_lts:
+        priority.extend(_slope_terms(params, profile, strict=strict_hills))
+    model: dict[str, object] = {"priority": priority} if priority else {}
+    if (influence := _distance_influence(profile)) is not None:
+        model["distance_influence"] = influence
+    return model
+
+
+def _distance_influence(profile: PreferenceProfile | None) -> int | None:
+    """What a runner who prefers the direct way has sent, or `None` for the server's own."""
+    directness = 0.0 if profile is None else -float(profile.scenery_vs_directness.value)
+    if directness <= 0:
+        return None
+    return round(
+        SERVER_DISTANCE_INFLUENCE
+        + min(directness, 1.0) * (DIRECT_DISTANCE_INFLUENCE - SERVER_DISTANCE_INFLUENCE)
+    )
 
 
 def describe(params: CustomModelParams) -> str:
@@ -315,7 +437,7 @@ def describe(params: CustomModelParams) -> str:
     help is an open question, so a plan says which of them were applied to it.
     """
     if params.is_neutral:
-        return "neutral (stock foot_priority; the six scope 7.1 parameters are unfitted)"
+        return _NEUTRAL
     return ", ".join(
         f"{name}={value:g}"
         for name, value in zip(PARAMETER_NAMES, params.as_vector(), strict=True)
@@ -326,6 +448,34 @@ def describe(params: CustomModelParams) -> str:
 #: Why a plan's lines were drawn with the vector they were. Four answers, and the sheet says
 #: which: a runner who asked for neutral over their own fit should not read "unfitted".
 DrawnBy = Literal["neutral", "fitted", "asked-neutral", "avoid-high-stress"]
+
+#: Whether a hills preference drew the line, and if not, what stopped it.
+HillsAre = Literal["routed", "graph-has-no-slopes", "graph-has-no-lts", "busier-roads"]
+
+#: Where the sixth parameter's term was put, once a graph has been asked.
+SidewalksAre = Literal["missing", "every-collector"]
+
+_ROUTED = "; routed on your hills preference"
+_NOT_ROUTED = "; your hills preference is scored but not routed: "
+_NOT_USED = "; your hills preference was not used"
+_EVERY_COLLECTOR = (
+    "; missing_sidewalk is on every secondary and tertiary road, because this graph does not "
+    "say which have no sidewalk"
+)
+
+#: What the profile adds to the vector. No `;` in it, so that a redraw can replace it.
+_FROM_PROFILE = "; from your profile: "
+
+#: That the words before it are not about all of the line, and what they had become by then. True
+#: of whatever was put in: another way, one passed over when the plan was made, a line by hand.
+_CHOSEN = "; a stretch was replaced later, when your profile added: "
+
+#: The head of the line where there is no vector, when nothing is sent and when something is.
+_NEUTRAL = "neutral (stock foot_priority; the six scope 7.1 parameters are unfitted)"
+_NO_FIT = "stock foot_priority, with none of the six scope 7.1 parameters fitted"
+_ASKED_NEUTRAL = "neutral, as asked (stock foot_priority)"
+_ASKED_NO_FIT = "stock foot_priority with no fitted vector, as asked"
+_HEADS = ((_NEUTRAL, _NO_FIT), (_ASKED_NEUTRAL, _ASKED_NO_FIT))
 
 
 class DrawnWith(BaseModel):
@@ -341,8 +491,141 @@ class DrawnWith(BaseModel):
 
     params: CustomModelParams = NEUTRAL
     source: DrawnBy = "neutral"
+    #: What became of the runner's `grade` preference, where they have one. `None`: nothing said.
+    hills: HillsAre | None = None
+    #: Where the missing-sidewalk term was put. `None`: it says nothing, or no graph was asked.
+    sidewalks: SidewalksAre | None = None
     #: The sheet's line, composed once here so the CLI, the API and MCP cannot word it apart.
     text: str = ""
+
+
+class KnowsItsGraph(Protocol):
+    """The one question `on_graph` has for a router."""
+
+    def encoded_values(self) -> frozenset[str]: ...
+
+
+def on_graph(
+    drawn: DrawnWith, profile: PreferenceProfile | None, router: KnowsItsGraph
+) -> DrawnWith:
+    """`drawn` as this router's graph can carry it: which terms it has the values for."""
+    return with_hills(with_sidewalks(drawn, router), profile, router)
+
+
+def with_sidewalks(drawn: DrawnWith, router: KnowsItsGraph) -> DrawnWith:
+    """`drawn`, saying whether its missing-sidewalk term can be about missing sidewalks here.
+
+    Asked only when the vector has moved that term, as `with_hills` asks only about hills.
+    """
+    if drawn.params.missing_sidewalk == 1.0:
+        return drawn
+    if SIDEWALK_VALUE in router.encoded_values():
+        return drawn.model_copy(update={"sidewalks": "missing"})
+    return drawn.model_copy(
+        update={"sidewalks": "every-collector", "text": f"{drawn.text}{_EVERY_COLLECTOR}"}
+    )
+
+
+def with_hills(
+    drawn: DrawnWith, profile: PreferenceProfile | None, router: KnowsItsGraph
+) -> DrawnWith:
+    """`drawn`, saying whether the runner's hills reach the router on this graph.
+
+    The router is asked only when there is something to route, so a plan with no view on
+    hills makes the requests it always made.
+    """
+    if not _slope_terms(drawn.params, profile):
+        return drawn
+    if drawn.source == "asked-neutral":
+        return drawn.model_copy(update={"text": f"{drawn.text}{_NOT_USED}"})
+    held = router.encoded_values()
+    if SLOPE_VALUE not in held:
+        return hills_unused(drawn, "graph-has-no-slopes", "this graph has no slopes")
+    if "lts" not in held:
+        why = "this graph does not rate traffic, which hills may not make worse"
+        return hills_unused(drawn, "graph-has-no-lts", why)
+    return _hills_routed(drawn, drawn.text)
+
+
+def _hills_routed(drawn: DrawnWith, before: str) -> DrawnWith:
+    text = f"{_headed(before, sent=True)}{_ROUTED}"
+    return drawn.model_copy(update={"hills": "routed", "text": text})
+
+
+def _headed(text: str, *, sent: bool) -> str:
+    """`text`, called neutral only when nothing of the runner's is sent (ADR 0133)."""
+    for neutral, otherwise in _HEADS:
+        old, new = (neutral, otherwise) if sent else (otherwise, neutral)
+        if text.startswith(old):
+            return new + text.removeprefix(old)
+    return text
+
+
+def hills_unused(drawn: DrawnWith, hills: HillsAre, why: str) -> DrawnWith:
+    """`drawn`, without hills and saying why."""
+    before = drawn.text.removesuffix(_ROUTED)
+    before = _headed(before, sent=_FROM_PROFILE in before)
+    return drawn.model_copy(update={"hills": hills, "text": f"{before}{_NOT_ROUTED}{why}"})
+
+
+def hills_again(drawn: DrawnWith) -> DrawnWith:
+    """`drawn`, for a new line: hills that put the last one on busier roads are tried again.
+
+    That was measured on a line about to be replaced, and says nothing about the next. What
+    the graph lacks it lacks still, so the other two reasons stand.
+    """
+    if drawn.hills != "busier-roads":
+        return drawn
+    return _hills_routed(drawn, drawn.text.partition(_NOT_ROUTED)[0])
+
+
+def drawn_again(drawn: DrawnWith | None, profile: PreferenceProfile | None) -> DrawnWith:
+    """What a stored plan's next line is drawn with: its own vector, and what `profile` adds.
+
+    The profile on a plan may have been renewed since its line was drawn, and `costing` reads
+    the one that is there, so what it adds is said again here. A plan with no record has no
+    vector, and today's fit is not its own.
+    """
+    drawn = drawn or DrawnWith(text=describe(NEUTRAL))
+    drawn = drawn.model_copy(update={"text": drawn.text.partition(_CHOSEN)[0]})
+    drawn = hills_again(drawn)
+    if drawn.hills is not None and not _slope_terms(drawn.params, profile):
+        text = drawn.text.removesuffix(_ROUTED).partition(_NOT_ROUTED)[0]
+        drawn = drawn.model_copy(update={"hills": None, "text": text})
+    # What the profile adds goes where `drawn_with` put it: before what was found of the graph.
+    ends = [_EVERY_COLLECTOR, _ROUTED, _NOT_ROUTED, _NOT_USED]
+    text = re.sub(rf"{_FROM_PROFILE}[^;]*", "", drawn.text)
+    at = min((found for end in ends if (found := text.find(end)) >= 0), default=len(text))
+    text = f"{text[:at]}{_from_profile(drawn.params, profile)}{text[at:]}"
+    text = _headed(text, sent=costing(drawn, profile) is not None)
+    return drawn.model_copy(update={"text": text})
+
+
+def with_choice(drawn: DrawnWith, profile: PreferenceProfile | None) -> DrawnWith:
+    """`drawn`, for a line with a stretch of it replaced. The rest is as it was drawn, so those
+    words stay, and what the profile adds by now is said after them where it has been renewed.
+    Of the profile alone: the vector is the plan's own, and hills are weighed on whole lines."""
+    then = re.search(rf"{_FROM_PROFILE}[^;]*", drawn.text.partition(_CHOSEN)[0])
+    now = _from_profile(drawn.params, profile)
+    clause = f"{_CHOSEN}{now.removeprefix(_FROM_PROFILE) or 'nothing'}"
+    if now == (then.group() if then else "") or clause in drawn.text:
+        return drawn
+    return drawn.model_copy(update={"text": f"{drawn.text}{clause}"})
+
+
+def costing(
+    drawn: DrawnWith, profile: PreferenceProfile | None, *, strict_hills: bool = False
+) -> CostingModel | None:
+    """The model a line is drawn with, or `None` for none. A redraw of a stored plan rebuilds
+    it from the plan's own record, so it needs no second answer from the router."""
+    model = to_custom_model(
+        drawn.params,
+        profile,
+        has_slopes=drawn.hills == "routed",
+        has_sidewalks=drawn.sidewalks == "missing",
+        strict_hills=strict_hills,
+    )
+    return model or None
 
 
 def drawn_with(
@@ -360,7 +643,8 @@ def drawn_with(
     A fitted vector is used only because the runner saved it (`longrun tune --save`, ADR
     0051): ADR 0021's "the default for the runner it was fitted for", read from the one file
     that is theirs. `neutral` is the way back to stock `foot_priority` for one plan without
-    editing it.
+    editing it: of a fit, and of hills. What the runner states of surface and scenery is sent
+    with whichever vector is chosen, and the line says so.
     """
     if neutral and avoid_high_stress:
         raise ValueError("--neutral and --avoid-high-stress ask for two different vectors")
@@ -368,19 +652,54 @@ def drawn_with(
     fitted = NEUTRAL if entry is None else entry.value.params
     unused = "" if fitted.is_neutral else f"; your fitted vector ({describe(fitted)}) was not used"
     if avoid_high_stress:
-        return DrawnWith(
+        drawn = DrawnWith(
             params=AVOID_HIGH_STRESS,
             source="avoid-high-stress",
             text=f"avoid-high-stress, as asked: {describe(AVOID_HIGH_STRESS)}{unused}",
         )
-    if fitted.is_neutral:
-        return DrawnWith(text=describe(NEUTRAL))
-    if neutral:
-        return DrawnWith(
-            source="asked-neutral", text=f"neutral, as asked (stock foot_priority){unused}"
+    elif neutral:
+        drawn = DrawnWith(source="asked-neutral", text=f"{_ASKED_NEUTRAL}{unused}")
+    elif entry is None or fitted.is_neutral:
+        drawn = DrawnWith(text=describe(NEUTRAL))
+    else:
+        drawn = DrawnWith(params=fitted, source="fitted", text=_fitted_text(entry))
+    # Neutral is said of the model itself, so a term with no words of its own cannot hide in it.
+    text = _headed(drawn.text, sent=costing(drawn, profile) is not None)
+    return drawn.model_copy(update={"text": f"{text}{_from_profile(drawn.params, profile)}"})
+
+
+def _from_profile(params: CustomModelParams, profile: PreferenceProfile | None) -> str:
+    """What the stated surface and scenery add to `params`, in words, or "" for nothing.
+
+    Read off `effective_params`, which is what is sent. Where the vector has a view of the same
+    ways the figure is what the two come to, since that is what they are weighed by.
+    """
+    if profile is None:
+        return ""
+    applied, surface = effective_params(params, profile), profile.surface
+    said: list[str] = []
+    if applied.unpaved != params.unpaved:
+        said.append(_weighed("unpaved ways", applied.unpaved, params.unpaved, [surface.value]))
+    if applied.path_bonus != params.path_bonus:
+        why = ["dirt"] if surface.value == "dirt" and surface.weight else []
+        why += ["scenery"] if profile.scenery_vs_directness.value > 0 else []
+        said.append(_weighed("paths and footways", applied.path_bonus, params.path_bonus, why))
+    if (influence := _distance_influence(profile)) is not None:
+        said.append(
+            f"a detour must save {influence} s for each km it adds (usually "
+            f"{SERVER_DISTANCE_INFLUENCE:g}) for directness"
         )
-    assert entry is not None
-    return DrawnWith(params=fitted, source="fitted", text=_fitted_text(entry))
+    return _FROM_PROFILE + ", ".join(said) if said else ""
+
+
+def _weighed(ways: str, value: float, fitted: float, why: list[str]) -> str:
+    """One multiplier as a runner would say it: "paths and footways preferred 1.8 to 1"."""
+    by = "preferred" if value > 1.0 else "avoided"
+    if value == 1.0:
+        return f"{ways} left alone, as {' and '.join(why)} and the vector cancel out"
+    much = f"{by} {max(value, 1.0 / value):.3g} to 1"
+    whose = why if fitted == 1.0 else [*why, "the vector together"]
+    return f"{ways} {much} for {' and '.join(whose)}"
 
 
 def _fitted_text(entry: PreferenceEntry[FittedRouting]) -> str:
@@ -405,7 +724,17 @@ __all__: list[str] = [
     "AVOID_HIGH_STRESS",
     "DrawnBy",
     "DrawnWith",
+    "HillsAre",
+    "SidewalksAre",
+    "SIDEWALK_VALUE",
+    "hills_unused",
+    "costing",
+    "drawn_again",
+    "with_choice",
     "drawn_with",
+    "on_graph",
+    "with_hills",
+    "with_sidewalks",
     "MAX_MULTIPLIER",
     "MIN_MULTIPLIER",
     "NEUTRAL",

@@ -29,7 +29,11 @@ def _get(url: str, params: dict[str, str] | None = None) -> dict[str, object]:
         answer.raise_for_status()
     except httpx.HTTPError as exc:
         pytest.skip(f"HPMS did not answer: {exc}")
-    return dict(answer.json())
+    payload = dict(answer.json())
+    error = payload.get("error")
+    if isinstance(error, dict) and error.get("code") == 500:
+        pytest.skip(f"HPMS is down: {error.get('message')}")
+    return payload
 
 
 @pytest.mark.parametrize("state", ["KS", "MO"])

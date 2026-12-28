@@ -12,15 +12,16 @@ from pathlib import Path
 
 import typer
 
+from longrun.core.data.cache import CACHE_HELP, offline_from_env
+
 
 def serve(
     fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer/raster directory."),
-    cache_path: Path | None = typer.Option(None, "--cache", help="Cache/cassette file."),
+    cache_path: Path | None = typer.Option(None, "--cache", help=CACHE_HELP),
     offline: bool = typer.Option(False, "--offline", help="Fail on a cache miss."),
     router_url: str | None = typer.Option(None, "--router", help="GraphHopper base URL."),
 ) -> None:
     """Serve the scope 7 tools over MCP stdio."""
-    from longrun.core.data.cache import offline_from_env
     from longrun.tools.base import ToolSettings
     from longrun.tools.server import serve as run_server
 

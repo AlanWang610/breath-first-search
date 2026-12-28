@@ -6,12 +6,12 @@ extractor - and it is the only place a tier-4 page comes from at plan time. Disc
 (`longrun pages discover`, M22.13) proposes rows; a person adopts or refuses them
 (`longrun pages adopt` / `refuse`, M22.14). Nothing here searches.
 
-**A page answers for a jurisdiction where the route crosses it.** None of the jurisdictions
-tier 4 is asked about in the goldens is a city or a county: they are PAD-US manager classes,
-and `padus:CITY:29` is every city park in Missouri. So a row is matched by the exact id *and*
-an extent - a box, or a National Park Service unit's boxes from `nps_units.json` - that meets
-the corridor. A non-federal PAD-US code with no state names every such manager in the
-country, and no page may be matched to it; the loader refuses one.
+**A page answers for one body, where the route crosses it.** A row is matched by the exact id
+*and* an extent - a box, or a National Park Service unit's boxes from `nps_units.json` - that
+meets the corridor. The box alone does not say whose a park is: until ADR 0121 `padus:CITY:20`
+was every city park in Kansas, so what was decided about Roeland Park's page was said of
+Shawnee's parks, four towns away in one box. The id names the manager now, and one that does
+not - a class - has no page: the loader refuses it.
 
 **Append-only, one list.** Every row carries a `status`, adopted or refused, in a single
 `pages:` list, so the review commands append text and never re-dump the file - re-dumping
@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from longrun.adapters.base import LoadFailure, valid_jurisdiction_id
+from longrun.core.models.jurisdiction import OTHER_FEDERAL, is_class
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.adapters.extraction.seam import ExtractionRequest
@@ -43,7 +44,7 @@ PageKind = Literal["closures", "trail_status", "access_hours"]
 #: text reason is one nobody can count.
 PageRefusalReason = Literal[
     "no_page",  # the manager publishes nothing of the kind
-    "pdf_only",  # only as a PDF, which tier 4 does not read
+    "pdf_only",  # only as a PDF tier 4 cannot read: a scan, or refused before it read any
     "script_rendered",  # the text is drawn by script; the HTML holds none of it
     "not_the_manager",  # the pages found are someone else's
     "needs_login",
@@ -109,18 +110,23 @@ class PageLicence(BaseModel):
 
 def _qualified(jurisdiction: str) -> str:
     """A jurisdiction id a page may answer for, or `ValueError` naming why not."""
-    from longrun.core.models.jurisdiction import is_federal
-
     if not valid_jurisdiction_id(jurisdiction):
         raise ValueError(f"malformed jurisdiction id {jurisdiction!r}")
-    parts = jurisdiction.split(":")
-    if parts[0] == "padus" and len(parts) == 2 and not is_federal(parts[1]):
-        raise ValueError(f"{jurisdiction} {STATELESS}")
+    _, code, *rest = jurisdiction.split(":")
+    if is_class(jurisdiction):
+        stateless = not rest and code != OTHER_FEDERAL
+        raise ValueError(f"{jurisdiction} {STATELESS if stateless else UNNAMED}")
     return jurisdiction
 
 
 #: Why a non-federal PAD-US code without a state can have no page.
 STATELESS = "names every such manager in the country, so no page may be matched to it"
+
+#: Why land whose manager PAD-US does not name can have none (ADR 0121).
+UNNAMED = (
+    "is land whose manager is not named, by PAD-US or in a region loaded before the name was "
+    "read, so no body's page may be matched to it"
+)
 
 
 class PageRow(BaseModel):
@@ -130,8 +136,8 @@ class PageRow(BaseModel):
 
     status: Literal["adopted"]
     jurisdiction: str
-    #: Required for a PAD-US id, which names a class of manager across a state; optional for
-    #: a TIGER place or county, which is already one body on one patch of ground.
+    #: Required for a PAD-US id, whose manager can hold ground anywhere in a state; optional
+    #: for a TIGER place or county, which is one patch of ground.
     extent: Extent | None = None
     publisher: str = Field(min_length=1)
     url: str
@@ -194,7 +200,9 @@ class PageRefusal(BaseModel):
     @field_validator("jurisdiction")
     @classmethod
     def _jurisdiction(cls, value: str) -> str:
-        return _qualified(value)
+        # Federal land whose agency PAD-US does not name: no page can be its manager's, and that
+        # somebody looked for one there and why they stopped is still worth saying.
+        return value if value == f"padus:{OTHER_FEDERAL}" else _qualified(value)
 
     @model_validator(mode="after")
     def _names_its_adapter(self) -> PageRefusal:
@@ -236,10 +244,6 @@ class PageBook:
     def reason(self, request: ExtractionRequest) -> str:
         """The sentence for a jurisdiction no page answers for here."""
         jid = request.jurisdiction.id
-        try:
-            _qualified(jid)
-        except ValueError as exc:
-            return str(exc)
         bounds = _bounds(request.polygon)
         for refusal in self.refused:
             if (
@@ -250,6 +254,10 @@ class PageBook:
                 said = refusal.reason.replace("_", " ")
                 by = f" by {refusal.adapter}" if refusal.adapter else ""
                 return f"pages.yaml refuses {jid} for {request.kind}: {said}{by} ({refusal.note})"
+        try:
+            _qualified(jid)
+        except ValueError as exc:
+            return str(exc)
         return f"no page in pages.yaml covers {jid} where this route crosses it"
 
 
@@ -350,6 +358,7 @@ def _first(exc: ValidationError) -> str:
 __all__ = [
     "PAGES",
     "STATELESS",
+    "UNNAMED",
     "Extent",
     "PageBook",
     "PageKind",

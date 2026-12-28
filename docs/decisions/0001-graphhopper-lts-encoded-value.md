@@ -247,3 +247,9 @@ are near-inert where a parallel low-stress street exists and decisive where none
 **Unchanged:** the import/serve split, the wrapper, the stock jar serving an LTS graph, the
 `max_value: 4` evidence, the retired R4 finding, and the `track_type` fallback — which is
 still a working escape hatch and still rejected on merit.
+
+## Amendment, 2026-12-24
+
+The wrapper now does a second thing: it gives the import the region's own 3DEP ground and fills
+GraphHopper's `average_slope` and `max_slope` from it (ADR 0089). The split is unchanged. Both are
+stock encoded values, so the stock jar loads and serves the graph.

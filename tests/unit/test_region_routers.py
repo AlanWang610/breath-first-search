@@ -263,3 +263,63 @@ class TestGraphIdentity:
         from longrun.core.models.plan import SnapshotPins
 
         assert SnapshotPins().graph_identity is None
+
+
+class TestWhatWouldGetItARegion:
+    """The hint is shown to somebody who was refused, so it has to be about what stopped them."""
+
+    DENVER = LatLon(lat=39.7392, lon=-104.9903)
+    FERRY = LatLon(lat=37.7955, lon=-122.3937)
+    #: Boston's polygon ends south of here.
+    BESIDE = LatLon(lat=42.9, lon=-71.06)
+    BOSTON = LatLon(lat=42.36, lon=-71.06)
+
+    def test_a_place_in_no_region_may_have_one_built(self) -> None:
+        found = resolve([self.DENVER, self.DENVER], env={})
+        assert found.outside and "longrun build-region" in (found.hint or "")
+
+    def test_away_from_the_repository_it_says_where_regions_are_read_from(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every region is missing there, and building another is not what would help."""
+        monkeypatch.chdir(tmp_path)
+        found = resolve([self.FERRY, self.FERRY], env={})
+        assert str(tmp_path) in (found.hint or "")
+        assert "build-region" not in (found.hint or "")
+        assert found.outside == (), "nothing is known of where the point is"
+
+    def test_a_point_just_outside_a_region_is_named_with_the_region(self) -> None:
+        found = resolve([self.BOSTON, self.BESIDE], env={})
+        assert found.outside == (self.BESIDE,)
+        assert "42.9000,-71.0600 is outside boston" in (found.hint or "")
+        assert "build-region" not in (found.hint or "")
+
+    def test_two_cities_are_not_one_place_without_a_region(self) -> None:
+        found = resolve([self.BOSTON, self.FERRY], env={})
+        assert found.region is None and found.outside == () and found.hint is None
+
+
+class TestTheBuiltRegionsHoldTheScopesDistances:
+    """Scope 1 promises 20 to 100 km. Portland's box was 24 km corner to corner and refused
+    Gresham, Kansas City's refused Olathe, and Boston's was 15 km (ADR 0122)."""
+
+    @pytest.mark.parametrize(
+        ("region", "start", "finish"),
+        [
+            ("pdxvan", (45.5290, -122.6768), (45.4979, -122.4330)),  # Union Station to Gresham
+            ("pdxvan", (45.5221, -122.9898), (45.4979, -122.4330)),  # Hillsboro to Gresham
+            ("pdxvan", (45.3573, -122.6068), (45.7810, -122.5330)),  # Oregon City, Battle Ground
+            ("kcmetro", (39.0849, -94.5842), (38.8839, -94.8189)),  # Union Station to Olathe
+            ("kcmetro", (38.8108, -94.9272), (39.2461, -94.4191)),  # Gardner to Liberty
+            ("kcmetro", (38.9145, -94.3760), (39.0911, -94.4155)),  # Lee's Summit, Independence
+            ("boston", (42.2297, -71.5178), (42.3499, -71.0790)),  # the marathon's line
+            ("boston", (42.2297, -71.5178), (42.5224, -70.8955)),  # Hopkinton to Salem
+            ("boston", (42.4849, -71.2770), (42.2085, -71.0965)),  # Bedford to the Blue Hills
+            ("boston", (42.4600, -71.0930), (42.5000, -70.8578)),  # the Fells to Marblehead
+        ],
+    )
+    def test_both_ends_are_in_one_region(
+        self, region: str, start: tuple[float, float], finish: tuple[float, float]
+    ) -> None:
+        ends = [LatLon(lat=lat, lon=lon) for lat, lon in (start, finish)]
+        assert resolve(ends, env={}).region == region

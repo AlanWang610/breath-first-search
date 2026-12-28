@@ -17,14 +17,20 @@ dedicated `BudgetExceeded` before the general handler.
 
 from __future__ import annotations
 
+import math
+import threading
+import time
 from dataclasses import dataclass, field
+from itertools import product
 from typing import TYPE_CHECKING, Any
 
-from longrun.core.data.cache import STATIC_DAY, CacheMiss, args_hash, fetch, peek
+from longrun.core.data.cache import STATIC_DAY, CacheMiss, args_hash, fetch, peek, said_of_miss
+from longrun.core.data.outage import MAX_SILENCES, ask, within
 from longrun.core.models.context import BudgetExceeded
-from longrun.core.models.coverage import CoverageEntry
+from longrun.core.models.coverage import HOW_TO_SET, CoverageEntry, CoverageManifest
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Iterable
     from typing import Protocol
 
     from longrun.core.data.base import Cache
@@ -56,9 +62,10 @@ HTTP_TIMEOUT_S = 20.0
 #: `forecast.py` acquired that bug.
 SOURCE = "nominatim"
 
-#: Nominatim's policy caps automated use at one request a second. A plan geocodes its
-#: endpoints once and then replays them from the cache, so this is a ceiling nothing
-#: approaches - recorded because the next person to loop over a list should know it exists.
+#: Nominatim's policy caps automated use at one request a second.
+SPACING_S = 1.0
+
+#: The most places one plan looks up by name. It does so once, and replays them from the cache.
 MAX_LOOKUPS_PER_PLAN = 8
 
 
@@ -70,6 +77,8 @@ class Place:
     lat: float
     lon: float
     kind: str | None = None
+    #: What sort of thing `kind` is one of, as Nominatim has it: "highway", "leisure".
+    category: str | None = None
     #: Nominatim's `boundingbox`, as `(min_lat, max_lat, min_lon, max_lon)`. Kept because a
     #: named *road* is a line and its point is one arbitrary spot on it - scope 6.4's
     #: "must-avoid ways/areas by name" needs the extent, and a disc around the point would
@@ -85,6 +94,8 @@ class Geocoded:
     query: str
     places: list[Place] = field(default_factory=list)
     reason: str | None = None
+    #: Nobody answered, as opposed to answering that there is nothing of that name.
+    failed: bool = False
 
     @property
     def answered(self) -> bool:
@@ -94,25 +105,62 @@ class Geocoded:
     def best(self) -> Place | None:
         return self.places[0] if self.places else None
 
-    def coverage(self) -> list[CoverageEntry]:
-        if self.answered:
-            return [
+    def coverage(self, used: str | None = None) -> CoverageEntry:
+        """What a plan says of this lookup. `used` is the name of the place it was read as, which
+        whoever asked knows: the first of the list is not always the one."""
+        name, count = repr(self.query), len(self.places)
+        if self.failed:
+            said = f"{name} could not be looked up: {self.reason}"
+        elif not count:
+            said = f"no match for {name}"
+        elif used is None:
+            said = f"{count} match(es) for {name}"
+        else:
+            said = f"{name} is {used}" + (f", chosen from {count} matches" if count > 1 else "")
+        return CoverageEntry(
+            source=SOURCE,
+            kind="geocode",
+            checked=self.answered,
+            reason=said,
+            confidence=None if not count else 1.0 if count == 1 else 0.6,
+            looked_up={self.query: said},
+        )
+
+
+def lookups_in(coverage: CoverageManifest) -> list[CoverageEntry]:
+    """What a plan says of the places it looked up, by the geocoder or among the feeds' stops."""
+    return [entry for entry in coverage.entries if _is_lookup(entry)]
+
+
+def _is_lookup(entry: CoverageEntry) -> bool:
+    return entry.source == SOURCE or bool(entry.looked_up)
+
+
+def with_lookups(coverage: CoverageManifest, asked: Iterable[CoverageEntry]) -> CoverageManifest:
+    """`coverage` with these lookups in it, beside any it had: of each source one entry for the
+    names that were found and one for those that were not, however many there are. The last word on
+    a name holds.
+    """
+    last: dict[tuple[str, str], dict[str, tuple[CoverageEntry, str]]] = {(SOURCE, "geocode"): {}}
+    for entry in [*lookups_in(coverage), *asked]:
+        for name, said in entry.looked_up.items():
+            last.setdefault((entry.source, entry.kind), {})[name] = (entry, said)
+    entries = [entry for entry in coverage.entries if not _is_lookup(entry)]
+    for ((source, kind), names), checked in product(last.items(), (True, False)):
+        of = {name: held for name, held in names.items() if held[0].checked is checked}
+        if of:
+            sure = [entry.confidence for entry, _ in of.values() if entry.confidence is not None]
+            entries.append(
                 CoverageEntry(
-                    source=SOURCE,
-                    kind="geocode",
-                    checked=True,
-                    reason=f"{len(self.places)} match(es) for {self.query!r}",
-                    confidence=1.0 if len(self.places) == 1 else 0.6,
+                    source=source,
+                    kind=kind,
+                    checked=checked,
+                    reason="; ".join(said for _, said in of.values()),
+                    confidence=min(sure, default=None),
+                    looked_up={name: said for name, (_, said) in of.items()},
                 )
-            ]
-        return [
-            CoverageEntry(
-                source=SOURCE,
-                kind="geocode",
-                checked=False,
-                reason=self.reason or f"no match for {self.query!r}",
             )
-        ]
+    return CoverageManifest(entries=entries)
 
 
 def user_agent(env: dict[str, str] | None = None) -> str | None:
@@ -163,6 +211,7 @@ def parse_places(payload: Any) -> list[Place]:
                     lat=float(row["lat"]),
                     lon=float(row["lon"]),
                     kind=row.get("type"),
+                    category=row.get("category"),
                     bbox=_bbox(row.get("boundingbox")),
                 )
             )
@@ -171,37 +220,52 @@ def parse_places(payload: Any) -> list[Place]:
     return out
 
 
-def geocode(query: str, ctx: Lookups, *, limit: int = 5) -> Geocoded:
+def geocode(
+    query: str, ctx: Lookups, *, limit: int = 5, viewbox: tuple[float, ...] | None = None
+) -> Geocoded:
     """Look a place name up, through the cache like every other external source.
+
+    With `viewbox`, (west, south, east, north), only what is in it is a match.
 
     The contact string is asked for only when a request would be made. A recorded answer
     replays without one, as a keyless adapter's does (`cache.peek`): kc-say's cassette
     holds its two places, and CI has no contact string by design (M28).
+
+    What came of it is kept on the budget, for the plan to say. A caller that goes on to use one
+    of the places adds `coverage(its name)`.
     """
-    args = geocode_args(query, limit=limit)
+    found = _looked_up(query, ctx, limit, viewbox)
+    ctx.budget.looked_up.append(found.coverage())
+    return found
+
+
+def _looked_up(query: str, ctx: Lookups, limit: int, viewbox: tuple[float, ...] | None) -> Geocoded:
+    args = geocode_args(query, limit=limit, viewbox=viewbox)
     contact = user_agent()
     if contact is None and peek(ctx.cache, "nominatim.search", args, STATIC_DAY) is None:
         return Geocoded(
             query=query,
+            failed=True,
             reason=(
                 f"{USER_AGENT_ENV_VAR} is not set; Nominatim's usage policy requires a "
-                "contact string (https://operations.osmfoundation.org/policies/nominatim/)"
+                "contact string (https://operations.osmfoundation.org/policies/nominatim/); "
+                f"{HOW_TO_SET}"
             ),
         )
 
     def producer(args: Any = args) -> Any:
         if contact is None:  # peeked a recording a moment ago; never send an empty contact
             raise CacheMiss("nominatim.search", args_hash(args), STATIC_DAY)
-        ctx.budget.spend_api_call()
-        return _get(args, contact)
+        return ask(ctx, NOMINATIM_ROOT, lambda: _get(args, contact), patience=MAX_SILENCES)
 
     try:
         payload = fetch(ctx.cache, "nominatim.search", args, STATIC_DAY, producer)
     except BudgetExceeded:
-        return Geocoded(query=query, reason="external API budget exhausted for this plan")
+        reason = "external API budget exhausted for this plan"
+        return Geocoded(query=query, reason=reason, failed=True)
     except Exception as exc:  # noqa: BLE001 - a lookup that failed is a reason, not a crash
-        reason = "not in the cassette" if isinstance(exc, CacheMiss) else f"{type(exc).__name__}"
-        return Geocoded(query=query, reason=reason)
+        reason = said_of_miss(exc) if isinstance(exc, CacheMiss) else f"{type(exc).__name__}"
+        return Geocoded(query=query, reason=reason, failed=True)
 
     places = parse_places(payload)
     return Geocoded(
@@ -217,15 +281,30 @@ def to_latlon(place: Place) -> LatLon:
     return LatLon(lat=place.lat, lon=place.lon)
 
 
+_TURN = threading.Lock()
+_last_asked = -math.inf
+
+
+def _wait_a_turn() -> None:
+    """Hold a request until `SPACING_S` after this process's last one."""
+    global _last_asked
+    with _TURN:
+        time.sleep(max(0.0, _last_asked + SPACING_S - time.monotonic()))
+        _last_asked = time.monotonic()
+
+
 def _get(args: Any, contact: str) -> Any:
     """The transport, and nothing else. `httpx` imported here, not at module scope."""
     import httpx
 
+    if "viewbox" in args:
+        args = {**args, "viewbox": ",".join(str(edge) for edge in args["viewbox"])}
+    _wait_a_turn()
     response = httpx.get(
         NOMINATIM_ROOT,
         params=args,
         headers={"User-Agent": contact, "Accept": "application/json"},
-        timeout=HTTP_TIMEOUT_S,
+        timeout=within(HTTP_TIMEOUT_S),
         follow_redirects=True,
     )
     response.raise_for_status()
@@ -243,7 +322,9 @@ __all__ = [
     "Place",
     "geocode",
     "geocode_args",
+    "lookups_in",
     "parse_places",
     "to_latlon",
     "user_agent",
+    "with_lookups",
 ]

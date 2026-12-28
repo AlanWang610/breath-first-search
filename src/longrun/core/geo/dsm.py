@@ -43,9 +43,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import shapely
 from pydantic import BaseModel, Field
 
 from longrun.core.geo.projections import local_crs, transformer_from, transformer_to
@@ -63,9 +65,31 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.geometry import Route
 
 #: Working resolution. ADR 0003: 1 m is affordable, and scope 7.4 asks for it "where
-#: LiDAR exists". Fixed rather than derived from the source raster, because deriving it
-#: would make the grid depend on which DEM tile happened to answer.
+#: LiDAR exists". `cell_for` takes the coarser one when nothing in the store is finer.
 DEFAULT_CELL_M = 1.0
+
+#: The resolution scope 5 names for the surface model, and what a staged region holds.
+COARSE_CELL_M = 2.0
+
+
+def cell_for(ctx: ScorerContext) -> float:
+    """The grid a plan's surface is built on: 1 m, or 2 m where no raster is finer than that.
+
+    Asked of the store once and not of each tile, so one plan has one grid and it does not
+    depend on which file happened to answer. A staged region keeps lidar at 2 m and canopy at
+    2.4 m (ADR 0089), and warping those onto a 1 m grid drew every source cell four times:
+    two thirds of the processor time of an 88 km plan, for no new ground (ADR 0090).
+    """
+    finest = [
+        resolution
+        for layer in (LIDAR_LAYER, CANOPY_LAYER, DEM_LAYER)
+        if ctx.rasters.has_layer(layer)
+        and (resolution := ctx.rasters.resolution_m(layer)) is not None
+    ]
+    # Published resolutions are nominal: a "1 m" Web Mercator raster is 0.9 m on the ground
+    # in Kansas and a "2 m" one is 1.8.
+    return COARSE_CELL_M if finest and min(finest) > 1.5 else DEFAULT_CELL_M
+
 
 #: Route covered by one tile before margins.
 DEFAULT_TILE_M = 2000.0
@@ -80,8 +104,15 @@ DEFAULT_CORRIDOR_M = 400.0
 #: Cell ceiling per tile, ~64 MB of float32. A tile over this is bisected.
 MAX_TILE_CELLS = 16_000_000
 
+#: Held around a question to the layer store. Tiles are built on several threads
+#: (`svf.corridor_horizons`) and a store is one connection and one set of frames in memory.
+_ONE_AT_A_TIME = Lock()
+
 #: Layer names, in the store, for the three sources.
 DEM_LAYER = "dem"
+#: One-metre 3DEP where it was flown, painted over the ten-metre ground. Not a source of its
+#: own in `DSM_CONFIDENCE`: it is the same ground, seen better.
+LIDAR_LAYER = "lidar"
 CANOPY_LAYER = "canopy"
 BUILDINGS_LAYER = "buildings"
 
@@ -334,6 +365,18 @@ def building_height_m(tags: Mapping[str, Any]) -> tuple[float | None, str]:
     return None, "absent"
 
 
+def building_heights_m(frame: Any) -> NDArray[np.float64]:
+    """`building_height_m` for every row at once; NaN where a building does not say."""
+    tall = np.full(len(frame), np.nan)
+    for columns, scale in ((HEIGHT_COLUMNS, 1.0), (FLOOR_COLUMNS, FLOOR_HEIGHT_M)):
+        for column in columns:
+            if column not in frame.columns or not np.isnan(tall).any():
+                continue
+            values = np.array([_finite(v) for v in frame[column].tolist()], dtype=np.float64)
+            tall = np.where(np.isnan(tall) & (values > 0), values * scale, tall)
+    return tall
+
+
 def _finite(value: Any) -> float | None:
     """Float, or None for anything that is not a real number.
 
@@ -352,7 +395,9 @@ def _finite(value: Any) -> float | None:
 # --- assembly ---------------------------------------------------------------
 
 
-def rasterize_buildings(frame: Any, spec: TileSpec) -> tuple[NDArray[np.float32], int]:
+def rasterize_buildings(
+    frame: Any, spec: TileSpec, route: Route | None = None
+) -> tuple[NDArray[np.float32], int]:
     """Building heights above ground on the tile grid, and how many rows had no height.
 
     **One `rasterize` call, not one per footprint.** A per-building mask is
@@ -363,42 +408,82 @@ def rasterize_buildings(frame: Any, spec: TileSpec) -> tuple[NDArray[np.float32]
 
     Taller wins for the same reason `surface` takes a max — two claims about one column of
     air, and the sun is blocked by the higher one.
+
+    With `route`, only footprints a ray from one of the tile's own points can reach are drawn.
+    A tile is a box and a route crosses it on a slant, so many of a city's are out of reach;
+    every row without a height is still counted.
     """
-    from pyproj import CRS
-    from pyproj import Transformer as PyprojTransformer
     from rasterio.features import rasterize
-    from shapely.ops import transform as shapely_transform
 
     heights = np.zeros(spec.shape, dtype=np.float32)
     if frame is None or len(frame) == 0:
         return heights, 0
 
-    to_local = PyprojTransformer.from_crs(
-        CRS.from_epsg(4326), CRS.from_epsg(spec.epsg), always_xy=True
-    ).transform
-
-    shapes: list[tuple[Any, float]] = []
-    missing = 0
-    for _, row in frame.iterrows():
-        geometry = row.geometry
-        if geometry is None or geometry.is_empty:
-            continue
-        height, _how = building_height_m({k: v for k, v in row.items() if k != "geometry"})
-        if height is None:
-            missing += 1
-            continue
-        shapes.append((shapely_transform(to_local, geometry), float(height)))
-
-    if shapes:
-        shapes.sort(key=lambda pair: pair[1])
-        rasterize(
-            shapes,
-            out=heights,
-            transform=spec.transform,
-            all_touched=False,
-            default_value=0.0,
+    footprints = np.asarray(frame.geometry.array, dtype=object)
+    present = ~(shapely.is_missing(footprints) | shapely.is_empty(footprints))
+    tall = building_heights_m(frame)
+    known = present & np.isfinite(tall)
+    missing = int((present & ~known).sum())
+    if known.any():
+        # All of a tile's footprints at once. San Francisco has 3,000 to a tile, and one at a
+        # time they were two thirds of the shade of an 86 km route (ADR 0090) - in Python, so
+        # the threads building the other tiles waited for them too.
+        to_local = transformer_to(_crs_from_epsg(spec.epsg))
+        local = shapely.transform(
+            footprints[known],
+            lambda xy: np.column_stack(to_local.transform(xy[:, 0], xy[:, 1])),
         )
+        drawn = tall[known]
+        if route is not None:
+            owned = [route.points[i] for i in spec.point_indices]
+            xs, ys = to_local.transform([p.lon for p in owned], [p.lat for p in owned])
+            sources = shapely.multipoints(np.column_stack([xs, ys]))
+            shapely.prepare(sources)
+            within = shapely.dwithin(sources, local, spec.margin_m + 2 * spec.cell_m)
+            local, drawn = local[within], drawn[within]
+        if len(local):
+            order = np.argsort(drawn, kind="stable")
+            rasterize(
+                zip(_as_geojson(local[order]), drawn[order].tolist(), strict=True),
+                out=heights,
+                transform=spec.transform,
+                all_touched=False,
+                default_value=0.0,
+            )
     return heights, missing
+
+
+def _as_geojson(shapes: NDArray[Any]) -> list[Any]:
+    """What `rasterize` would ask each of these for, made for all of them at once.
+
+    It asks a shapely shape for its `__geo_interface__`, which walks the corners one at a time
+    in Python. For a city's footprints that was a quarter of the first pass at 100 km, and the
+    threads building the other tiles waited for it (ADR 0125). Anything but a flat polygon is
+    left to say itself.
+    """
+    kinds = shapely.get_type_id(shapes)
+    many = kinds == shapely.GeometryType.MULTIPOLYGON
+    plain = (many | (kinds == shapely.GeometryType.POLYGON)) & ~shapely.has_z(shapes)
+    out: list[Any] = list(shapes)
+    parts, of_shape = shapely.get_parts(shapes[plain], return_index=True)
+    rings, of_part = shapely.get_rings(parts, return_index=True)
+    corners = shapely.get_coordinates(rings).tolist()
+    ends = np.cumsum(shapely.get_num_coordinates(rings)).tolist()
+    polygons: list[list[Any]] = [[] for _ in range(len(parts))]
+    start = 0
+    for part, end in zip(of_part.tolist(), ends, strict=True):
+        polygons[part].append(corners[start:end])
+        start = end
+    held: list[list[Any]] = [[] for _ in range(int(plain.sum()))]
+    for shape, polygon in zip(of_shape.tolist(), polygons, strict=True):
+        held[shape].append(polygon)
+    for index, polygon_list in zip(np.nonzero(plain)[0].tolist(), held, strict=True):
+        out[index] = (
+            {"type": "MultiPolygon", "coordinates": polygon_list}
+            if many[index]
+            else {"type": "Polygon", "coordinates": polygon_list[0]}
+        )
+    return out
 
 
 def _warp_into(window: Any, spec: TileSpec, resampling: Any) -> NDArray[np.float32]:
@@ -443,6 +528,50 @@ def _raster_contribution(
     )
 
 
+def _ground(
+    ctx: ScorerContext, bbox: BBox, spec: TileSpec
+) -> tuple[NDArray[np.float32], LayerContribution]:
+    """The ground, with lidar wherever lidar was flown, still reported as the DEM.
+
+    Both are bare-earth heights in NAVD88 out of the same programme, so painting one over the
+    other adds no step at the seam. The reported resolution is the lidar's only when it is
+    most of the tile. Lidar is read first because where it fills the tile the coarse ground
+    would be warped only to be painted over.
+    """
+    from rasterio.enums import Resampling
+
+    fine: NDArray[np.float32] | None = None
+    if ctx.rasters.has_layer(LIDAR_LAYER):
+        fine, contribution = _raster_contribution(ctx, LIDAR_LAYER, bbox, spec, Resampling.bilinear)
+        if fine is not None and contribution.valid_fraction == 1.0:
+            return fine, contribution.model_copy(update={"layer": DEM_LAYER})
+
+    # Bilinear for terrain: it is smooth, and 10 m to 1 m is pure upsampling.
+    warped, coarse = _raster_contribution(ctx, DEM_LAYER, bbox, spec, Resampling.bilinear)
+    ground = np.full(spec.shape, np.nan, dtype=np.float32) if warped is None else warped
+    if fine is None or contribution.valid_fraction == 0.0:
+        return ground, coarse
+    merged = np.where(np.isfinite(fine), fine, ground)
+    return merged, LayerContribution(
+        layer=DEM_LAYER,
+        available=True,
+        valid_fraction=float(np.isfinite(merged).mean()),
+        native_res_m=(
+            contribution.native_res_m
+            if contribution.valid_fraction > 0.5 or not coarse.available
+            else coarse.native_res_m
+        ),
+    )
+
+
+def hold_buildings(ctx: ScorerContext, specs: Sequence[TileSpec]) -> None:
+    """Have a store that fetches read these tiles' footprints together, if it can."""
+    hold = getattr(ctx.layers, "hold", None)
+    if hold is not None and specs:
+        with _ONE_AT_A_TIME:
+            hold(BUILDINGS_LAYER, [spec.wgs84_bbox() for spec in specs])
+
+
 def build_tile(
     spec: TileSpec,
     route: Route,
@@ -460,11 +589,8 @@ def build_tile(
 
     ground = np.full(spec.shape, np.nan, dtype=np.float32)
     if DEM_LAYER in layers:
-        # Bilinear for terrain: it is smooth, and 10 m to 1 m is pure upsampling.
-        warped, contribution = _raster_contribution(ctx, DEM_LAYER, bbox, spec, Resampling.bilinear)
+        ground, contribution = _ground(ctx, bbox, spec)
         contributions.append(contribution)
-        if warped is not None:
-            ground = warped
     valid = np.isfinite(ground)
 
     above = np.zeros(spec.shape, dtype=np.float32)
@@ -479,9 +605,10 @@ def build_tile(
 
     if BUILDINGS_LAYER in layers:
         try:
-            frame = ctx.layers.polygons_intersecting(
-                Corridor(route_id=route.id, buffer_m=0.0, bbox=bbox), BUILDINGS_LAYER
-            )
+            with _ONE_AT_A_TIME:
+                frame = ctx.layers.polygons_intersecting(
+                    Corridor(route_id=route.id, buffer_m=0.0, bbox=bbox), BUILDINGS_LAYER
+                )
         except (LayerNotFound, FileNotFoundError):
             # Deliberately without the exception text: a LayerNotFound names an absolute
             # path, and a coverage reason is both a user-facing sentence and a value a
@@ -494,7 +621,7 @@ def build_tile(
                 )
             )
         else:
-            built, missing = rasterize_buildings(frame, spec)
+            built, missing = rasterize_buildings(frame, spec, route)
             above = np.fmax(above, built)
             contributions.append(
                 LayerContribution(
@@ -653,6 +780,7 @@ def accumulate_coverage(
 __all__ = [
     "BUILDINGS_LAYER",
     "CANOPY_LAYER",
+    "COARSE_CELL_M",
     "DEFAULT_CELL_M",
     "DEFAULT_CORRIDOR_M",
     "DEFAULT_MARGIN_M",
@@ -660,12 +788,14 @@ __all__ = [
     "DEM_LAYER",
     "DSM_CONFIDENCE",
     "FLOOR_HEIGHT_M",
+    "LIDAR_LAYER",
     "MAX_TILE_CELLS",
     "DsmCoverage",
     "DsmTile",
     "LayerContribution",
     "TileSpec",
     "accumulate_coverage",
+    "cell_for",
     "build_tile",
     "building_height_m",
     "iter_dsm_tiles",

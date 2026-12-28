@@ -8,11 +8,11 @@ reference routes"*.
 which beats neutral held out and is drawn with only for that runner once they save it (M24,
 ADR 0051) — and as of M9 we know *why* the Bay Area measurements kept coming back empty.**
 It was never that the parameters do nothing. It is that four of the five
-built regions have a low-stress network so well connected that GraphHopper's stock
+regions built by then (Portland came later) have a low-stress network so well connected that GraphHopper's stock
 `foot_priority` already finds it, and the LTS term merely agrees. In the one region without
 that luxury the same term is worth tripling a route's length.
 
-Last updated 2026-10-23 (M24).
+Last updated 2026-12-26 (ADR 0133): the table of reference routes measured again, for all ten.
 
 ## The question R1 asked, and M9's answer
 
@@ -72,65 +72,91 @@ affected, but earlier `seek` figures were flattered by an unknown amount.
 ## Acceptance metrics for the reference routes
 
 §7.1's three: fraction of length at LTS ≥ 3, count of LTS 4 segments, detour ratio against
-the shortest legal route. Measured 2026-09-13, from each route's published `expected.json`;
-the detour ratio needs a live router and was measured against the Bay Area LTS graph.
+the shortest legal route. The reference routes are the ten recorded plans in
+`tests/golden/routes`. Measured 2026-12-26 with `longrun metrics PLAN --router URL`, each plan
+replayed from its recording and asked of its own region's router, on graphs of the streets of
+2026-12-24. `tests/unit/test_metrics.py` holds every column but the detour ratio to each route's
+`expected.json`, so a plan that is recorded again fails there until its row is corrected.
 
-| Route | Length | LTS ≥ 3 | LTS 4 | Detour ratio | Scored |
-|---|---|---|---|---|---|
-| `synthetic-hazards` | 3954 m | 20.0% | 4 | — | 100% |
-| `bay-urban` | 2027 m | 5.7% | 2 | **0.990×** | 62% |
-| `kc-stateline` | 3195 m | 1.8% | 1 | — | 76% |
-| `phoenix-heat` | 5188 m | 0.0% | 0 | — | 100% |
-| `loop-bayarea` | 7894 m | 0.0% | 0 | **1.043×** | 15% |
+| Route | Region | Length | LTS ≥ 3 | LTS 4 | Detour ratio | Scored |
+|---|---|---|---|---|---|---|
+| `bay-urban` | Bay Area | 2027 m | 4.2% | 1 | 0.990× | 62% |
+| `boston-winter` | Boston | 2457 m | 0.2% | 1 | 1.005× | 100% |
+| `kc-long-loop` | Kansas City | 22622 m | 0.6% | 0 | — | 100% |
+| `kc-reading` | Kansas City | 3195 m | 1.8% | 0 | 0.912× | 76% |
+| `kc-say` | Kansas City | 3857 m | 0.0% | 0 | 1.060× | 100% |
+| `kc-stateline` | Kansas City | 3195 m | 1.8% | 0 | 0.912× | 76% |
+| `loop-bayarea` | Bay Area | 7806 m | 0.0% | 0 | 1.032× | 29% |
+| `ozarks-thin` | Ozarks | 10395 m | 2.1% | 1 | 1.147× | 100% |
+| `phoenix-heat` | Phoenix | 5188 m | 0.0% | 0 | 1.013× | 100% |
+| `synthetic-hazards` | none | 3954 m | 20.0% | 4 | — | 100% |
 
-Three of these need reading rather than scanning.
+Five things need reading rather than scanning.
 
-**The two blanks are the two routes outside the Bay Area LTS graph.** Phoenix has its own
-graph and Kansas City has none built — §13's graph step is a JVM step the region build
-does not run. A blank here is "no router could answer", which is why it is blank and not 1.0.
+**The two blanks have two causes, and neither is a missing graph.** `kc-long-loop` ends where it
+starts, so the shortest legal route between its ends has no length and there is nothing to divide
+by. `synthetic-hazards` runs over streets that were made up for it. The Bay Area's router does
+answer for its ends (64.5 km, which would read 0.061×), about streets the route is not on.
 
 **`loop-bayarea` is the loop's own trade, made legible.** The shortest legal route between
-its endpoints is 7567.7 m; the loop adopted 7893.5 m. So §8.1 step 6 bought **4.3% of extra
-distance and took the route's LTS ≥ 3 fraction to zero**. That is what an acceptance metric
-is for.
+its ends is 7561 m and the plan is 7806 m, so §8.1 step 6 bought **3.2% of extra distance, with
+nothing it could score at LTS ≥ 3**. That is what an acceptance metric is for.
 
-**`bay-urban` measures 0.990× — shorter than the shortest legal route — and that is a
-defect in the route, not a triumph over the router.** A hand-drawn GPX is not on the graph:
-it cuts corners across plazas and parks along lines that are not ways, so it measures
-shorter than any path a router can actually construct. Verification check 2 says the same
-thing from the other direction, and has since M3: `on_network` **fails with 64 offenders**,
-16–27 m off the network.
+**`ozarks-thin` is 14.7% longer than the shortest legal route, and nobody asked it to be.** It is
+the first line stock `foot_priority` draws there, with no fitted term and no reroute. It is the
+thin-network region again: the one place where the choice of road costs distance.
 
-So **a detour ratio below 1.0 is a diagnostic**. It means the route is not on the network,
-and two independent measurements now agree about this one. Worth stating because the
-obvious misreading — "this route beat the router" — is flattering and wrong.
+**`bay-urban`, `kc-stateline` and `kc-reading` measure shorter than the shortest legal route, and
+that is a defect in the route, not a triumph over the router.** All three are hand-drawn GPX (the
+last two are one line), and a hand-drawn line is not on the graph: it cuts corners across plazas
+and parks along lines that are not ways, so it measures shorter than any path a router can
+construct. The `Scored` column says the same from the other direction: about a quarter or more of
+each has no way that could be scored.
+
+So **a detour ratio below 1.0 is a diagnostic**. It means the route is not on the network.
+Worth stating because the obvious misreading — "this route beat the router" — is flattering and
+wrong.
 
 **A blank detour ratio is not 1.0.** `AcceptanceMetrics.detour_ratio` is `None` when nobody
 measured, and the sheet prints "not measured". A 1.0 would read as "this route is already
 as short as it could be", which is a claim; the truth is an absence.
 
 **The `Scored` column is the caveat on the other two.** `fraction_lts3_plus` is a fraction
-of the length that matched an OSM way, not of the route. `loop-bayarea` matched 15% of its
+of the length whose way could be scored, not of the route. `loop-bayarea` scored 29% of its
 length, because it deliberately leaves the corridor its fixtures were frozen for — so its
-0.0% is a statement about 1.2 km, not about 7.9 km. The plan sheet carries the match rate;
+0.0% is a statement about 2.3 km, not about 7.8 km. The plan sheet carries the match rate;
 this table repeats it because the fraction is unreadable without it.
+
+`kc-long-loop`, `kc-say` and `loop-bayarea` were drawn again on 2026-12-27, on graphs with
+`LTS_VERSION` 3 (ADR 0133). Only `kc-long-loop` came out as another line, from 23460 m and 0.5%.
+
+*What this table was.* Until 2026-12-26 it was one of 2026-09-13 with five routes, from before
+Kansas City had a graph. The recordings have been made again since on newer streets. The one lesson
+of the old numbers is that they move with the map: `bay-urban` went from 5.7% and two LTS 4 segments
+to 4.2% and one, and `loop-bayarea` from 7894 m with 15% scored to what is above, and neither was a
+change to the router.
 
 ## The fit, and the pair count behind it
 
 ```
 $ uv run longrun tune
-0 preference pair(s) from a person, fewer than the 12 needed;
-returning the neutral vector rather than fitting one
+lts3=0.25, lts4=0.5, unpaved=2, path_bonus=0.5 | agreement 77.9% | detour penalty 0.004 | 50 real pair(s)
+  evidence, metres of difference each parameter has seen: lts2 39739, lts3 27687, lts4 7852, unpaved 87828, path_bonus 117469, missing_sidewalk 41860
 ```
 
-That is the current state, and `tuning.fit` is built to report it rather than to produce six
-numbers anyway. Both sources §7.1 names are empty:
+That is the current state (2026-12-26), over the 50 published pairs of one runner. It is a fit and
+not what a plan is drawn with: that waits for the runner to save it, below. Until those pairs were
+published in October the same command said "0 preference pair(s) from a person, fewer than the 12
+needed" and returned the neutral vector, which is what `tuning.fit` still does under the floor.
+
+All 50 are from the third of these sources. The two §7.1 names are empty still:
 
 - **Manual GPX edits.** `pairs_from_edit` exists and `longrun repair` is already the command
   that takes an edited route. Nobody has edited one.
-- **The accepted-road set from history.** `pairs_from_history` exists and `accepted_ways`
-  produces the set from map-matched `osm_way_id`s (ADR 0001's retired-R4 decision). No
-  history export has been ingested — M5.10's exit criterion 4 is open for the same reason.
+- **The accepted-road set from history.** `tune --history SOURCE --router URL` compares what a
+  runner ran, 3 km at a time, with what the router would have drawn there (ADR 0073). The pairs
+  train that one fit, are never stored, and count toward no gate. No real export has been
+  ingested yet.
 
 - **A person's judgements (M23).** The third source, and the one that can be filled today:
   `longrun label seed` draws lines between ends somebody runs between, under competing
@@ -187,6 +213,9 @@ uv run longrun tune --labeler NAME --save
 # A route you edited. The edited one is the preferred one.
 uv run longrun tune --edit original.gpx edited.gpx --fixtures data/
 
+# Your own runs beside your answers, for this fit only. Needs the region's router (ADR 0073).
+uv run longrun tune --labeler NAME --history export.zip --router http://localhost:8993
+
 # Everything currently in tests/eval/pairs/, fitted.
 uv run longrun tune
 ```
@@ -214,6 +243,26 @@ value that is the grid's tie-break, not the runner's.
 It beats neutral, which is the bar, and does not separate from avoid-high-stress. Neutral
 below 50% says this runner chose the longer line more often than not. `lts4` is the thinnest
 evidence, and its 0.5 being milder than `lts3`'s 0.25 is more likely that than a preference.
+
+**What `missing_sidewalk` was measured on is not quite what it now does.** A pair counts the metres
+on every secondary and tertiary road, since no graph could say which of them had a sidewalk. Since
+ADR 0133 a graph can, and there the router puts the term only on those known to have none. This fit
+leaves it at 1, so nothing drawn with it is affected; a later fit that moves it should be read with
+that in mind, and `tune --save`'s re-route check asks the router itself.
+
+**The same 50 pairs refitted, 2026-12-25, after hills reached the router and the way-id fix.**
+
+| Held out, 5 folds | fitted | neutral | avoid-high-stress |
+|---|---|---|---|
+| 2026-10-21 | 64.9% (95% 51.1%-76.7%) | 37.7% | 55.8% |
+| 2026-12-25 | 64.9% (95% 51.1%-76.7%) | 37.7% | 55.8% |
+
+The vector, the in-sample agreement and the evidence are the same too, and that is not a
+second opinion. A pair keeps the metres of each road class it was drawn with, so a fix to how
+a line is measured cannot reach pairs that already exist. Measuring them again needs their
+lines, which are in the runner's own ledger and not in a published pair. The re-route check,
+which does route, now draws each pair as `longrun plan` would for that runner, hills
+preference and its traffic check included (ADR 0072).
 
 **Saving a fit (M24, ADR 0051).** `tune --labeler NAME --save` writes the fit into that
 runner's own profile as `routing`, and `longrun plan`, the API and the MCP `route` tool draw

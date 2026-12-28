@@ -56,7 +56,11 @@ export const LABELS_DIR = path.join(WORK_DIR, "labels");
  */
 export const PROFILE_PATH = path.join(WORK_DIR, "profile", "profile.yaml");
 
-export const PORT = 8123;
+/**
+ * Settable so that two shards, or two checkouts, can run at once: each needs a port of its
+ * own and, through `TMPDIR`, a `WORK_DIR` of its own. `ui/README.md` has the command.
+ */
+export const PORT = Number(process.env.LONGRUN_GESTURES_PORT ?? 8123);
 export const BASE_URL = `http://127.0.0.1:${PORT}`;
 
 /** The golden route the seeded plan is scored from; `seed.ts` says why this one. */
@@ -124,6 +128,8 @@ export default defineConfig({
       // A labeler of the suite's own, so the Judge panel can record — into `LABELS_DIR`.
       LONGRUN_LABELER: "gesture-suite",
       LONGRUN_LABELS_DIR: LABELS_DIR,
+      // No database: the region panel would say how old this machine's own layers are.
+      LONGRUN_POSTGIS_DSN: "none",
       // A profile of the suite's own; see `PROFILE_PATH`.
       LONGRUN_PROFILE_PATH: PROFILE_PATH,
     },

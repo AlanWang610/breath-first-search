@@ -16,11 +16,19 @@
  *
  * **Absence is absence.** `ele_m: null` is a point nobody measured, and the two functions
  * that touch elevation are here so that the timeline draws a break rather than a line
- * through the middle of one. An edited route has a real gap - `splice` keeps the heights of
- * the ground it did not touch and leaves the new stretch's unknown - so this is not a
- * theoretical case in M12, it is what every `choose` produces.
+ * through the middle of one. An edit's new ground is read from the terrain model (ADR 0084),
+ * and a machine without one, or a line that leaves its coverage, still has the gap.
  */
-import { FLAG_KIND, TIER, type Flag, type Plan, type RoutePoint, type Segment } from "../api";
+import {
+  FLAG_KIND,
+  TIER,
+  type Flag,
+  type Plan,
+  type PlanDiff,
+  type PlanVersion,
+  type RoutePoint,
+  type Segment,
+} from "../api";
 
 /**
  * Flags by segment id, worst first — what the map colours a segment by.
@@ -48,6 +56,23 @@ export function flagsBySegment(plan: Plan): Map<string, Flag[]> {
     list.sort((a, b) => (a.kind === b.kind ? b.severity - a.severity : b.kind - a.kind));
   }
   return out;
+}
+
+/**
+ * The segments in the order to draw them, worst flag last: `sheet_html.worst_last`'s order.
+ *
+ * On a long run seen whole a crossing is a pixel or two, and in route order the next street's
+ * colour is drawn over it.
+ */
+export function worstLast(segments: Segment[], flags: Map<string, Flag[]>): Segment[] {
+  const rank = (segment: Segment): [number, number, number] => {
+    const worst = flags.get(segment.id)?.[0];
+    return worst ? [worst.kind, -worst.tier, worst.severity] : [-1, 0, 0];
+  };
+  return segments
+    .map((segment) => ({ segment, rank: rank(segment) }))
+    .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.rank[2] - b.rank[2])
+    .map((each) => each.segment);
 }
 
 /**
@@ -101,6 +126,66 @@ export function kindName(kind: number): string {
   if (kind === FLAG_KIND.HARD) return "hard";
   if (kind === FLAG_KIND.SOFT) return "soft";
   return `kind ${kind}`;
+}
+
+/**
+ * The start a flag was found for, when the plan's own could not be asked about it (ADR 0092).
+ *
+ * `core.export.sheet_md.old_mark`'s rule: a flag kept by itself says so, and one in a result
+ * that was kept whole is as old as the result. `null` is a flag of this plan's.
+ */
+export function keptSince(plan: Plan, flag: Flag): string | null {
+  const result = (plan.results ?? []).find((each) => each.name === flag.scorer);
+  const since = flag.measured_for ?? (result?.not_renewed ? result.carried_from : null);
+  return since ? since.slice(0, 16).replace("T", " ") : null;
+}
+
+/** A flag as a line of prose, and marked as an old one where it is. */
+export function flagText(plan: Plan, flag: Flag): string {
+  const since = keptSince(plan, flag);
+  const old = since ? ` (from ${since}, not checked again)` : "";
+  return `${flag.scorer} ${kindName(flag.kind)} (${tierName(flag.tier)}) — ${flag.detail ?? flag.reason_code}${old}`;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * An earlier version of a plan as one line. What tells two apart comes first: five versions of
+ * an evening have one length and one count of flags. The time is when the next one replaced it.
+ */
+export function versionText(version: PlanVersion): string {
+  const at = new Date(version.written_at);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const until = `${at.getDate()} ${MONTHS[at.getMonth()]} ${two(at.getHours())}:${two(at.getMinutes())}`;
+  const length = version.length_m === null ? "—" : `${(version.length_m / 1000).toFixed(1)} km`;
+  return [
+    `${version.number}, until ${until}`,
+    `run ${version.date ?? "on no day"}${version.start ? ` ${version.start}` : ""}`,
+    length,
+    `${version.hard} hard, ${version.soft} soft${version.unverified ? `, ${version.unverified} unverified` : ""}`,
+  ].join(" · ");
+}
+
+/** The flags about the whole line and no part of it, worst first: a flood warning, a carry. */
+export function routeFlags(plan: Plan): Flag[] {
+  const segments = new Set(plan.segments.map((segment) => segment.id));
+  return (plan.results ?? [])
+    .flatMap((result) => result.flags ?? [])
+    .filter((flag) => !segments.has(flag.segment_id))
+    .sort((a, b) => a.tier - b.tier || b.kind - a.kind || b.severity - a.severity);
+}
+
+/** Of those, the ones no failed check has said: a run over its time budget is check 9 as well. */
+export function unsaidRouteFlags(plan: Plan): Flag[] {
+  const failed = (plan.warnings ?? []).filter((text) => text.startsWith("Failed check "));
+  return routeFlags(plan).filter(
+    (flag) =>
+      !failed.some(
+        (text) =>
+          (flag.scorer === "time_constraints" && text.startsWith("Failed check 9,")) ||
+          (flag.detail != null && text.includes(flag.detail.replace(/\.$/, ""))),
+      ),
+  );
 }
 
 /**
@@ -220,4 +305,24 @@ export function polygonFromVertices(vertices: Vertex[]): Record<string, unknown>
 export function lineFromVertices(vertices: Vertex[]): string[] | null {
   if (vertices.length < 2) return null;
   return vertices.map((vertex) => `${vertex.lat},${vertex.lng}`);
+}
+
+/** `core.plan.diff.SAME_LINE_M`: two lines no more apart in length than this are one length. */
+const SAME_LENGTH_M = 25;
+
+/** The first line of a comparison: how many places differ, and which way round it is run. */
+export function whatDiffers(
+  diff: Pick<PlanDiff, "spans" | "length_delta_m" | "same_line" | "order">,
+): string {
+  if (diff.same_line) return "The same line.";
+  const places = diff.spans.length;
+  const where =
+    places === 0 ? "The same streets" : `${places} ${places > 1 ? "places differ" : "place differs"}`;
+  // A lap more puts the order out too, and there the metres say it. Between places that differ, it
+  // is of the rest.
+  const mixed = diff.order === "mixed" && places === 0 && Math.abs(diff.length_delta_m) <= SAME_LENGTH_M;
+  const round =
+    diff.order === "other way" ? ", run the other way" : mixed ? ", not run in the same order" : "";
+  const metres = diff.length_delta_m.toFixed(0);
+  return `${where}${round}, ${diff.length_delta_m >= 0 ? "+" : ""}${metres} m.`;
 }

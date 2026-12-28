@@ -12,9 +12,9 @@ is expressed in distance along the route.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, cast
+from typing import IO, TYPE_CHECKING, Any, cast
 
 import gpxpy
 import gpxpy.gpx
@@ -58,15 +58,25 @@ def _points_from_gpx(gpx: gpxpy.gpx.GPX) -> list[tuple[float, float, float | Non
 
     A file exported as a *route* rather than a *track* is common from planning tools,
     and rejecting it would turn a normal import into a support question.
+
+    Every segment of the first track that has points, joined in order. GPX 1.1 starts a new
+    segment wherever reception was lost or a recording was paused, so one run is routinely
+    several, and reading the first alone turned a paused 40 km into however far the pause
+    was. A second *track* is another run, or another option, and is not joined on.
     """
     for track in gpx.tracks:
-        for segment in track.segments:
-            if segment.points:
-                return [(p.latitude, p.longitude, p.elevation) for p in segment.points]
+        points = [p for segment in track.segments for p in segment.points]
+        if points:
+            return [(p.latitude, p.longitude, _height(p.elevation)) for p in points]
     for route in gpx.routes:
         if route.points:
-            return [(p.latitude, p.longitude, p.elevation) for p in route.points]
+            return [(p.latitude, p.longitude, _height(p.elevation)) for p in route.points]
     return []
+
+
+def _height(ele: float | None) -> float | None:
+    """A height as the file gives it, or `None` for one that is not a number of metres."""
+    return ele if ele is not None and math.isfinite(ele) else None
 
 
 def normalize(
@@ -85,6 +95,49 @@ def normalize(
             continue
         total += step
         out.append(RoutePoint(lat=lat, lon=lon, ele_m=ele, cum_dist_m=total))
+    return out
+
+
+def off_line_m(points: Sequence[RoutePoint], lat: float, lon: float) -> float:
+    """How far a place is from a line, measured to the line and not to its nearest vertex."""
+    return nearest_on(points, lat, lon)[0]
+
+
+def nearest_on(points: Sequence[RoutePoint], lat: float, lon: float) -> tuple[float, float]:
+    """How far a place is from a line, and where along the line that is."""
+    east = 111_195.0 * math.cos(math.radians(lat))
+    xy = [((p.lon - lon) * east, (p.lat - lat) * 111_195.0) for p in points]
+    best, at_m = math.hypot(*xy[0]), points[0].cum_dist_m
+    for i, ((ax, ay), (bx, by)) in enumerate(zip(xy[:-1], xy[1:], strict=True)):
+        dx, dy = bx - ax, by - ay
+        length = dx * dx + dy * dy
+        f = min(max(-(ax * dx + ay * dy) / length, 0.0), 1.0) if length > 0 else 0.0
+        off_m = math.hypot(ax + f * dx, ay + f * dy)
+        if off_m < best:
+            start_m, end_m = points[i].cum_dist_m, points[i + 1].cum_dist_m
+            best, at_m = off_m, start_m + f * (end_m - start_m)
+    return best, at_m
+
+
+def joined(points: Iterable[RoutePoint], dedupe_m: float = DEFAULT_DEDUPE_M) -> list[RoutePoint]:
+    """Points taken from two lines, measured again as one.
+
+    `normalize` for points that already know something: the way a router drew them along goes
+    with them, so a line with a detour cut into it need not be matched to the map again (ADR
+    0090). Where the lines meet, two points stand on one spot, and the one kept is on the way
+    being *entered*, which is the second line's.
+    """
+    out: list[RoutePoint] = []
+    total = 0.0
+    for point in points:
+        if out:
+            step = haversine_m(out[-1].lat, out[-1].lon, point.lat, point.lon)
+            if step < dedupe_m:
+                if point.way_id is not None:
+                    out[-1] = out[-1].model_copy(update={"way_id": point.way_id})
+                continue
+            total += step
+        out.append(point.model_copy(update={"cum_dist_m": total}))
     return out
 
 
@@ -175,6 +228,37 @@ def cumulative_after_normalize(
     return out
 
 
+def _parse(source: str | Path | IO[str]) -> gpxpy.gpx.GPX:
+    try:
+        if isinstance(source, str | Path):
+            with Path(source).open(encoding="utf-8") as fh:
+                return gpxpy.parse(fh)
+        return gpxpy.parse(source)
+    except Exception as exc:  # gpxpy raises several unrelated types
+        raise GpxError(f"could not parse GPX: {exc}") from exc
+
+
+def gpx_places(source: str | Path | IO[str]) -> list[dict[str, Any]]:
+    """The waypoints a GPX file carries, as they are written in it (scope 7.9).
+
+    Not `PlanWaypoint`s: a file from anywhere calls its fountain whatever it likes, and
+    `type` is free text in GPX 1.1. What it says is reported and not translated.
+    """
+    waypoints = _parse(source).waypoints
+    for w in waypoints:
+        _on_globe(w.latitude, w.longitude)
+    return [
+        {
+            "lat": w.latitude,
+            "lon": w.longitude,
+            "label": w.name,
+            "kind": w.type or w.symbol,
+            "detail": w.description or w.comment,
+        }
+        for w in waypoints
+    ]
+
+
 def gpx_read(
     source: str | Path | IO[str],
     route_id: str = "route",
@@ -185,21 +269,24 @@ def gpx_read(
     Raises `GpxError` rather than letting an XML exception escape, because a malformed
     upload is an ordinary user event and the CLI has to report it as one.
     """
-    try:
-        if isinstance(source, str | Path):
-            with Path(source).open(encoding="utf-8") as fh:
-                gpx = gpxpy.parse(fh)
-        else:
-            gpx = gpxpy.parse(source)
-    except Exception as exc:  # gpxpy raises several unrelated types
-        raise GpxError(f"could not parse GPX: {exc}") from exc
-
-    points = normalize(_points_from_gpx(gpx), dedupe_m=dedupe_m)
+    gpx = _parse(source)
+    raw = _points_from_gpx(gpx)
+    # `lat="95"`, `lat="nan"` and `lat="inf"` are numbers to a parser and not places. Asked of
+    # every point before any distance is taken: there is no cosine of infinity.
+    for lat, lon, _ele in raw:
+        _on_globe(lat, lon)
+    points = normalize(raw, dedupe_m=dedupe_m)
     if len(points) < 2:
         raise GpxError("GPX contains no track or route with at least two points")
 
     name = next((t.name for t in gpx.tracks if t.name), None)
     return Route(id=route_id, points=points, name=name, source=_source_of(gpx))
+
+
+def _on_globe(lat: float, lon: float) -> None:
+    for name, value, most in (("lat", lat, 90.0), ("lon", lon, 180.0)):
+        if not abs(value) <= most:  # also false of nan
+            raise GpxError(f"GPX has a point that is not on the globe: {name} is {value}")
 
 
 #: The three `RouteSource` literals, as the strings a GPX track's `<type>` carries them in.
@@ -219,32 +306,63 @@ def _source_of(gpx: gpxpy.gpx.GPX) -> RouteSource:
     return "imported"
 
 
-def gpx_string(route: Route, waypoints: Sequence[GpxWaypoint] | None = None) -> str:
+def gpx_string(
+    route: Route,
+    waypoints: Sequence[GpxWaypoint] | None = None,
+    *,
+    copyright: str | None = None,
+    description: str | None = None,
+) -> str:
     """The same GPX 1.1 `gpx_write` writes, as a string.
 
     Split out because GraphHopper's `/match` takes a GPX **body** rather than JSON, and
     routing a route through a temporary file to post it would be a second serialiser with
     a filesystem in the middle of it.
+
+    `copyright` is who the map data belongs to (scope 14). A file handed to somebody else
+    carries it; a `/match` body does not, and a recorded one must keep its bytes.
+    `description` is the file's own: whose departures its waypoints carry.
     """
-    return _build(route, waypoints).to_xml(version="1.1")
+    gpx = _build(route, waypoints)
+    if description:
+        gpx.description = xml_text(description)
+    if copyright:
+        gpx.copyright_author = copyright
+        gpx.copyright_license = "https://opendatacommons.org/licenses/odbl/1-0/"
+    return gpx.to_xml(version="1.1")
 
 
 def gpx_write(
     route: Route,
     destination: str | Path,
     waypoints: Sequence[GpxWaypoint] | None = None,
+    *,
+    copyright: str | None = None,
 ) -> Path:
     """Emit GPX 1.1 with the route as a track, plus typed waypoints (scope 9)."""
     path = Path(destination)
-    path.write_text(gpx_string(route, waypoints), encoding="utf-8")
+    path.write_text(gpx_string(route, waypoints, copyright=copyright), encoding="utf-8")
     return path
+
+
+def xml_text(text: str) -> str:
+    """`text` without the characters XML 1.0 cannot hold at all, escaped or not.
+
+    A route is named by whoever made the file it came from, and one control character in a
+    name is a course no watch will open.
+    """
+    return "".join(
+        c
+        for c in text
+        if c in "\t\n\r" or " " <= c <= "\ud7ff" or "\ue000" <= c <= "\ufffd" or c > "\uffff"
+    )
 
 
 def _build(route: Route, waypoints: Sequence[GpxWaypoint] | None = None) -> gpxpy.gpx.GPX:
     gpx = gpxpy.gpx.GPX()
     gpx.creator = "longrun"
 
-    track = gpxpy.gpx.GPXTrack(name=route.name or route.id)
+    track = gpxpy.gpx.GPXTrack(name=xml_text(route.name or route.id))
     # Provenance survives the round trip. Without this an edited line exported to GPX and
     # read back is indistinguishable from the runner's own, and `Route.source` would be a
     # field that only holds while the process that set it is alive.
@@ -264,9 +382,9 @@ def _build(route: Route, waypoints: Sequence[GpxWaypoint] | None = None) -> gpxp
             gpxpy.gpx.GPXWaypoint(
                 latitude=position.lat,
                 longitude=position.lon,
-                name=label,
+                name=xml_text(label),
                 type=kind,
-                description=rest[0] if rest and rest[0] else None,
+                description=xml_text(rest[0]) if rest and rest[0] else None,
             )
         )
 

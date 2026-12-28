@@ -96,3 +96,14 @@ that is all-`None` off-DEM, so a refresh on a machine without rasters would sile
 the elevation profile it was refreshing. `score_once` gained `elevations=`, and its test
 carries a **sabotage half** — the same call without the override must wipe the profile — so
 the fix cannot outlive the reason for it.
+
+## Amended, 2026-12-25: a changed setting is as good a reason as a changed day
+
+Freshness asks whether the *world* could have moved. It carried `segment_hostility` and `crossings`
+through a refresh after the runner had raised `lts_hard`, or written a note about the road, because
+neither has a time of day: the plan went on passing against a floor it no longer met. A result now
+records the settings it was judged by (`ScorerResult.judged_by`), `scorers/rests_on.py` says which
+settings each scorer reads, and a refresh re-runs any whose settings have changed, whatever its
+freshness. The report says why. A plan whose settings have not changed carries what it did before.
+A test reads the scorers' source, so one that starts reading another setting fails until it is
+listed.

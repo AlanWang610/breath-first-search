@@ -15,6 +15,7 @@
  * checked the id would pass on a UI that sent the wrong stretch.
  */
 import { expect, test } from "./harness";
+import { seedKept } from "./seed";
 
 test("a click on a segment selects that stretch, in metres", async ({ app }) => {
   await app.open();
@@ -23,7 +24,7 @@ test("a click on a segment selects that stretch, in metres", async ({ app }) => 
   const chosen = plan.segments[9];
   await app.selectSegment(9);
 
-  const panel = app.page.locator("section.panel p.small").first();
+  const panel = app.page.locator("section.edit-panel p.small").first();
   await expect(panel).toContainText(chosen.id);
   // The same arithmetic `segmentRange` does and `App.tsx` prints.
   const startKm = (chosen.cum_start_m / 1000).toFixed(2);
@@ -86,4 +87,20 @@ test("hovering bare ground shows nothing at all", async ({ app }) => {
   const canvas = await app.page.locator("canvas.maplibregl-canvas").boundingBox();
   expect(canvas).not.toBeNull();
   expect(await app.hoverReason({ x: canvas!.x + 6, y: canvas!.y + 6 })).toBeNull();
+});
+
+test("a flag nobody could look at again says so, and the one beside it does not", async ({ app }) => {
+  seedKept(app.planId);
+  await app.open();
+  await app.selectSegment(9);
+
+  const reasons = app.page.locator("section.panel .reasons li");
+  await expect(reasons.filter({ hasText: "seen before" }).first()).toContainText(
+    "(from 2026-09-01 07:00, not checked again)",
+  );
+  await expect(reasons.filter({ hasText: "seen this time" }).first()).not.toContainText("not checked");
+  // On no segment, so there is no part of the line to hover for it.
+  await expect(reasons.filter({ hasText: "Flood Warning: the creek" })).toContainText(
+    "hazards hard (safety) — Flood Warning: the creek (from 2026-09-01 07:00, not checked again)",
+  );
 });

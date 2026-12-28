@@ -166,3 +166,192 @@ winning.
 The runner asks to be asked. Rebuilding the pause would be the whole list above, and
 nothing in this change made it harder than it was in M7 - but it should come back from a
 request, not from a scope line.
+
+## Addendum, 2026-12-25: one street, several names
+
+The scope's first example, San Francisco to San Jose avoiding El Camino, ran 16.4 of its 82 km
+within 20 m of the street it was told to avoid. The street is "El Camino Real" in some towns and
+"South", "West" or "East El Camino Real" in others, and only the bare name was closed. The sheet
+did not show it, because sidewalks had no names then.
+
+A name given without a compass point now closes every compass point's stretch of that street. A
+name given with one still means that stretch. A name that matches nothing but starts one street's
+name ("El Camino") is completed, and the plan says what it was taken for. The same run now has no
+metre within 30 m of the street, at 82.5 km.
+
+## Addendum, 2026-12-25: an avoided street can be crossed
+
+Closing the whole strip shut the crossings with it. Palo Alto station to Stanford, 2.1 km across
+El Camino, became 10.9 km, and the sheet did not say why. "Stay off El Camino" is about running
+along it; nobody means that a run may not cross the road.
+
+GraphHopper closes an edge that touches the area anywhere, so the area need not cover a street to
+close it. Each piece of way within 20 m of the street, between one junction and the next, is now
+sorted, and only a small shape on the piece itself goes to the router (`core/routing/street_block`):
+
+- **Closed:** the street's own pieces, and what runs beside it for 30 m or more, such as its
+  sidewalks and the other carriageway.
+- **Twenty times dear:** a piece under 30 m along the street, near a junction with ways on both
+  sides. A crossing is often staggered and needs those metres; no line wants them twice.
+- **Open:** everything that crosses, over a bridge, under one or at grade.
+
+A place that is not a street, and a polygon the runner drew, are closed whole as before.
+
+Trips between random points in a box around each street, drawn on the live graphs without the
+avoid, with the strip and with the pieces. A trip with no line is left out of the lengths: in Kansas
+City two with the strip and one with the pieces, which is the start described below.
+
+| Street | Trips | Mean length over the open line, strip | Pieces | Worst, strip | Pieces | Longest run along it, open | Pieces |
+|---|---|---|---|---|---|---|---|
+| El Camino Real, Bay Area | 40 | 3.35 | 1.03 | 8.8 | 1.58 | 688 m | 10 m |
+| Ward Parkway, Kansas City | 60 | 2.15 | 1.03 | 8.6 | 1.69 | 1,681 m | 43 m |
+| Massachusetts Avenue, Boston | 30 | 2.57 | 1.07 | 14.5 | 1.78 | 900 m | 6 m |
+| Hawthorne Boulevard, Portland | 60 | 1.87 | 1.01 | 10.6 | 1.14 | 725 m | 15 m |
+
+Palo Alto to Stanford is 2.1 km again. San Francisco to San Jose is 82.8 km, crosses El Camino four
+times and runs along none of it.
+
+**A start on the avoided street.** One Kansas City trip begins on a path that joins nothing but
+Ward Parkway, and had no line at all. When no line exists, the named streets are made twenty times
+dear instead of closed and the plan says so. A detour may then not put more metres on the street
+than the line it replaces.
+
+**What the sheet says.** How many metres of the route run along an avoided street and from which
+kilometre, counting stretches of 30 m or more. And, when avoiding it made the router's line longer
+than the runner's detour tolerance, both lengths. That takes one more router call a plan, and none
+for a run of an asked-for length, which is as long as it was asked to be either way.
+
+A route's cache key holds the area, so plans with a named avoid ask the router again. No other key
+changed. Of the goldens only `kc-say` has one; its cassette was recorded again and its plan is the
+same.
+
+## Addendum, 2026-12-25: every street the name could mean
+
+Larkspur to San Jose avoiding "El Camino" ran 38.8 km along El Camino Real. Larkspur has two lanes
+called exactly "El Camino", so the name was never completed; one lane was closed, and the sheet
+said nothing.
+
+A name now closes every way it could mean: with or without a compass point, with or without the
+kind of street ("Hawthorne" is Hawthorne Boulevard, "Main St" is Main Street), and, for a name that
+says no kind, the longest street it is the start of as well as the one called exactly that. What is
+said is held to: "West 63rd Street" is that part of it, "Main Street" is not Main Avenue. A name
+that ends in a place, "Central Park" or "Loose Park", is that place and not the street beside it.
+
+A street the runner did not mean costs a detour, and one left open is the road they asked to stay
+off, so the wider reading is the default and the sheet always says what it was: which names, how
+many pieces, and how many separate streets. "Main Street" from San Francisco to San Jose is 14.
+The Larkspur line is now 107.4 km instead of 105.4, with no metre along El Camino.
+
+The cap on a street is 600 km of it, not 4 km². It was there to keep the ground around a street
+open, and only pieces of the street itself have been closed since the addendum above. A place or a
+drawn polygon keeps the 4 km².
+
+`kc-say`'s plan gained the one line that says this. Its area, and so its cassette, did not change.
+
+## Addendum, 2026-12-25: every line drawn for a plan stays off what it named
+
+A review of the three addenda above drew more trips and found seven faults.
+
+**A redraw forgot the names.** A plan stores the names and not the areas they became, so
+`edit reroute`, on the command line and in the app, drew as if none had been given: 868 m of West
+Burnside on a plan made to stay off it. One place now turns names into areas and draws under them
+(`core/plan/avoided`), for the loop and for a redraw alike, and what it had to do goes on the sheet
+either way. A refresh draws nothing, so it keeps what the stored line's drawing said. The MCP tool
+`alternatives` takes a `plan.json`, or names, and stays off them too.
+
+**A piece that is partly along the street.** Pieces were closed, dear or open whole. 3.3 km of
+trail was closed for the 41 m of it beside Broadway in Kansas City, and a 589 m trip in Phoenix went
+1,532 m round a piece that was twenty times dear for 8 m. A piece with less than half of its length along the street now
+costs twenty times for that part and nothing for the rest. GraphHopper prices an edge as a whole, so
+it is one price that comes to the same, to the nearest halving. That trip is 589 m again.
+
+**Only the street in the way is opened, and only where it is in the way.** When no line existed,
+every named street was opened from end to end. Now each is tried alone, those that shut the run in
+are opened within 500 m of its own points, and further only if that is not enough. The sheet names
+the street and says how far. One Phoenix trip with thirteen such metres: 2,080 m with the street
+open, 3,599 m staying off the rest of it.
+
+**The names a cost is put down to** are the ones that were honoured.
+
+**How far a name is looked for.** It was 3 km around the start and the finish. A run of an asked-for
+length is now looked over as far as it can go, half of what it has to spare. Any other line is looked
+along once it is drawn, and drawn again if a street of that name turns out to be in its way. The
+database answers by name, so this costs little: 2.4 s for 25 km around Kansas City, 3.7 s for "Main
+Street" over 50 km. Where that is more street than can be closed, what is within 3 km is closed and
+the sheet says so.
+
+**The metres on the sheet.** Steps along the street less than 10 m apart are one stretch, so a kink
+no longer hides the rest. Held against PostGIS on lines between random points, measured there every
+5 m without this code:
+
+| Region | Median difference | Range |
+|---|---|---|
+| Bay Area, Boston, Kansas City, Portland, Phoenix (46 lines with metres along) | -0.1% to 0.0% | -41 m to +24 m, -1.5% to +1.6% |
+
+One line in Boston is outside that: 35 m by PostGIS, and on the sheet no stretch of the 30 m it
+takes to be listed.
+
+**Was still open, and was worse than written here.** This said that a line could use the sidewalks of
+Commonwealth Avenue in Boston for 413 m in the worst trip, and that the sheet said so. Those are the
+outer sidewalks of its frontage roads. A review found a trip with 1,240 m on them, of which the
+sheet listed 433 m. The addendum below closes them. Of the 66 trips drawn for the table, five more had 32 to 66 m left along the
+street with nothing opened.
+
+A request that names nothing sends what it sent before: no golden but `kc-say` changed a key.
+`kc-say` was recorded again and its plan is the same.
+
+## Addendum, 2026-12-25: which street a name means, and what is said when it means none
+
+Two reviews asked for streets that are not there, for roads that have a number, and for names spelled
+as people write them.
+
+**A name is looked for only where the line can go.** "Broadway", in a part of the Ozarks that has
+none, was closed in Melbourne, and "Highway 19" in Kazakhstan, and the plan said it had stayed off
+them. The geocoder is now asked within the ground the run can use and nothing outside that is closed.
+When what it finds there is a street, nothing is closed: it gives one block of it, and closing that
+block left 3.7 km of Emanuel Cleaver II Boulevard open to a runner who had typed "Cleaver". The plan
+says the avoid was not honoured and gives the street's name on the map.
+A name that says it is a street or a numbered road is not put to it at all where the streets here
+are loaded. Finding nothing, the plan closes nothing and says: *no street called Broadway was found
+near this route, so it was not avoided*, on the sheet, in the plan's notes, on a reroute, and from the
+MCP tools. A place that is closed is said to be closed as a place, and which one.
+
+**A numbered road is its `ref`.** "Highway 19" and "Route 106" are MO 19 and MO 106; "US 71", "I-35"
+and "Missouri Highway 19" say whose road it is and are held to it. A business route is another road.
+Most of a state road has a ref and no name. One Ozarks trip has no line without Highway 19, which is
+then opened and said to be, as any other street is.
+
+**One spelling, for both sides.** `core/data/street_names` writes a runner's name and a map's the
+same way: kinds of street, compass points, Jr, Saint, Mount and Fort, ordinals, accents, apostrophes,
+"MLK". "Mass Ave" is in a small table under `adapters/`, because it names one street and no rule
+gives it safely: a short word read as the start of a long one makes Hillsborough of "Hill Street".
+What a runner said is still held to: "NE 5th Avenue" is not "SE 5th Avenue". Held against the 100,584 names in the six regions, 236 of
+them became the same as another once spelled, each the same street written twice. The database folds
+a name as Python does, and a test holds the two together.
+
+**The street here comes before its namesake two towns on.** A 60 km loop avoiding "West Walnut
+Street" closed the one in Independence and left open the Walnut Street it started on. Where no street
+within 3 km of the run's own points has the name, one there that differs only by the direction is
+the one meant, and the note says both things. Where the only street of that name is further off
+than that, it is closed in case the line goes there, and the note gives the distance.
+
+**A frontage road is part of the street it is named after, where it runs beside it.** "Commonwealth
+Avenue Frontage Road" is the avenue, for closing and for the metres on the sheet, where half or more
+of it is within 25 m of the avenue. By name alone, a service road that leaves for somewhere else
+would be the street too, and by distance alone, a separate street close by would be.
+
+* Commonwealth Avenue, 51 trips: at most 73 m beside it, counting out to 36 m. In 19 of the review's
+  50 it was 100 m or more. The review's trip is 4,081 m, with none along the avenue, instead of 3,739.
+* Divided streets elsewhere, looked at one by one: Redwood Highway; Jefferson, Washington,
+  Saguaro, Palisades and Apache Trail around Phoenix; the Jamaicaway and Riverway in Boston; Troost,
+  Meyer, Cliff Drive and I-35 in Kansas City; Columbia, Powell, Yeon, Naito and Barbur in Portland. The rule
+  adds the frontage roads and unnamed footways and driveways. It touches one other named street:
+  278 m of East Washington Street, which itself runs up to 14 m from Jefferson Street there.
+* Frontage roads further away than that are left open: Troost's at 30 m, Meyer's at 28 m,
+  Columbia's at 41 m, Apache Trail's at hundreds of metres.
+
+**`alternatives` over MCP answers with lines, or with the reason there are none.** It closed again a
+street that the plan had had to open, and returned an empty list. It now opens it as the plan does and
+says so, and says how much of each line runs along it.
+
+`kc-say`'s key did not change.

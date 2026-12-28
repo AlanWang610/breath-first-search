@@ -11,14 +11,16 @@ Nothing above this module knows which one it has.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from datetime import date, datetime
 
     from geopandas import GeoDataFrame
+    from numpy.typing import NDArray
 
+    from longrun.core.data.timetable import StopTimes
     from longrun.core.models.features import FeatureKind, FeatureSet
     from longrun.core.models.geometry import BBox, Corridor, Route
     from longrun.core.models.jurisdiction import AdapterInfo, Jurisdiction
@@ -32,6 +34,27 @@ class LayerStore(Protocol):
 
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         """OSM ways with tags intersecting the corridor."""
+        ...
+
+    def ways_named(
+        self, corridor: Corridor, words: Sequence[Sequence[str]], *, others: bool = False
+    ) -> GeoDataFrame:
+        """OSM ways in the corridor whose name or ref has one of each of `words` in it. With
+        `others`, or whose other names have (`street_names.OTHER_NAMES`).
+
+        Each of `words` is the ways one word may be written (`street_names.telling`), and the
+        text is folded first (`street_names.folded`). At least those ways: a store may give more,
+        and the caller compares the names. For a street looked for over a whole region, where
+        every way in it is a million rows (scope 6.4).
+        """
+        ...
+
+    def street_names(self, corridor: Corridor) -> list[str]:
+        """Every name a way in the corridor has, once each. For a name nothing answers to."""
+        ...
+
+    def ways_beside(self, lines: NDArray[Any], reach_deg: float) -> GeoDataFrame:
+        """OSM ways that come within `reach_deg` degrees of any of these WGS84 lines."""
         ...
 
     def points_in_corridor(
@@ -60,6 +83,13 @@ class LayerStore(Protocol):
         On the protocol rather than only on the implementations, because it is the
         difference between "nobody loaded this" and "this corridor has none of it" — and
         both stores already implement it.
+        """
+        ...
+
+    def is_loaded(self, layer: str) -> bool:
+        """Whether anything was ever loaded into the layer here, wherever it lies.
+
+        `has_layer` is true of an empty table, and an empty corridor is true of a full one.
         """
         ...
 
@@ -209,8 +239,7 @@ class Timetable(Protocol):
 
     A seam of its own rather than a fifth kind of `LayerStore` method. Every `LayerStore`
     method is a corridor query, and a board is a lookup by `(stop, time)` - ADR 0043's first
-    obstacle. A plan always reads files, so a `PostGISLayerStore` implementation would be
-    code nothing calls. Coverage is not lost by the bypass: a `DepartureBoard` carries
+    obstacle. Coverage is not lost by the bypass: a `DepartureBoard` carries
     `checked`, a reason and a vintage, which is what a scorer records coverage from.
     """
 
@@ -218,10 +247,34 @@ class Timetable(Protocol):
         """Whether any timetable was frozen for this corridor at all."""
         ...
 
+    def hold(self, stop_keys: Iterable[str]) -> None:
+        """Read these stops at once, because their boards are about to be asked for."""
+        ...
+
     def board(
         self, stop_key: str, arrive_at: datetime, *, utc_offset_hours: float | None
     ) -> DepartureBoard:
         """What leaves `stop_key`'s station after `arrive_at`. Never raises."""
+        ...
+
+    def leaving(
+        self,
+        stop_keys: Iterable[str],
+        start: datetime,
+        end: datetime,
+        *,
+        utc_offset_hours: float | None,
+    ) -> dict[str, StopTimes]:
+        """When things leave each of these stops between two times, on those dates (ADR 0113).
+
+        A stop there is no timetable at hand for is not in the answer, and only of such a stop
+        does the stop layer's day-type summary still say whether it is served.
+        """
+        ...
+
+    def stations(self, stop_keys: Iterable[str]) -> dict[str, tuple[str, str]]:
+        """The station each of these stops is part of, by its key and its name: the feed's
+        `parent_station`. A stop of none is its own."""
         ...
 
     def vintage(self) -> str | None:

@@ -38,6 +38,12 @@ def _entry(**overrides: Any) -> CatalogEntry:
         "category": {"kind": "const", "value": "road-closure"},
         "start": {"kind": "field", "field": "start_date", "format": "date"},
         "end": {"kind": "field", "field": "end_date", "format": "date"},
+        "covers": {
+            "roads": "local",
+            "said": "Street closures the city has permitted",
+            "at": "https://data.example.gov/x",
+            "read_on": "2026-10-28",
+        },
         "licence": {"id": None, "read_on": "2026-10-28", "from": "https://data.example.gov/x"},
         "survey": {
             "read_on": "2026-10-28",
@@ -185,6 +191,21 @@ def test_a_stale_dataset_answers_nothing_and_is_not_asked() -> None:
         result = fetch_portal(_entry(), CORRIDOR, DAY, _ctx(cache))
     assert not result.answered and "last updated 2026-09-01" in (result.reason or "")
     assert data.call_count == 0
+
+
+def test_a_corridor_outside_a_datasets_extent_is_a_reason_and_asks_nothing() -> None:
+    """One Forest Service region publishes its own closures under an id that means every
+    national forest (ADR 0077). "Nothing closed" from it in Missouri is a false all-clear."""
+    entry = _arcgis(extent=[-124.9, 41.9, -116.4, 49.1], complete=False)
+    with SqliteCache() as cache:
+        result = fetch_portal(entry, CORRIDOR, DAY, _ctx(cache))
+    assert not result.answered and "covers only part" in (result.reason or "")
+
+
+def test_a_corridor_that_reaches_into_the_extent_is_asked_about() -> None:
+    entry = _arcgis(extent=[-94.575, 39.0, -94.0, 40.0], complete=False)
+    assert client.outside_reason(entry, CORRIDOR) is None
+    assert client.outside_reason(entry, None) is None
 
 
 @respx.mock
@@ -335,21 +356,42 @@ def test_arcgis_rows_carry_their_geometry_beside_their_attributes() -> None:
 
 
 @respx.mock
-def test_a_map_service_without_edit_dates_is_dated_by_its_newest_record() -> None:
-    """Phoenix's map service publishes no `editingInfo`. The row names a column whose
-    newest value stands in, so the layer can still be told from one nobody maintains."""
+def test_a_map_service_without_edit_dates_is_dated_by_its_oldest_end() -> None:
+    """Phoenix's map service publishes no `editingInfo`, and drops a restriction the day after
+    it ends. The oldest end still on it says when that last happened. Dated by its newest start,
+    a planned one in April, it could not have been found stale until then."""
+    oldest = "2026-10-27"
     respx.get(LAYER).mock(return_value=httpx.Response(200, json={"name": "Restrictions"}))
 
     def query(request: httpx.Request) -> httpx.Response:
         if "outStatistics" in request.url.params:
-            newest = {"features": [{"attributes": {"newest": "2026-10-27"}}]}
-            return httpx.Response(200, json=newest)
+            assert '"min"' in request.url.params["outStatistics"]
+            return httpx.Response(200, json={"features": [{"attributes": {"oldest": oldest}}]})
         return httpx.Response(200, json={"features": []})
 
     respx.get(f"{LAYER}/query").mock(side_effect=query)
     with SqliteCache() as cache:
-        dated = fetch_portal(_arcgis(freshness_field="StartDate"), CORRIDOR, DAY, _ctx(cache))
+        dated = fetch_portal(_arcgis(drops_ended="EndDate"), CORRIDOR, DAY, _ctx(cache))
+    oldest = "2026-10-01"
+    with SqliteCache() as cache:
+        left = fetch_portal(_arcgis(drops_ended="EndDate"), CORRIDOR, DAY, _ctx(cache))
+    oldest = "2099-04-09"
+    with SqliteCache() as cache:
+        ahead = arcgis.oldest_end(_arcgis(drops_ended="EndDate"), _ctx(cache))
     with SqliteCache() as cache:
         undated = fetch_portal(_arcgis(), CORRIDOR, DAY, _ctx(cache))
     assert dated.answered and dated.vintage == "arcgis-2026-10-27"
+    assert not left.answered and "last updated 2026-10-01" in (left.reason or "")
+    assert ahead == str(datetime.now(UTC).date()), "never dated later than the day it was read"
     assert "does not say when it was last updated" in (undated.reason or "")
+
+
+@respx.mock
+def test_a_dataset_of_single_points_says_so() -> None:
+    from longrun.adapters.base import POINTS_NOTE
+
+    _socrata_routes([ROW])
+    with SqliteCache() as cache:
+        plain = fetch_portal(_entry(), CORRIDOR, DAY, _ctx(cache))
+        points = fetch_portal(_entry(points_only=True), CORRIDOR, DAY, _ctx(cache))
+    assert plain.note is None and points.note == POINTS_NOTE

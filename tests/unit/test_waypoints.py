@@ -81,6 +81,26 @@ def test_the_merge_sorts_along_the_route() -> None:
     assert [w.label for w in merge_waypoints(results)] == ["early", "late"]
 
 
+def test_a_signal_to_cross_at_is_given_its_kilometre_as_the_plan_is_put_together() -> None:
+    """Not by the scorer: an edit moves it, and a kept one would go on naming the old place."""
+
+    def signal(road: str, cum: float) -> PlanWaypoint:
+        return _waypoint(
+            "crossing", cum=cum, scorer="crossings", label=f"cross {road} at the signal"
+        )
+
+    found = ScorerResult(name="crossings", waypoints=[signal("Main Street", 2310.0)])
+    (merged,) = merge_waypoints([found])
+    assert merged.label == "cross Main Street at the signal at km 2.31"
+    # Put together again, over a line that is now 400 m longer before it.
+    moved = found.waypoints[0].model_copy(update={"cum_dist_m": 2710.0})
+    (merged,) = merge_waypoints([ScorerResult(name="crossings", waypoints=[moved])])
+    assert merged.label == "cross Main Street at the signal at km 2.71"
+    # One signal can be where two roads are crossed, and each is said.
+    found.waypoints.append(signal("Oak Street", 2310.0))
+    assert len(merge_waypoints([found])) == 2
+
+
 def test_the_same_fountain_found_by_two_scorers_appears_once() -> None:
     """`services_along` and `resupply_schedule` read the same nodes layer with the same
     buffer, so every fountain arrives twice on every plan that runs both."""
@@ -118,3 +138,24 @@ def test_a_scorer_that_found_nothing_contributes_nothing() -> None:
     """An `unavailable` scorer must not fabricate a waypoint - `boston-winter` returns
     `unavailable` from three of the six that emit them."""
     assert merge_waypoints([ScorerResult(name="services_along")]) == []
+
+
+def test_what_is_shut_is_left_out_by_whoever_asked_the_hour_of_the_same_list() -> None:
+    from datetime import datetime
+
+    from longrun.core.models.measurement import SegmentMeasurement
+
+    along = ScorerResult(name="services_along", waypoints=[_waypoint(scorer="services_along")])
+    hours = ScorerResult(
+        name="resupply_schedule",
+        measurements=[SegmentMeasurement(segment_id="route", values={}, confidence=1.0)],
+    )
+    then, july = datetime(2027, 1, 23, 7, 0), datetime(2027, 7, 10, 7, 0)
+    assert merge_waypoints([along, hours], then) == []
+    # Read for this very start and kept since, it still holds. For another it says nothing: a
+    # plan moved from January to July had no water on it with four fountains running.
+    for why in ("the map did not answer", None):
+        old = {"carried_from": then, "not_renewed": why}
+        kept = [r.model_copy(update=old) for r in (along, hours)]
+        assert merge_waypoints(kept, then) == [] and len(merge_waypoints(kept, july)) == 1
+    assert len(merge_waypoints([along])) == 1

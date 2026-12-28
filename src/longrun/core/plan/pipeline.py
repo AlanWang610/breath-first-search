@@ -14,20 +14,24 @@ written by the caller, which is also where `typer` lives.
 
 from __future__ import annotations
 
+import math
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any
+from itertools import groupby
+from typing import TYPE_CHECKING, Any
 
 from longrun.core.data.cache import CacheMiss
 from longrun.core.data.file_store import LayerNotFound
+from longrun.core.data.frames import frame_tags
 from longrun.core.geo.dem import elevation_profile, sample_elevation
+from longrun.core.geo.followed import follow_a_way
 from longrun.core.geo.matching import assign_way_ids
 from longrun.core.geo.segments import corridor, segment_route
-from longrun.core.models.context import ScorerContext
+from longrun.core.models.context import Budget, ScorerContext, WorkedOut
 from longrun.core.models.coverage import CoverageEntry, CoverageManifest
-from longrun.core.models.geometry import Route, Segment
+from longrun.core.models.geometry import Route, RoutePoint, Segment
 from longrun.core.models.measurement import ScorerResult
 from longrun.core.models.plan import Manifest, Plan
 from longrun.core.models.profile import PreferenceProfile
@@ -35,11 +39,28 @@ from longrun.core.models.request import PlanRequest
 from longrun.core.models.routing import NOT_REQUESTED, CueSheet
 from longrun.core.models.verification import VerifyReport
 from longrun.core.models.waypoint import PlanWaypoint
-from longrun.core.pacing.model import pacing_model
+from longrun.core.pacing.on_route import pace_route
 from longrun.core.plan.arbitrate import residual_flags
+from longrun.core.plan.constraints import start_of, time_constraint_result
 from longrun.core.plan.metrics import PLAN_DETOUR_REASON, acceptance_metrics
-from longrun.core.scorers.registry import run_scorers
+from longrun.core.plan.opening import when_open
+from longrun.core.plan.warnings import (
+    by_ferry,
+    clock_change,
+    closed_first,
+    explicit_warnings,
+    no_turns,
+    not_by_ferry,
+    of_the_checks,
+    told_apart,
+)
+from longrun.core.scorers.registry import NO_STAND_INS, run_late, run_scorers
+from longrun.core.scorers.services import RESUPPLY_CATEGORIES
+from longrun.core.verify.checks import gap_indices
 from longrun.core.verify.runner import gpx_verify
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.plan.ways import RouteWays
 
 
 @dataclass(frozen=True)
@@ -66,6 +87,10 @@ class ScoredRoute:
     verify: VerifyReport | None = None
     caveats: list[str] = field(default_factory=list)
     coverage: CoverageManifest = field(default_factory=CoverageManifest)
+    #: Only the safety scorers were asked, because `enough` was known then (ADR 0129).
+    cut: bool = False
+    #: Its `registry.LATE` results are the line's it was weighed against (`score_late`).
+    waiting: bool = False
 
 
 def score_once(
@@ -83,6 +108,9 @@ def score_once(
     carried_route: Route | None = None,
     carried_segments: Sequence[Segment] | None = None,
     elevations: list[float | None] | None = None,
+    ways: RouteWays | None = None,
+    enough: Callable[[ScoredRoute], bool] | None = None,
+    stand_ins: Mapping[str, ScorerResult] = NO_STAND_INS,
 ) -> ScoredRoute:
     """Score a route once against an open context.
 
@@ -106,8 +134,8 @@ def score_once(
     and what segmentation those stored results were measured against, and `run_scorers`
     refuses to carry anything without them: a `segment_id` is positional, so across a
     geometry edit a carried measurement's id is an index into a list that no longer exists
-    (ADR 0032). A refresh passes the stored plan's own route and segments, which are the same
-    ones this pass rebuilds, so nothing moves and nothing is dropped.
+    (ADR 0032). A refresh passes the stored plan's own route and segments, and the pass keeps
+    that cut, so nothing moves and nothing is dropped.
 
     `elevations` supplies the per-point terrain heights instead of reading the DEM. A refresh
     passes the stored route's, which is both the semantically right answer - terrain does not
@@ -115,9 +143,21 @@ def score_once(
     on a machine with no rasters. Without it `sample_elevation` returns all-`None` off-DEM and
     the pass writes that onto the route, so a refresh on such a machine would silently destroy
     the profile it was refreshing.
+
+    `ways` says which way each segment is on, for a line that has been matched already: the
+    stored plan's own answer on a refresh, and the router's laid on the edited line on an edit
+    (`core.plan.ways`). It takes the place of both ways of finding out, and unlike `router` it
+    leaves the geometry alone.
+
+    `enough` is handed the line as the safety scorers and the checks have it. Every check reads
+    those scorers and the line itself, so they are what they would be at the end. Where it says
+    that this settles the line, nothing more is scored and the result is marked `cut`.
+    `stand_ins` are `run_scorers`'s, and mark it `waiting`: `score_late` has the rest to do.
     """
     outer = ctx.coverage
     ctx.coverage = CoverageManifest()
+    if router is not None:
+        ctx.router = router
     external_before = len(getattr(ctx.cache, "calls", ()))
     try:
         scored = _score_pass(
@@ -134,6 +174,9 @@ def score_once(
             carried_route=carried_route,
             carried_segments=carried_segments,
             elevations=elevations,
+            ways=ways,
+            enough=enough,
+            stand_ins=stand_ins,
         )
         if manifest is not None:
             # The cache logs every external call; the manifest wants the ones this pass
@@ -141,9 +184,12 @@ def score_once(
             # belongs to the plan and outlives the pass - scope 8.1 step 6 runs several.
             for call in list(getattr(ctx.cache, "calls", ()))[external_before:]:
                 manifest.record(call)
+            # After the calls: an old answer that was used is told by what is recorded of it.
+            record_spend(manifest, ctx.budget)
         return replace(scored, coverage=ctx.coverage)
     finally:
         ctx.coverage = outer
+        ctx.worked_out = None
 
 
 def _score_pass(
@@ -161,30 +207,31 @@ def _score_pass(
     carried_route: Route | None = None,
     carried_segments: Sequence[Segment] | None = None,
     elevations: list[float | None] | None = None,
+    ways: RouteWays | None = None,
+    enough: Callable[[ScoredRoute], bool] | None = None,
+    stand_ins: Mapping[str, ScorerResult] = NO_STAND_INS,
 ) -> ScoredRoute:
     """The pass itself, with `ctx.coverage` already scoped to it by `score_once`."""
     # Repair mode has no router by design (scope 6.1), so it snaps geometrically instead;
     # without that every way-tag scorer reads `unknown` for the whole route and the
     # commonest entry mode is the least useful.
-    matched = matched_way_ids(route, router) if router is not None else None
+    matched = (
+        matched_way_ids(route, router, kept_only=ctx.from_own_cache and ctx.again_at is None)
+        if router is not None and ways is None
+        else None
+    )
     snapped: list[float] | None
-    if matched is not None:
+    if ways is not None:
+        segments, snapped = ways.segments, ways.snapped_m
+        ctx.coverage.record(ways.coverage)
+    elif matched is not None:
         # The matcher returns the route **snapped to the graph**, which is a different
         # point list from the one it was given - 268 points for 228 in, on a route the same
         # router had just drawn. That snapped geometry is the answer, not a by-product: it
         # is the one that is provably on the network.
         route, way_ids = matched
-        known = sum(1 for w in way_ids if w is not None)
         segments = segment_route(route, way_ids=way_ids)
-        ctx.coverage.record(
-            CoverageEntry(
-                source="way_matching",
-                kind="osm_tags",
-                checked=True,
-                reason=f"{known} of {len(way_ids)} points matched by the router",
-                confidence=round(known / len(way_ids), 3),
-            )
-        )
+        ctx.coverage.record(router_coverage(way_ids))
         # Zero for **every** point, including the ones with no way id. The matched geometry
         # is edge geometry: `/match` returns the path *through the graph*, so each of its
         # points lies on a way whether or not an `osm_way_id` detail range happened to
@@ -193,7 +240,7 @@ def _score_pass(
     else:
         match = match_ways(route, ctx)
         segments = segment_route(route, way_ids=match.way_ids if match else None)
-        snapped = list(match.distances_m) if match is not None else None
+        snapped = walkable_distances(route, ctx, match) if match is not None else None
         if match is not None:
             ctx.coverage.record(matching_coverage(match))
 
@@ -223,12 +270,45 @@ def _score_pass(
         }
     )
 
-    # The profile's curves, which until M5.10 nothing passed: `pacing_model` has taken a
-    # `curves` argument since M1 and every production call let it default, so every plan
-    # ever produced ran on the population curve whether or not history existed.
-    eta_vector = pacing_model(
-        route, start_at, curves=ctx.profile.pacing.value, elevations=elevations
-    )
+    # What the pacing and the scorers each ask of this line is worked out once.
+    ctx.worked_out = WorkedOut(route)
+    # The runner's curve, the unpaved stretches and the stops on the line (scope 7.3).
+    eta_vector = pace_route(route, segments, ctx, start_at, elevations)
+
+    def as_scored(results: list[ScorerResult], *, cut: bool = False) -> ScoredRoute:
+        # Verification runs before the plan is assembled so the plan can carry its own report:
+        # `plan.json` is the golden-test artifact and the scope 10.3 API contract, and a
+        # verification the plan cannot report is one every later consumer has to recompute from
+        # inputs it may no longer have.
+        report = gpx_verify(
+            route,
+            request,
+            segments=segments,
+            results=results,
+            etas=eta_vector.etas,
+            elevations=elevations,
+            snapped_distances_m=snapped,
+            original=original,
+        )
+        return ScoredRoute(
+            route=route,
+            segments=segments,
+            results=results,
+            etas=eta_vector.etas,
+            elevation=elevation,
+            verify=report,
+            caveats=list(eta_vector.caveats),
+            cut=cut,
+            waiting=bool(stand_ins) and not cut,
+        )
+
+    cut = False
+
+    def settled(results: list[ScorerResult]) -> bool:
+        nonlocal cut
+        cut = enough is not None and enough(as_scored(results))
+        return cut
+
     results = run_scorers(
         route,
         segments,
@@ -240,46 +320,33 @@ def _score_pass(
         carried_as_of=carried_as_of,
         carried_route=carried_route,
         carried_segments=carried_segments,
+        enough=None if enough is None else settled,
+        stand_ins=stand_ins,
     )
 
-    # Verification runs before the plan is assembled so the plan can carry its own report:
-    # `plan.json` is the golden-test artifact and the scope 10.3 API contract, and a
-    # verification the plan cannot report is one every later consumer has to recompute from
-    # inputs it may no longer have.
-    report = gpx_verify(
-        route,
-        request,
-        segments=segments,
-        results=results,
-        etas=eta_vector.etas,
-        elevations=elevations,
-        snapped_distances_m=snapped,
-        original=original,
-    )
+    limits = time_constraint_result(request.time_constraints, eta_vector.etas, start_of(route))
+    if limits is not None:
+        results.append(limits)
+
+    scored = as_scored(results, cut=cut)
     if manifest is not None:
-        # Scope 6.4: "budgets are recorded in the manifest". These two fields have existed
-        # since M1 and were written by nothing and read by nothing, so every plan ever
-        # produced reported zero external calls whether or not it made any.
-        manifest.api_calls_used = ctx.budget.api_calls_used
-        manifest.imagery_tiles_used = ctx.budget.imagery_tiles_used
-        # The same hole one field over (M22.2): `model_calls_used` was on the manifest and
-        # the sheet printed it, and nothing wrote it. Tier-4 readings happen inside scoring,
-        # so this is where a plan learns what it spent on them; both pools are counted.
-        manifest.model_calls_used = ctx.budget.model_calls_used + ctx.budget.extraction_calls_used
-        manifest.model_tokens_used = ctx.budget.model_tokens_used
-        for note in ctx.budget.degradation:
-            if note not in manifest.degradation:
-                manifest.degradation.append(note)
+        versions = getattr(ctx.features, "versions", None)
+        if versions is not None:
+            manifest.snapshot.adapter_versions.update(versions())
+    return scored
 
-    return ScoredRoute(
-        route=route,
-        segments=segments,
-        results=results,
-        etas=eta_vector.etas,
-        elevation=elevation,
-        verify=report,
-        caveats=list(eta_vector.caveats),
-    )
+
+def score_late(scored: ScoredRoute, ctx: ScorerContext, manifest: Manifest) -> ScoredRoute:
+    """A line that is kept, with what `score_once` was spared of it."""
+    outer, ctx.coverage = ctx.coverage, scored.coverage
+    ctx.worked_out = WorkedOut(scored.route)
+    try:
+        results = run_late(
+            scored.results, scored.route, scored.segments, ctx, scored.etas, manifest
+        )
+    finally:
+        ctx.coverage, ctx.worked_out = outer, None
+    return replace(scored, results=results, waiting=False)
 
 
 #: Which scorer's copy of a duplicated waypoint to keep. `services_along` and
@@ -290,27 +357,114 @@ def _score_pass(
 WAYPOINT_PRIORITY = ("resupply_schedule", "services_along", "bailouts", "crew_points")
 
 
-def merge_waypoints(results: list[ScorerResult]) -> list[PlanWaypoint]:
+def merge_waypoints(
+    results: list[ScorerResult], start: datetime | None = None
+) -> list[PlanWaypoint]:
     """Every scorer's waypoints, deduplicated and ordered along the route.
 
-    Dedup is on `(kind, position)` at six decimal places - about 11 cm, far finer than two
-    scorers disagreeing and far coarser than float noise. Sorting by `(cum_dist_m, kind,
-    label)` is a total order for the same reason `ScorerResult.worst` has one: without it
-    the list reorders between runs and anything counting it flaps.
+    Dedup is on `(kind, position, metre along the route)`, the position at six decimal places -
+    about 11 cm, far finer than two scorers disagreeing and far coarser than float noise. The
+    distance is in the key because a runner who passes one fountain at 10 km and again at
+    70 km has two chances to drink, and a sheet that lists the first alone hides the second.
+    So is what a signal is to be crossed for, since two roads can meet at one. Its label is given
+    its kilometre here and nowhere earlier: an edit moves every distance after it.
+    Sorting by `(cum_dist_m, kind, label)` is a total order for the same reason
+    `ScorerResult.worst` has one: without it the list reorders between runs and anything
+    counting it flaps.
+
+    Water, a toilet or a shop that is shut when the run gets there is not among them. Only
+    `services_along` has it then, which does not ask the hour, and a watch announced water at
+    fountains that the plan's own figures held to be drained for the winter. `start` is when the
+    run begins: what was shut for another start says nothing of this one.
     """
     rank = {name: index for index, name in enumerate(WAYPOINT_PRIORITY)}
-    best: dict[tuple[str, float, float], PlanWaypoint] = {}
+    best: dict[tuple[str, float, float, int, str], PlanWaypoint] = {}
+
+    def key_of(waypoint: PlanWaypoint) -> tuple[str, float, float, int, str]:
+        return (
+            waypoint.kind,
+            round(waypoint.position.lat, 6),
+            round(waypoint.position.lon, 6),
+            round(waypoint.cum_dist_m),
+            waypoint.label if waypoint.kind == "crossing" else "",
+        )
+
+    hours = next((r for r in results if r.name == "resupply_schedule"), None)
+    asked = hours is not None and bool(hours.measurements) and hours.carried_from in (None, start)
+    open_then = {key_of(each) for each in hours.waypoints} if hours is not None else set()
     for result in results:
         for waypoint in result.waypoints:
-            key = (
-                waypoint.kind,
-                round(waypoint.position.lat, 6),
-                round(waypoint.position.lon, 6),
-            )
+            key = key_of(waypoint)
+            if (
+                asked
+                and result.name == "services_along"
+                and waypoint.kind in RESUPPLY_CATEGORIES
+                and key not in open_then
+            ):
+                continue
             held = best.get(key)
             if held is None or rank.get(waypoint.scorer, 99) < rank.get(held.scorer, 99):
                 best[key] = waypoint
-    return sorted(best.values(), key=lambda w: (w.cum_dist_m, w.kind, w.label))
+    return sorted(
+        (_with_its_km(each) for each in best.values()),
+        key=lambda w: (w.cum_dist_m, w.kind, w.label),
+    )
+
+
+def _with_its_km(waypoint: PlanWaypoint) -> PlanWaypoint:
+    if waypoint.kind != "crossing":
+        return waypoint
+    label = f"{waypoint.label} at km {waypoint.cum_dist_m / 1000:.2f}"
+    return waypoint.model_copy(update={"label": label})
+
+
+def record_spend(manifest: Manifest, budget: Budget) -> None:
+    """Scope 6.4: "budgets are recorded in the manifest", and what each was allowed.
+
+    Called again by whatever spends after the last scoring pass - the cue sheet, the imagery
+    spot-check - because the counters are totals and the last reading is the true one.
+    """
+    manifest.api_calls_used = budget.api_calls_used
+    manifest.router_calls_used = budget.router_calls_used
+    manifest.imagery_tiles_used = budget.imagery_tiles_used
+    manifest.raster_windows_used = budget.raster_windows_used
+    manifest.elapsed_s = round(budget.elapsed_s, 1)
+    # Tier-4 searches and readings and the imagery spot-check each spend from a pool of their
+    # own, and all of them are model calls the plan made.
+    manifest.model_calls_used = (
+        budget.model_calls_used
+        + budget.extraction_calls_used
+        + budget.search_calls_used
+        + budget.searched_readings_used
+        + budget.spot_checks_used
+    )
+    manifest.model_tokens_used = budget.model_tokens_used
+    manifest.caps = {
+        "api_calls": budget.api_calls_max,
+        "router_calls": budget.router_calls_max,
+        "imagery_tiles": budget.imagery_tiles_max,
+        "model_calls": budget.model_calls_max
+        + budget.extraction_calls_max
+        + budget.search_calls_max
+        + budget.searched_readings_max
+        + budget.spot_checks_max,
+        **({"seconds": budget.latency_budget_s} if budget.latency_budget_s else {}),
+    }
+    for note in (*budget.degradation, *_past_their_age(manifest)):
+        if note not in manifest.degradation:
+            manifest.degradation.append(note)
+
+
+def _past_their_age(manifest: Manifest) -> list[str]:
+    """A line for each service whose old answers this plan had to go by, with their date."""
+    given: dict[str, list[str]] = {}
+    for call in manifest.tool_calls:
+        if call.as_of is not None:
+            given.setdefault(call.tool, []).append(call.as_of)
+    return [
+        f"{tool} did not answer this time; used what it said on {min(when)[:16]} UTC"
+        for tool, when in sorted(given.items())
+    ]
 
 
 def build_plan(
@@ -322,23 +476,52 @@ def build_plan(
     manifest: Manifest,
     plan_id: str | None = None,
     cues: CueSheet | None = None,
+    warnings: Sequence[str] = (),
+    avoid_read: Mapping[str, str] | None = None,
 ) -> Plan:
-    """Assemble the stored plan from one pass's output."""
+    """Assemble the stored plan from one pass's output.
+
+    `warnings` are the caller's own, said before what the pass itself could not check. Closed
+    ground and failed checks come before both. A note on `manifest` that the runner is misled
+    without is said with them, and not kept among the notes as well (ADR 0117).
+    """
+    verify = not_by_ferry(scored.verify, cues)
+    told, notes = told_apart(manifest.degradation)
+    if told:
+        manifest = manifest.model_copy(update={"degradation": notes})
+    beside = [
+        *warnings,
+        *(said for said in told if said not in warnings),
+        *by_ferry(cues),
+        *([] if cues is None else no_turns(cues)),
+        *clock_change(scored.route, scored.etas),
+        *explicit_warnings(
+            scored.results,
+            scored.segments,
+            coverage,
+            scored.etas[0] if scored.etas else None,
+        ),
+        *when_open(scored.results, scored.etas, request, start_of(scored.route)),
+    ]
     return Plan(
         id=plan_id or f"{scored.route.id}-{uuid.uuid4().hex[:8]}",
         request=request,
         route=scored.route,
+        avoid_read=dict(avoid_read or {}),
+        drawn_on_ways=all(point.way_id is not None for point in scored.route.points),
+        drawn_parts=_drawn_parts(scored.route),
         segments=scored.segments,
         results=scored.results,
         etas=scored.etas,
         residual_flags=residual_flags(scored.results, scored.segments, scored.route.length_m),
         coverage=coverage,
         profile=profile,
-        verify=scored.verify,
+        verify=verify,
         elevation=scored.elevation,
         manifest=manifest,
         pacing_caveats=scored.caveats,
-        waypoints=merge_waypoints(scored.results),
+        waypoints=merge_waypoints(scored.results, scored.etas[0] if scored.etas else None),
+        warnings=closed_first([*of_the_checks(verify, scored.segments, beside, notes), *beside]),
         # `None` means the caller did not say, which is not the same as asking and getting
         # nothing back.
         cues=cues if cues is not None else CueSheet(checked=False, reason=NOT_REQUESTED),
@@ -371,6 +554,110 @@ def match_ways(route: Route, ctx: ScorerContext) -> Any:
         )
         return None
     return assign_way_ids(route, ways)
+
+
+def walkable_distances(route: Route, ctx: ScorerContext, match: Any) -> list[float]:
+    """How far each point is from a way a runner may be on (scope 7.9 check 2).
+
+    `match` snaps to the nearest way of any kind, which is right for reading tags: a point on
+    a `foot=no` way has to be found on it for `legality` to say so. It is wrong for "within
+    15 m of a routable way with `foot != no`", so where the nearest way is barred the
+    distance is measured again to the nearest one that is not.
+    """
+    from longrun.core.scorers.legality import violation_of
+
+    ways = ctx.layers.ways_in_corridor(corridor(route))
+    used = {way for way in match.way_ids if way is not None}
+    if not used or "way_id" not in ways.columns:
+        return list(match.distances_m)
+    tags = frame_tags(ways, only=("highway", "railway", "foot", "access"))
+    barred = {
+        way_id
+        for way_id, each in zip(ways["way_id"], tags, strict=True)
+        if violation_of({key: value for key, value in each.items() if isinstance(value, str)})
+    }
+    if not used & barred:
+        return list(match.distances_m)
+    allowed = assign_way_ids(route, ways[~ways["way_id"].isin(barred)])
+    return list(allowed.distances_m)
+
+
+#: How far apart the points are that are put in a gap that is a straight road.
+FILL_EVERY_M = 25.0
+
+
+def _drawn_parts(route: Route) -> list[tuple[int, int]]:
+    """The runs of points a router drew, of a line it drew some of and not all."""
+    runs = [
+        [index for index, _ in run]
+        for drawn, run in groupby(enumerate(route.points), lambda each: each[1].way_id is not None)
+        if drawn
+    ]
+    parts = [(run[0], run[-1]) for run in runs]
+    return [] if parts == [(0, len(route.points) - 1)] else parts
+
+
+def filled_along_roads(route: Route, ctx: ScorerContext) -> Route:
+    """`route` with points put in where two of its own are far apart on a straight road.
+
+    A line drawn by hand, or saved by its turns, has nothing between one corner and the next.
+    Check 3 counted 40 gaps in one along the streets of Kansas City, and four rounds went to
+    joining what was never parted. No metre of the line moves: the new points are on it. A gap
+    stays the gap it is unless its straight line runs along one way, or ways that meet, from end to
+    end (`follow_a_way`): 15 m from whatever way is nearest was true of lines through buildings
+    (ADR 0124). Whether a runner may be on that way is for checks 2 and 5.
+    """
+    gaps = gap_indices(route)
+    if not gaps:
+        return route
+    try:
+        ways = ctx.layers.ways_in_corridor(corridor(route))
+    except (LayerNotFound, FileNotFoundError):
+        return route
+    roads = {at for at, is_one in zip(gaps, follow_a_way(route, gaps, ways), strict=True) if is_one}
+    if not roads:
+        return route
+    whole: list[RoutePoint] = []
+    for index, point in enumerate(route.points):
+        if index in roads:
+            before = route.points[index - 1]
+            steps = max(2, math.ceil((point.cum_dist_m - before.cum_dist_m) / FILL_EVERY_M))
+            whole += [_between(before, point, step / steps) for step in range(1, steps)]
+        whole.append(point)
+    return route.model_copy(update={"points": whole})
+
+
+def _between(a: RoutePoint, b: RoutePoint, share: float) -> RoutePoint:
+    def part(x: float, y: float) -> float:
+        return x + (y - x) * share
+
+    return RoutePoint(
+        lat=part(a.lat, b.lat),
+        lon=part(a.lon, b.lon),
+        cum_dist_m=part(a.cum_dist_m, b.cum_dist_m),
+    )
+
+
+#: What the coverage entry of a router's own match says, and how a stored plan is known to
+#: have been matched that way when it is scored again.
+ROUTER_MATCHED = "matched by the router"
+
+
+def router_coverage(
+    way_ids: Sequence[int | None], *, unmatched: str | None = None
+) -> CoverageEntry:
+    """How much of the line the router put on a way. `unmatched` is why the rest was not asked."""
+    known = sum(1 for each in way_ids if each is not None)
+    reason = f"{known} of {len(way_ids)} points {ROUTER_MATCHED}"
+    if unmatched is not None:
+        reason += f"; the rest is new ground without way tags ({unmatched})"
+    return CoverageEntry(
+        source="way_matching",
+        kind="osm_tags",
+        checked=True,
+        reason=reason,
+        confidence=round(known / len(way_ids), 3),
+    )
 
 
 def matching_coverage(match: Any) -> CoverageEntry:
@@ -411,7 +698,9 @@ def matching_coverage(match: Any) -> CoverageEntry:
     )
 
 
-def matched_way_ids(route: Route, router: Any) -> tuple[Route, list[int | None]] | None:
+def matched_way_ids(
+    route: Route, router: Any, *, kept_only: bool = False
+) -> tuple[Route, list[int | None]] | None:
     """The snapped route and its per-point way ids, or None when the matcher could not say.
 
     Returns both, because the matcher's answer is a *different route*: it snaps each point
@@ -422,12 +711,21 @@ def matched_way_ids(route: Route, router: Any) -> tuple[Route, list[int | None]]
     matcher that returned nothing is a reason to use the fallback, not a reason to score a
     route with no tags at all.
     """
+    drawn = [point.way_id for point in route.points]
+    if all(way_id is not None for way_id in drawn):
+        # A line the router drew says which way it is on. Matching it again asks the graph to
+        # guess what it has just told us, and the guess was a different line: a drawn 88.2 km
+        # loop came back from `/match` as 89.7 km with a third of its points on no way.
+        return route, drawn
     try:
         matched, way_ids = router.map_match(route)
     except CacheMiss:
         # Re-raised for the reason `map_match` gives: an offline miss must be loud, and
-        # this handler is the second place it would otherwise become a silent fall-back.
-        raise
+        # this handler is the second place it would otherwise become a silent fall-back. An edit
+        # or a refresh offline does without: nothing says what the router had for this line.
+        if not kept_only:
+            raise
+        return None
     except Exception:  # noqa: BLE001 - matching is optional; the route is not
         return None
     if not way_ids or len(way_ids) != len(matched.points) or not any(way_ids):
@@ -435,4 +733,4 @@ def matched_way_ids(route: Route, router: Any) -> tuple[Route, list[int | None]]
     return matched, list(way_ids)
 
 
-__all__ = ["ScoredRoute", "build_plan", "score_once"]
+__all__ = ["ScoredRoute", "build_plan", "record_spend", "score_once"]

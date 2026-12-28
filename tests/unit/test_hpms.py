@@ -6,6 +6,8 @@ real build uses. A degree of latitude is ~111 km; 0.0001 is ~11 m.
 
 from __future__ import annotations
 
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -60,6 +62,63 @@ def test_a_page_is_read_and_a_section_with_no_volume_is_dropped() -> None:
     assert only.year == 2025
 
 
+def test_a_posted_speed_is_read_where_a_state_gives_one_and_not_from_its_codes() -> None:
+    """Scope 5: "posted speed where populated". 999 is the Field Manual's "none posted"."""
+    line = {"type": "LineString", "coordinates": [[LON, LAT], [LON, LAT + 0.001]]}
+    page = {
+        "features": [
+            {"properties": {"aadt": 100, "speed_limit": value}, "geometry": line}
+            for value in (45, 0, None, 999, "35", 43)
+        ]
+    }
+    found = [s.speed_limit_mph for s in hpms.sections_from_geojson(page)]
+    assert found == [45, None, None, None, 35, None]
+    assert "speed_limit" in hpms.query_params((0, 0, 1, 1), 0)["outFields"]
+
+
+def test_the_posted_speed_reaches_the_way_and_the_graph_identity() -> None:
+    way = Candidate(way_id=1, tags={"highway": "primary"}, line=_ns(LON))
+    [bare] = hpms.match_section(_section(_ns(LON)), [way])
+    posted = hpms.Section(aadt=12_000, line=_ns(LON), speed_limit_mph=45)
+    [match] = hpms.match_section(posted, [way])
+    assert bare.speed_limit_kph is None
+    assert match.speed_limit_kph == pytest.approx(72.4)
+    assert hpms.vintage_of([match], {"MO": 2025}) != hpms.vintage_of([bare], {"MO": 2025})
+
+
+def test_a_cached_answer_keeps_its_posted_speed(tmp_path: Path) -> None:
+    asked: list[str] = []
+
+    def get(url: str, params: dict[str, str]) -> dict[str, Any]:
+        asked.append(url)
+        line = {"type": "LineString", "coordinates": [[LON, LAT], [LON, LAT + 0.001]]}
+        return {"features": [{"properties": {"aadt": 9, "speed_limit": 30}, "geometry": line}]}
+
+    for _ in range(2):
+        [only] = hpms.cached_sections("MO", 2025, (0, 0, 1, 1), root=tmp_path, get=get)
+        assert only.speed_limit_mph == 30
+    assert len(asked) == 1
+
+
+def test_a_cache_write_that_dies_leaves_nothing_to_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    whole = Path.write_text
+
+    def dies(self: Path, data: str, **kwargs: Any) -> int:
+        whole(self, data[: len(data) // 2], **kwargs)
+        raise OSError("the disk filled")
+
+    def get(url: str, params: dict[str, str]) -> dict[str, Any]:
+        return {"features": []}
+
+    monkeypatch.setattr(Path, "write_text", dies)
+    with pytest.raises(OSError, match="the disk filled"):
+        hpms.cached_sections("MO", 2025, (0, 0, 1, 1), root=tmp_path, get=get)
+    monkeypatch.undo()
+    assert hpms.cached_sections("MO", 2025, (0, 0, 1, 1), root=tmp_path, get=get) == []
+
+
 def test_the_newest_year_answering_without_a_token_is_used() -> None:
     def probe(url: str) -> dict[str, Any]:
         if "_2025/" in url:
@@ -71,6 +130,17 @@ def test_the_newest_year_answering_without_a_token_is_used() -> None:
 
 def test_no_year_answering_is_none() -> None:
     assert hpms.newest_year("MO", lambda url: {"error": {"code": 404}}) is None
+
+
+def test_an_outage_is_not_a_year_that_is_missing() -> None:
+    """On 2026-12-27 every service answered this, inside a 200."""
+    down = {"error": {"code": 500, "message": "The connection attempt failed.", "details": []}}
+
+    def probe(url: str) -> dict[str, Any]:
+        return down if "_2025/" in url else {"type": "Feature Layer"}
+
+    with pytest.raises(ValueError, match="connection attempt failed"):
+        hpms.newest_year("MO", probe)
 
 
 def test_sections_are_fetched_page_by_page_until_a_short_page() -> None:
@@ -179,3 +249,61 @@ def test_no_volume_merged_is_no_vintage() -> None:
 def test_every_state_and_dc_has_a_service_code() -> None:
     assert len(hpms.USPS) == 52
     assert hpms.USPS["29"] == "MO" and hpms.USPS["20"] == "KS" and hpms.USPS["11"] == "DC"
+
+
+# --- whose posted speeds are believed (ADR 0088) --------------------------------
+
+
+def _posted(
+    n: int, state: str, mph: float, sign: float | None, *, f_system: int | None = 4, first: int = 0
+) -> list[hpms.VolumeMatch]:
+    """`n` ways of one state, posted at `mph` by HPMS and signed at `sign` in OSM."""
+    line = LineString([(LON, LAT), (LON, LAT + 0.004)])
+    tags = {"highway": "secondary"} | ({} if sign is None else {"maxspeed": f"{sign:g} mph"})
+    section = hpms.Section(aadt=9_000, line=line, f_system=f_system, speed_limit_mph=mph)
+    [match] = hpms.match_section(section, [Candidate(way_id=1, tags=tags, line=line)])
+    return [replace(match, way_id=first + i, state=state) for i in range(n)]
+
+
+def test_a_state_whose_speeds_are_not_the_signs_gives_none_off_the_interstates() -> None:
+    """Missouri: a residential street in Kansas City was read at 70 mph, and scored LTS 4."""
+    rows = [
+        *_posted(60, "MO", 65, 35),
+        *_posted(40, "MO", 35, 35, first=100),
+        *_posted(5, "MO", 70, None, first=200),
+        *_posted(5, "MO", 65, 65, f_system=1, first=300),
+        *_posted(60, "KS", 40, 40, first=400),
+    ]
+    kept, checks = hpms.believed_speeds(rows)
+
+    by_id = {r.way_id: r for r in kept}
+    assert all(by_id[i].speed_limit_kph is None for i in (0, 100, 200))
+    assert by_id[300].speed_limit_kph == pytest.approx(104.6), "an interstate keeps its own"
+    assert by_id[400].speed_limit_kph == pytest.approx(64.4), "and so does the next state"
+    assert [r.aadt for r in kept] == [r.aadt for r in rows], "volumes are another field"
+
+    kansas, missouri = checks
+    assert kansas.refused is None
+    assert (missouri.posted, missouri.compared, missouri.apart) == (105, 100, 60)
+    assert "MO not taken off the interstates: 60 of the 100 way(s)" in str(missouri.refused)
+    assert hpms.vintage_of(kept, {"MO": 2025}) != hpms.vintage_of(rows, {"MO": 2025})
+
+
+def test_a_wrong_match_here_and_there_does_not_cost_a_state_its_speeds() -> None:
+    """Fifteen miles an hour is apart, whatever rounding to km/h does to it; ten is not."""
+    fine = [*_posted(80, "OR", 45, 35), *_posted(20, "OR", 50, 35, first=100)]
+    kept, [check] = hpms.believed_speeds(fine)
+    assert (check.apart, check.refused) == (20, None) and kept == fine
+
+    _, [check] = hpms.believed_speeds([*fine, *_posted(1, "OR", 20, 35, first=200)])
+    assert check.apart == 21 and check.refused
+
+
+@pytest.mark.parametrize(("signed", "taken"), [(49, False), (50, True)])
+def test_speeds_nothing_can_be_held_against_are_not_taken(signed: int, taken: bool) -> None:
+    """The Ozarks have nine of Missouri's, and not one of those roads has a sign in OSM."""
+    rows = [*_posted(signed, "MO", 40, 40), *_posted(9, "MO", 40, None, first=100)]
+    kept, [check] = hpms.believed_speeds(rows)
+    assert (check.refused is None) is taken
+    assert (kept[-1].speed_limit_kph is not None) is taken
+    assert hpms.believed_speeds(_posted(3, "MO", 65, 65, f_system=1))[1] == []

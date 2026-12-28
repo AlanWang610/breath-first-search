@@ -12,7 +12,12 @@ databases of OSM, so distributing them carries share-alike obligations.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from pydantic import BaseModel, ConfigDict
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.models.plan import Plan
 
 
 class SourceLicence(BaseModel):
@@ -40,9 +45,20 @@ LICENCES: dict[str, SourceLicence] = {
     ),
     "overture": SourceLicence(
         source="overture",
-        licence="mixed by theme (ODbL / CDLA-Permissive)",
-        attribution="Overture Maps Foundation",
+        # The buildings theme, which is the one read under this name. Overture is mixed by
+        # theme (scope 14), and each record's own licence is tallied when a region loads it.
+        # The names are the ones Overture's attribution page gives for that theme. In the US its
+        # CC BY rows are Esri's: one building in six of Kansas City's (results/83).
+        licence="ODbL 1.0 (buildings theme), CC BY 4.0 (Esri rows)",
+        attribution="Overture Maps Foundation, Esri Community Maps contributors",
         share_alike=True,
+    ),
+    # The places theme carries no ODbL data (ADR 0078): each row names its own source, and the
+    # three licences in it are permissive, so a plan that read only places owes no share-alike.
+    "places": SourceLicence(
+        source="places",
+        licence="CDLA-Permissive 2.0, Apache 2.0 (Foursquare), CC0 (AllThePlaces)",
+        attribution="Places: Overture Maps Foundation",
     ),
     "hpms": SourceLicence(source="hpms", licence="US public domain"),
     # M4's adapter sources. Scope 14's table has no row for WZDx, any 511 system or any
@@ -226,6 +242,43 @@ LICENCES: dict[str, SourceLicence] = {
         licence="public domain, per the Caltrans conditions of use",
         attribution="Lane closures: California Department of Transportation (Caltrans) LCS",
     ),
+    # Read live and never recorded: neither service publishes terms (looked for 2026-12-24).
+    "state511_midrive": SourceLicence(
+        source="state511_midrive",
+        licence="no licence or terms published with the service",
+        attribution="Road closures: Michigan Department of Transportation, Mi Drive",
+    ),
+    "state511_nmroads": SourceLicence(
+        source="state511_nmroads",
+        licence="no licence or terms published with the service",
+        attribution="Road closures: New Mexico Department of Transportation, NMRoads",
+    ),
+    "portal_okdot": SourceLicence(
+        source="portal_okdot",
+        licence="no licence declared by the layer",
+        attribution="Road closures: Oklahoma Department of Transportation",
+    ),
+    "portal_sf_facilities": SourceLicence(
+        source="portal_sf_facilities",
+        licence="ODC Public Domain Dedication and License (declared by the dataset)",
+        attribution="Public bathrooms and water fountains: City and County of San Francisco, "
+        "via DataSF",
+    ),
+    "portal_nyc_restrooms": SourceLicence(
+        source="portal_nyc_restrooms",
+        licence="NYC Open Data terms of use; no licence declared by the dataset",
+        attribution="Public restrooms: NYC Parks and partners, via NYC Open Data",
+    ),
+    "portal_tempe": SourceLicence(
+        source="portal_tempe",
+        licence="CC BY 4.0",
+        attribution="Park drinking fountains: City of Tempe",
+    ),
+    "portal_seattle_parks": SourceLicence(
+        source="portal_seattle_parks",
+        licence="no licence declared by the layer; the City of Seattle disclaims accuracy",
+        attribution="Park drinking fountains: Seattle Parks and Recreation",
+    ),
     "portal": SourceLicence(
         source="portal",
         licence="per publishing jurisdiction",
@@ -281,6 +334,11 @@ LICENCES: dict[str, SourceLicence] = {
         licence="no licence declared by the layer; City of Virginia Beach terms of use",
         attribution="Road closures: City of Virginia Beach",
     ),
+    "portal_wyandotte": SourceLicence(
+        source="portal_wyandotte",
+        licence="none declared for the data; the layer's template is Esri's, Apache 2.0",
+        attribution="Road closures: Unified Government of Wyandotte County and Kansas City, Kansas",
+    ),
     "portal_atlanta": SourceLicence(
         source="portal_atlanta",
         licence="no licence declared by the layer; City of Atlanta terms of use",
@@ -295,6 +353,43 @@ LICENCES: dict[str, SourceLicence] = {
         source="portal_louisville",
         licence="no licence declared by the layer; Louisville Metro terms of use",
         attribution="Right-of-way permits: Louisville Metro Public Works",
+    ),
+    # Park and forest agencies (ADR 0077), read from each layer's own item page 2026-12-24.
+    "portal_usfs": SourceLicence(
+        source="portal_usfs",
+        licence="US Government work; the Forest Service disclaims warranty and legal standing",
+        attribution="Forest closure orders: USDA Forest Service",
+    ),
+    "portal_blm_co": SourceLicence(
+        source="portal_blm_co",
+        licence="US Government work; provided as is, with no warranty",
+        attribution="Seasonal closures: Bureau of Land Management, Colorado",
+    ),
+    "portal_tn_state_parks": SourceLicence(
+        source="portal_tn_state_parks",
+        licence="no licence declared by the layer",
+        attribution="Trail closures: Tennessee Department of Environment and Conservation",
+    ),
+    "portal_ny_state_parks": SourceLicence(
+        source="portal_ny_state_parks",
+        licence="no licence declared by the layer",
+        attribution="Trail closures: New York State Office of Parks, Recreation and Historic "
+        "Preservation",
+    ),
+    "portal_raleigh_parks": SourceLicence(
+        source="portal_raleigh_parks",
+        licence="no licence declared by the layer; City of Raleigh terms of use",
+        attribution="Greenway closures: City of Raleigh Parks, Recreation and Cultural Resources",
+    ),
+    "portal_denver_parks": SourceLicence(
+        source="portal_denver_parks",
+        licence="no licence declared by the layer",
+        attribution="Trail closures: Denver Parks and Recreation",
+    ),
+    "portal_king_county_parks": SourceLicence(
+        source="portal_king_county_parks",
+        licence="King County GIS terms of use",
+        attribution="Park alerts: King County Parks and Recreation",
     ),
     "nps": SourceLicence(
         source="nps",
@@ -359,20 +454,44 @@ LICENCES: dict[str, SourceLicence] = {
         attribution="Tide predictions: NOAA CO-OPS",
     ),
     "fcc_bdc": SourceLicence(source="fcc_bdc", licence="US public domain"),
+    "fcc_lte": SourceLicence(
+        source="fcc_lte",
+        licence="US public domain",
+        attribution="LTE coverage as of 15 May 2021: Federal Communications Commission",
+    ),
     "canopy": SourceLicence(
         source="canopy",
         licence="CC-BY 4.0",
         attribution="Canopy height: Meta / World Resources Institute",
     ),
     "airnow": SourceLicence(
-        source="airnow", licence="public, attribution requested", attribution="AirNow (EPA)"
+        source="airnow",
+        licence="public, attribution requested",
+        attribution="Preliminary air quality data: EPA AirNow and the agencies that report to it",
     ),
-    "purpleair": SourceLicence(source="purpleair", licence="PurpleAir API terms"),
+    "purpleair": SourceLicence(
+        source="purpleair",
+        licence="PurpleAir API terms; not redistributed",
+        attribution="Sensor data: PurpleAir",
+    ),
     "gtfs": SourceLicence(source="gtfs", licence="per agency"),
     # Not a data source: solar position and clear-sky irradiance are computed, not
     # fetched. It appears in coverage because a plan must be able to say the UTC
     # offset was guessed, and every coverage source needs a licence line.
     "pvlib": SourceLicence(source="pvlib", licence="BSD-3 (computation, not data)"),
+    # The same: whether the run keeps its time limits is read off its own arrival times.
+    "pacing_model": SourceLicence(
+        source="pacing_model",
+        licence="computation, not data",
+        attribution="Arrival times: this planner's pacing model",
+    ),
+    # What the runner wrote down themselves (ADR 0071). Nobody is owed anything for it, and a
+    # sheet that used it says so like any other source.
+    "place_notes.yaml": SourceLicence(
+        source="place_notes.yaml",
+        licence="the runner's own",
+        attribution="Your notes on places",
+    ),
 }
 
 
@@ -410,11 +529,15 @@ def _layer_sources() -> dict[str, str]:
 #: stops it coming back a third time.
 DERIVED_SOURCES: dict[str, str] = {
     "way_matching": "osm",
+    "tidal_areas": "osm",
     "dem": "3dep",
     "elevation": "3dep",
     "canopy_raster": "canopy",
     # M26.9: departure boards are read from the agency's GTFS, under the agency's terms.
     "transit_timetable": "gtfs",
+    # A drive time is an answer from the routing graph, which is OpenStreetMap's (ADR 0091:
+    # the first golden long enough to have crew points a drive apart found this missing).
+    "router": "osm",
 }
 
 
@@ -446,6 +569,32 @@ def unattributed(sources: list[str]) -> list[str]:
     be visible on the sheet the moment someone adds a scorer without adding its source.
     """
     return sorted({s for s in sources if licence_for(s) is None})
+
+
+def sources_of(plan: Plan) -> list[str]:
+    """Every source a plan owes a line for: what its scorers read, and the map it was drawn on.
+
+    What was read and not what was asked for, and the photos a model was shown. OpenStreetMap is
+    there whenever the line came off a routing graph, whatever the last scoring could reach: the
+    line is still OSM's when a refresh finds no layer to read (scope 14).
+    """
+    sources = [s for entry in plan.coverage.checked() for s in entry.providers or (entry.source,)]
+    if plan.observations:
+        sources.append("usgs_national_map")
+    if plan.route.source != "imported":
+        sources.append("osm")
+    return sources
+
+
+def credits(plan: Plan) -> str:
+    """Who the map data in an exported course belongs to, on one line (scope 14).
+
+    OpenStreetMap whenever the line came off a routing graph or was matched to one, which is
+    every drawn plan and every repaired one that had a ways layer. A runner's own GPX that
+    nothing was matched to owes nothing, and this is then empty.
+    """
+    owed = [each for each in attributions_for(sources_of(plan)) if each.share_alike]
+    return "; ".join(each.line() for each in owed)
 
 
 def render(sources: list[str]) -> str:

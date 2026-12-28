@@ -28,11 +28,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-if TYPE_CHECKING:  # pragma: no cover
-    from longrun.core.models.geometry import LatLon
+from longrun.core.data.where import REGIONS, no_regions, regions_dir
 
-#: The committed registry. Relative to the repository root, like every other deploy file.
-REGISTRY_PATH = Path("deploy/regions/routers.yaml")
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.models.context import ScorerContext
+    from longrun.core.models.geometry import LatLon, Route
+    from longrun.core.routing.base import RoutingError
+    from longrun.core.routing.cached import CachedRouter
+
+REGISTRY = "routers.yaml"
+
+#: The committed registry, relative to the repository root like every other deploy file. What
+#: builds a region reads and writes this one; a plan's is found by `where.regions_dir`.
+REGISTRY_PATH = REGIONS / REGISTRY
 
 DEFAULT_HOST = "localhost"
 DEFAULT_PORT = 8989
@@ -66,7 +74,10 @@ class RouterEntry:
 
     @property
     def graph_location(self) -> str:
-        return f"data/graphhopper/{self.region}-lts-gh"
+        # `lts3d`, not the `lts` of before the graphs had elevation: GraphHopper refuses a flat
+        # graph under a config that names a provider, and the reverse, so the two need two names
+        # for a region to be rebuilt beside the one it is serving.
+        return f"data/graphhopper/{self.region}-lts3d-gh"
 
     @property
     def pbf(self) -> str:
@@ -74,7 +85,7 @@ class RouterEntry:
 
 
 def load_registry(path: Path | None = None) -> dict[str, RouterEntry]:
-    """Read `deploy/regions/routers.yaml`.
+    """Read `routers.yaml`, from beside the region specs unless it is given.
 
     Returns `{}` when the file is absent rather than raising: a checkout with no deploy tree
     should still be able to plan against `LONGRUN_GRAPHHOPPER_URL`, which is what every setup
@@ -82,7 +93,7 @@ def load_registry(path: Path | None = None) -> dict[str, RouterEntry]:
     """
     import yaml
 
-    target = path or REGISTRY_PATH
+    target = path or regions_dir() / REGISTRY
     if not target.exists():
         return {}
     raw = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
@@ -154,6 +165,8 @@ def region_for(points: list[LatLon], specs: dict[str, Any]) -> RegionMatch:
 
     if not points:
         return RegionMatch(None, [], "no waypoints to place")
+    if not specs:
+        return RegionMatch(None, [], f"no region file was read ({no_regions()})")
 
     containing: list[str] = []
     for name, spec in sorted(specs.items()):
@@ -197,6 +210,11 @@ class Resolved:
     #: says why the fallback is being used, because "the default router answered" and "the
     #: right router answered" are different facts about the same route.
     note: str
+    #: Points no region holds, when there are regions to hold them. No graph here covers the
+    #: route, so a router fallen back to can only answer for some other city.
+    outside: tuple[LatLon, ...] = ()
+    #: What would get this route a region, when it has none.
+    hint: str | None = None
 
 
 def resolve(
@@ -214,41 +232,145 @@ def resolve(
     one-region setup, and silently picking a region would produce the plausible-but-wrong
     route this module exists to prevent.
     """
-    registry = load_registry()
+    folder = regions_dir(specs_dir)
+    registry = load_registry(folder / REGISTRY)
     if explicit:
         return Resolved(explicit.rstrip("/"), region, f"router given explicitly: {explicit}")
 
     if region:
         return Resolved(
-            router_url(region, env=env, registry=registry), region, f"region given: {region}"
+            router_url(region, env=env, registry=registry),
+            region,
+            f"region given: {region}",
+            hint=None if registry else no_regions(folder),
         )
 
-    specs = _load_specs(specs_dir, registry)
+    specs = _load_specs(folder, registry)
     if not specs:
         url = router_url(None, env=env, registry=registry)
-        return Resolved(url, None, f"no region specs available; using {url}")
+        return Resolved(url, None, f"no region file was read; using {url}", hint=no_regions(folder))
 
     match = region_for(points, specs)
     if match.region is not None:
         url = router_url(match.region, env=env, registry=registry)
         return Resolved(url, match.region, f"region {match.region} ({url})")
     url = router_url(None, env=env, registry=registry)
-    return Resolved(url, None, f"{match.reason}; falling back to {url}")
+    held = [spec.shape() for spec in specs.values()]
+    outside = tuple(p for p in points if not any(_holds(shape, p) for shape in held))
+    return Resolved(
+        url,
+        None,
+        f"{match.reason}; falling back to {url}",
+        outside=outside,
+        hint=_outside_hint(match, outside),
+    )
+
+
+def explain(error: RoutingError, chosen: Resolved) -> None:
+    """Say on a refusal what would get the route a router of its own. Here and not where it is
+    raised, because a refusal is also kept, and this is only so of the folder it was made in."""
+    if chosen.hint and chosen.hint[1:] not in str(error):
+        error.args = (f"{error}. {chosen.hint[0].upper()}{chosen.hint[1:]}",)
+
+
+def _holds(shape: Any, point: LatLon) -> bool:
+    from shapely.geometry import Point
+
+    return bool(shape.contains(Point(point.lon, point.lat)))
+
+
+def _outside_hint(match: RegionMatch, outside: tuple[LatLon, ...]) -> str | None:
+    if not outside:
+        return None
+    if not match.candidates:
+        return "`longrun build-region AREA.geojson` builds one from a polygon"
+    # Beside a region that is built, and another one there would not hold the whole route.
+    where = "; ".join(dict.fromkeys(f"{p.lat:.4f},{p.lon:.4f}" for p in outside[:3]))
+    return (
+        f"{where} is outside {' and '.join(match.candidates)}, which holds the rest; move it "
+        "inside, or rebuild the region from a wider polygon"
+    )
+
+
+def router_along(
+    line: Route,
+    ctx: ScorerContext,
+    *,
+    graph: str | None,
+    region: str | None = None,
+    explicit: str | None = None,
+) -> CachedRouter:
+    """The router whose graph `line` runs on, on an open context's cache and budget.
+
+    For an edit, which has a line already and wants only its turns: it is resolved from the
+    line's own ends rather than from the request's, which a runner's own GPX does not have.
+    """
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.routing.cached import CachedRouter
+    from longrun.core.routing.graphhopper import GraphHopperRouter
+
+    ends = [LatLon(lat=p.lat, lon=p.lon) for p in (line.points[0], line.points[-1])]
+    chosen = resolve(ends, region=region, explicit=explicit)
+    return CachedRouter(GraphHopperRouter(chosen.url), ctx.cache, ctx.budget, graph=graph)
+
+
+def covering(
+    line: Route, ctx: ScorerContext, *, graph: str | None, explicit: str | None = None
+) -> CachedRouter | None:
+    """The router to ask about a supplied line, or `None` when none covers it.
+
+    Never the default one: it answers for some other city.
+    """
+    from longrun.core.models.geometry import LatLon
+    from longrun.core.routing.graphhopper import URL_ENV_VAR
+
+    if not line.points:
+        return None
+    ends = [LatLon(lat=p.lat, lon=p.lon) for p in (line.points[0], line.points[-1])]
+    named = explicit or os.environ.get(URL_ENV_VAR, "").strip()
+    if not named and resolve(ends).region is None:
+        return None
+    return router_along(line, ctx, graph=graph, explicit=explicit)
+
+
+class RegionRouters:
+    """The router of whichever region a track is in, for a history that spans several.
+
+    It answers `matched_classes` alone, the one question `ingest-history` asks. A run outside
+    every region is refused by name: the default router is some other city's.
+    """
+
+    def __init__(self, specs_dir: Path | None = None) -> None:
+        self._specs = region_specs(specs_dir)
+        self._routers: dict[str, Any] = {}
+
+    def matched_classes(self, track: Route) -> Any:
+        from longrun.core.models.geometry import LatLon
+        from longrun.core.routing.base import RouterUnavailable
+        from longrun.core.routing.graphhopper import GraphHopperRouter
+
+        ends = [LatLon(lat=p.lat, lon=p.lon) for p in (track.points[0], track.points[-1])]
+        match = region_for(ends, self._specs)
+        if match.region is None:
+            raise RouterUnavailable(match.reason.replace("these waypoints", "the run"))
+        if match.region not in self._routers:
+            self._routers[match.region] = GraphHopperRouter(router_url(match.region))
+        return self._routers[match.region].matched_classes(track)
 
 
 def region_specs(specs_dir: Path | None = None) -> dict[str, Any]:
     """Every region with a router entry and a spec that parses - what `region_for` is asked."""
-    return _load_specs(specs_dir, load_registry())
+    folder = regions_dir(specs_dir)
+    return _load_specs(folder, load_registry(folder / REGISTRY))
 
 
-def _load_specs(specs_dir: Path | None, registry: dict[str, RouterEntry]) -> dict[str, Any]:
+def _load_specs(folder: Path, registry: dict[str, RouterEntry]) -> dict[str, Any]:
     """Region specs for every registry entry whose spec and graph config both exist."""
     from longrun.regions.build import RegionSpec
 
-    root = specs_dir or Path("deploy/regions")
     specs: dict[str, Any] = {}
     for name in registry:
-        path = root / f"{name}.yaml"
+        path = folder / f"{name}.yaml"
         if not path.exists():
             continue
         try:
@@ -330,12 +452,14 @@ _BODY = """  # Keep footways, paths, steps and cycleways: this graph is primaril
   #    road_environment    : scope 7.2 segment_hostility inputs / LTS cross-checks
   #  - crossing            : scope 7.2 crossings
   #  - toll, road_access   : legality (scope 7.6)
+  #  - no_sidewalk         : scope 7.1's missing-sidewalk-on-collector term (ADR 0133)
   graph.encoded_values: >
     foot_access, foot_priority, foot_average_speed, foot_road_access,
     car_access, car_average_speed,
     road_access, road_class, road_class_link, road_environment,
     surface, smoothness, track_type, max_speed, lanes, crossing, footway, toll,
     hike_rating, mtb_rating, osm_way_id,
+    average_slope, max_slope, no_sidewalk,
     lts
 
   prepare.min_network_size: 200
@@ -343,10 +467,12 @@ _BODY = """  # Keep footways, paths, steps and cycleways: this graph is primaril
   routing.snap_preventions_default: tunnel, bridge, ferry
   routing.non_ch.max_waypoint_distance: 1000000
 
-  # Elevation is off (scope 7.1 wants the region DEM here). Turning it on changes nothing
-  # about how `lts` behaves; it only adds import time.
-  # graph.elevation.provider: srtm
-  # graph.elevation.cache_dir: data/srtm/
+  # Elevation is built in (scope 4.3), so hills are a query-time term (scope 7.1): average_slope
+  # and max_slope are percent, positive uphill. The heights are the region's own staged 3DEP
+  # ground, which `longrun router-import` hands the wrapper. `hgt` is GraphHopper's provider for
+  # local files; the stock server only needs one named to load a graph with heights, and never
+  # reads a height itself.
+  graph.elevation.provider: hgt
 """
 
 
@@ -415,9 +541,11 @@ __all__ = [
     "RegionMatch",
     "Resolved",
     "RouterEntry",
+    "explain",
     "load_registry",
     "region_for",
     "render_config",
     "resolve",
+    "router_along",
     "router_url",
 ]

@@ -27,7 +27,7 @@ from typing import Any
 
 import geopandas as gpd
 import pytest
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 
 from longrun.core.data.file_store import FileLayerStore, LayerNotFound
 from longrun.core.data.postgis import PostGISLayerStore
@@ -53,7 +53,16 @@ WAYS: list[dict[str, Any]] = [
     {
         "way_id": 1,
         "geometry": LineString([(-122.3937, 37.7955), (-122.3900, 37.7955)]),
-        "tags": {"highway": "residential", "maxspeed": "25 mph", "sidewalk": "both"},
+        "tags": {
+            "highway": "residential",
+            "maxspeed": "25 mph",
+            "sidewalk": "both",
+            "name": "Pier St.",
+            "alt_name": "Wharf Street",
+            "name_1": "Quayside",
+            "old_name": "Landing Road",
+            "official_name": "Jetty Street",
+        },
     },
     {
         "way_id": 2,
@@ -244,6 +253,90 @@ def test_the_same_ways_are_in_the_corridor(
     # or two stores that both return nothing would agree perfectly and prove nothing.
     assert {1, 2, 3} <= from_db
     assert 9 not in from_db
+
+
+def test_the_same_ways_are_found_by_name(
+    postgis_store: PostGISLayerStore, file_store: FileLayerStore, route: Route
+) -> None:
+    window = corridor(route)
+    stores = (postgis_store, file_store)
+
+    def found(*words: str) -> list[set[int]]:
+        # Each word as the ways it may be written, with a bar between them.
+        either = [word.split("|") for word in words]
+        return [_ids(store.ways_named(window, either), "way_id") for store in stores]
+
+    assert found("pier") == found("pier", "st") == found("quay|pier") == [{1}, {1}]
+    assert found("pier", "avenue") == [set(), set()], "every word, not any"
+    everything = _ids(file_store.ways_in_corridor(window), "way_id")
+    assert found() == [everything, everything]
+
+
+def test_the_same_ways_are_found_by_another_name(
+    postgis_store: PostGISLayerStore, file_store: FileLayerStore, route: Route
+) -> None:
+    """What else a street is called is looked at only when it is asked for."""
+    window = corridor(route)
+    for word in ("wharf", "quayside", "landing", "jetty"):
+        for store in (postgis_store, file_store):
+            assert _ids(store.ways_named(window, [[word]]), "way_id") == set()
+            assert _ids(store.ways_named(window, [[word]], others=True), "way_id") == {1}
+
+
+def test_a_name_is_folded_alike_by_the_database_and_here(postgis_store: PostGISLayerStore) -> None:
+    """The database leaves ways out by this before anybody reads their names, so what it folds
+    otherwise is a street that is never found. Its own `lower` knows ASCII alone."""
+    from longrun.core.data.street_names import FOLDS, folded, sql_folded
+
+    names = [
+        "César E. Chávez BLVD",
+        "O\u2019Farrell-Street",
+        "St. Mary's (South) St",
+        "".join(FOLDS),
+    ]
+    said, folds = sql_folded("%s::text")
+    for name in names:
+        # The expression is in the SQL as often as it is named there.
+        held = said.count("%s::text")
+        assert held == 4
+        params = [name, name, name, *folds[:2], name, *folds[2:]]
+        with postgis_store._conn.cursor() as cur:
+            cur.execute(f"SELECT {said}", params)
+            assert cur.fetchone()[0] == folded(name)
+
+
+@pytest.mark.parametrize("layer", ["ways", "nodes", "amenities", "parks"])
+def test_ground_asked_for_in_pieces_brings_what_asking_for_all_of_it_would(
+    postgis_store: PostGISLayerStore, layer: str
+) -> None:
+    """Little of an area new, or an area that is many tiles, is asked of the index a piece at
+    a time (ADR 0125). The rows are those the exact question finds, and held ones stay out."""
+    key = {"ways": "way_id", "parks": "unit_id"}.get(layer, "node_id")
+    near, far = box(-122.3945, 37.7945, -122.3855, 37.7965), box(-122.394, 37.809, -122.389, 37.811)
+    both = near.union(far)
+    whole = _ids(postgis_store.fetch(layer, both), key)
+    assert whole == _ids(postgis_store.fetch(layer, both, scattered=True), key)
+    assert len(whole) >= 2
+
+    held = box(-122.42, 37.79, -122.38, 37.80)
+    area = held.union(far.buffer(-0.0005))
+    fresh = _ids(postgis_store.fetch(layer, area, held=held), key)
+    assert fresh == _ids(postgis_store.fetch(layer, area), key) - _ids(
+        postgis_store.fetch(layer, held), key
+    )
+    assert fresh, "the far one is on the new ground"
+
+
+def test_the_same_ways_are_beside_a_line(
+    postgis_store: PostGISLayerStore, file_store: FileLayerStore
+) -> None:
+    lines = [WAYS[0]["geometry"], WAYS[2]["geometry"]]
+    beside = [
+        _ids(store.ways_beside(lines, 0.0001), "way_id") for store in (postgis_store, file_store)
+    ]
+
+    assert beside[0] == beside[1]
+    assert {1, 3} <= beside[0] and 9 not in beside[0]
 
 
 def test_way_tags_survive_the_jsonb_round_trip(

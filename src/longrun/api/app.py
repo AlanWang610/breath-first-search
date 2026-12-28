@@ -37,6 +37,9 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, model_validator
 
+from longrun.api.body import Body
+from longrun.core.plan.whole import read_whole
+
 if TYPE_CHECKING:  # pragma: no cover
     from fastapi import FastAPI
 
@@ -48,22 +51,39 @@ if TYPE_CHECKING:  # pragma: no cover
 DEFAULT_PLANS_DIR = Path("plans")
 
 
-class PlanSubmission(BaseModel):
+class PlanSubmission(Body):
     """What the map view sends when somebody asks for a route.
 
     Deliberately the same fields `longrun plan` takes, and no others. A parameter that
     existed here and not on the CLI would be a capability only the UI had, which is the one
-    thing scope 3.9 forbids.
+    thing scope 3.9 forbids. Both are read by `planning.build_request`, so a time, a distance
+    or a window is spelled the same way in each.
     """
 
-    start: str = Field(description="Origin as 'lat,lon'.")
-    end: str = Field(description="Destination as 'lat,lon'.")
+    start: str = Field(description="Origin: 'lat,lon', a place name, or 'stop:NAME'.")
+    end: str | None = Field(default=None, description="Destination. Left out for a loop.")
     via: list[str] = Field(default_factory=list)
+    loop: bool = False
     date: date_type
-    start_time: time_type = time_type(7, 0)
+    start_time: time_type | None = None
+    #: 'HH:MM-HH:MM', or {"earliest": ..., "latest": ...}. The planner picks the hour.
+    start_window: str | dict[str, str] | None = None
+    #: 'HH:MM' on the run's day, or a full local date and time.
+    earliest_start: str | None = None
+    arrive_by: str | None = None
+    #: 'H:MM'; or the same thing in minutes, which is what a number field posts.
+    total_budget: str | None = None
+    total_budget_min: float | None = Field(default=None, gt=0)
     utc_offset_hours: float | None = None
-    target_km: float | None = None
-    rounds: int = 5
+    #: 30, or a range such as '28-32'.
+    target_km: float | str | None = None
+    tolerance_pct: float | None = Field(default=None, ge=0)
+    #: Preferences for this plan only, as `longrun plan --set` takes them.
+    overrides: dict[str, Any] = Field(default_factory=dict)
+    rounds: int = Field(default=5, ge=0)
+    #: `longrun plan --minutes`: how long the search may take. The usual three when left out.
+    #: Strict, or `true` is one minute.
+    minutes: float | None = Field(default=None, strict=True)
     avoid_high_stress: bool = False
     #: `longrun plan --neutral` (M24): stock `foot_priority` for this plan, over the vector
     #: the runner's profile holds. Here because the CLI has it, which is this model's rule.
@@ -81,14 +101,49 @@ class PlanSubmission(BaseModel):
     avoid_polygons: list[dict[str, Any]] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _one_vector(self) -> PlanSubmission:
-        # The CLI refuses the pair before routing; a 422 here is the same refusal.
-        if self.neutral and self.avoid_high_stress:
-            raise ValueError("neutral and avoid_high_stress ask for two vectors; give one")
+    def _can_be_asked(self) -> PlanSubmission:
+        """What the CLI refuses before routing is a 422 here, with the same words.
+
+        The whole request is read once now, with a stand-in for each place: finding a place
+        may take a network call, which belongs to the job, and nothing else in it does.
+        """
+        from longrun.core.models.geometry import LatLon
+        from longrun.planning import budget_for, build_request, one_vector
+
+        budget_for(self.minutes)
+        one_vector(self.neutral, self.avoid_high_stress)
+        if self.total_budget and self.total_budget_min:
+            raise ValueError("give total_budget or total_budget_min, not both")
+        stands_for = {
+            name: LatLon(lat=0.0, lon=float(i))
+            for i, name in enumerate(dict.fromkeys([self.start, *self.via, self.end or ""]))
+        }
+        build_request(self.fields(), place=lambda text: stands_for[text])
         return self
 
+    def fields(self) -> dict[str, Any]:
+        """This submission under the names `planning.build_request` reads."""
+        return {
+            "from": self.start,
+            "to": self.end,
+            "via": self.via,
+            "loop": self.loop or None,
+            "date": self.date,
+            "start": self.start_time,
+            "start_window": self.start_window,
+            "earliest_start": self.earliest_start,
+            "arrive_by": self.arrive_by,
+            "total_budget": self.total_budget or self.total_budget_min,
+            "target_km": self.target_km,
+            "tolerance_pct": self.tolerance_pct,
+            "overrides": self.overrides,
+            "utc_offset_hours": self.utc_offset_hours,
+            "avoid_names": self.avoid_names,
+            "avoid_polygons": self.avoid_polygons,
+        }
 
-class RangeEdit(BaseModel):
+
+class RangeEdit(Body):
     """A stretch of the stored line, in metres from its start.
 
     Metres rather than a segment id, and that is the same choice M11.3 made for carried
@@ -123,7 +178,7 @@ class UnlockEdit(RangeEdit):
     )
 
 
-class ViaEdit(BaseModel):
+class ViaEdit(Body):
     """Scope 7.8's `pin_waypoint`, arriving as a drag rather than as a command."""
 
     at: str = Field(description="The via point as 'lat,lon'.")
@@ -132,7 +187,7 @@ class ViaEdit(BaseModel):
     )
 
 
-class AvoidEdit(BaseModel):
+class AvoidEdit(Body):
     """Scope 10.3's drawn polygon, as GeoJSON the browser has not rounded.
 
     It is deliberately raw here. Rounding at `AREA_PRECISION` and the `MAX_AREA_KM2` check
@@ -164,7 +219,7 @@ class ChooseEdit(RangeEdit):
     )
 
 
-class RerouteEdit(BaseModel):
+class RerouteEdit(Body):
     """`longrun edit reroute`: draw the line again through the request as it now stands.
 
     No geometry and no router URL. The waypoints and avoid areas are the stored request's -
@@ -179,7 +234,29 @@ class RerouteEdit(BaseModel):
     )
 
 
-class VerdictSubmission(BaseModel):
+class RepairEdit(Body):
+    """`longrun repair plan.json`: improve the runner's own line again, as its request now stands.
+
+    What is asked of the run is the stored request's, as it is for a re-route, and so is the router.
+    """
+
+    #: Strict, or `true` is one minute.
+    minutes: float | None = Field(
+        default=None, strict=True, description="How long the search may take: 3 when left out."
+    )
+    neutral: bool = Field(
+        default=False, description="Draw without the runner's fitted vector or hills."
+    )
+
+    @model_validator(mode="after")
+    def _can_be_asked(self) -> RepairEdit:
+        from longrun.planning import budget_for
+
+        budget_for(self.minutes)
+        return self
+
+
+class VerdictSubmission(Body):
     """What the Judge panel sends: the fields `longrun label verdict` takes, and no others.
 
     `golden` is the CLI's `--plan PATH --golden NAME`: this stored plan was seeded from that
@@ -199,7 +276,7 @@ class VerdictSubmission(BaseModel):
     golden: str | None = Field(default=None, description="The golden this plan was seeded from.")
 
 
-class PairAnswerSubmission(BaseModel):
+class PairAnswerSubmission(Body):
     """What the Review page sends: the fields `longrun label pair` takes, and no others."""
 
     prefer: str = Field(description="a, b, none (no preference) or cant.")
@@ -241,6 +318,7 @@ def create_app(
     from fastapi import FastAPI, HTTPException
     from fastapi.responses import JSONResponse
 
+    from longrun.api import library, planning
     from longrun.goldens import DEFAULT_GOLDENS_DIR
     from longrun.jobs.runner import JobRunner, JobStore
 
@@ -262,6 +340,9 @@ def create_app(
         fixtures and no model are three different degraded states and the UI renders them
         differently. Scope 3.6 at the API boundary.
         """
+        from longrun.core.data.where import no_regions, no_terrain, regions_dir
+        from longrun.core.routing.graphhopper import url_from_env
+        from longrun.regions.routers import region_specs
         from longrun.tools.base import ToolSettings
 
         settings = ToolSettings.from_env()
@@ -270,7 +351,12 @@ def create_app(
             "version": _version(),
             "fixtures": str(settings.root),
             "fixtures_present": settings.root.is_dir(),
-            "router": settings.router_url,
+            #: Where the regions are read from, and what is wrong where none or no terrain is.
+            "regions": str(regions_dir()),
+            "regions_missing": None if region_specs() else no_regions(),
+            "terrain_missing": no_terrain(),
+            #: Where a route outside every region goes; inside one it is that region's own.
+            "router": url_from_env(),
             "offline": settings.offline,
         }
 
@@ -304,9 +390,9 @@ def create_app(
         stated, which history inferred, and which are still defaults - and scope 6.3 is
         explicit that only the third kind may be asked about.
         """
-        from longrun.core.preferences.store import load_profile
+        from longrun.core.preferences.remarks import profile_in_use
 
-        return load_profile(None).model_dump(mode="json")
+        return profile_in_use().model_dump(mode="json")
 
     @app.get("/api/plans")
     async def list_plans() -> list[dict[str, Any]]:
@@ -497,7 +583,7 @@ def create_app(
                 raise HTTPException(status_code=404, detail=f"no job {job_id!r}") from exc
         return _job_view(jobs, job_id, status)
 
-    # --- the gestures (scope 10.3: five in M12.2, `reroute` in M32) ------------------
+    # --- the gestures (scope 10.3: five in M12.2, `reroute` in M32, then `repair`) ---
     #
     # Every one of them takes an **id** and never a path (ADR 0036), and every one of them
     # is a `jobs.submit(work)` rather than work done on the handler's thread. `submit` is
@@ -520,8 +606,10 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"no stored plan {plan_id!r}")
         return path
 
-    def _started(plan_id: str, work: Any) -> JobView:
-        job_id = jobs.submit(work)
+    def _started(plan_id: str, path: Path, work: Any) -> JobView:
+        # Named by its file: an edit reads the plan and writes it back whole, so the next one
+        # to it has to wait and read what this one wrote (`JobRunner.submit`).
+        job_id = jobs.submit(work, changes=str(path))
         # `plan_id` is echoed from the request rather than read back off the scratchpad,
         # because the client needs it now: it is what the poll reloads when the job ends.
         return JobView(job_id=job_id, status=jobs.status(job_id), plan_id=plan_id)
@@ -535,43 +623,42 @@ def create_app(
         loop-authored site in the tree. A browser is not it.
         """
         path = _writable(plan_id)
+        line = await _line_of(path)
 
         def change(plan: Any) -> tuple[Any, str]:
-            from longrun.core.plan.edits import lock_range
+            from longrun.core.plan.edits import lock_range, on_line
 
-            locked = lock_range(
-                plan.request.locked, edit.start_m, edit.end_m, edit.reason, source="user"
-            )
+            _still_on(line, plan)
+            start_m, end_m = on_line(plan.route, edit.start_m, edit.end_m)
+            locked = lock_range(plan.request.locked, start_m, end_m, edit.reason, source="user")
             return (
                 _with_request(plan, locked=locked),
-                f"locked {edit.start_m:.0f}-{edit.end_m:.0f} m; {len(locked)} lock(s) on this plan",
+                f"locked {start_m:.0f}-{end_m:.0f} m; {len(locked)} lock(s) on this plan",
             )
 
-        return _started(plan_id, lambda report: _edit_request(path, plan_id, change, report))
+        return _started(plan_id, path, lambda report: _edit_request(path, plan_id, change, report))
 
     @app.post("/api/plans/{plan_id}/unlock", status_code=202)
     async def unlock_plan_range(plan_id: str, edit: UnlockEdit) -> JobView:
         """Release a locked range, trimming a lock it only partly covers (scope 10.3)."""
         path = _writable(plan_id)
+        line = await _line_of(path)
 
         def change(plan: Any) -> tuple[Any, str]:
-            from longrun.core.plan.edits import unlock_range
+            from longrun.core.plan.edits import freed_note, unlock_range
 
+            _still_on(line, plan)
             kept, freed = unlock_range(
                 plan.request.locked, edit.start_m, edit.end_m, source="user" if edit.mine else None
             )
             note = (
-                "; ".join(
-                    f"released {lock.start_m:.0f}-{lock.end_m:.0f} m "
-                    f"({lock.source}: {lock.reason or 'no reason given'})"
-                    for lock in freed
-                )
+                "; ".join(freed_note(lock, edit.start_m, edit.end_m) for lock in freed)
                 if freed
                 else f"nothing locked in {edit.start_m:.0f}-{edit.end_m:.0f} m"
             )
             return _with_request(plan, locked=kept), note
 
-        return _started(plan_id, lambda report: _edit_request(path, plan_id, change, report))
+        return _started(plan_id, path, lambda report: _edit_request(path, plan_id, change, report))
 
     @app.post("/api/plans/{plan_id}/via", status_code=202)
     async def add_plan_via(plan_id: str, edit: ViaEdit) -> JobView:
@@ -579,7 +666,8 @@ def create_app(
 
         The line is left where it is, and the job says so. Drawing one through the new
         point is a routing call against a policy that was frozen when the plan began, and
-        that is `/reroute` - see the note on `_line_was_drawn_without`.
+        that is `/reroute` - see the note on `_drawn_without`. A repaired line has none to be
+        drawn again with: it goes by the point at the next `/repair` (ADR 0140, 0144).
         """
         path = _writable(plan_id)
         try:
@@ -590,15 +678,16 @@ def create_app(
             ) from exc
 
         def change(plan: Any) -> tuple[Any, str]:
-            from longrun.core.plan.edits import insert_via
+            from longrun.core.plan.edits import how_to_pass, insert_via
 
             via, index = insert_via(plan.request.via, point, plan.route, edit.at_m)
             return (
                 _with_request(plan, via=via),
-                f"via {index + 1} of {len(via)}; {_line_was_drawn_without}",
+                f"via {index + 1} of {len(via)}; {_drawn_without}; "
+                f"{how_to_pass(plan.request, path)}",
             )
 
-        return _started(plan_id, lambda report: _edit_request(path, plan_id, change, report))
+        return _started(plan_id, path, lambda report: _edit_request(path, plan_id, change, report))
 
     @app.post("/api/plans/{plan_id}/avoid", status_code=202)
     async def add_plan_avoid(plan_id: str, edit: AvoidEdit) -> JobView:
@@ -622,14 +711,17 @@ def create_app(
             raise HTTPException(status_code=422, detail=refusal or "the polygon is not an area")
 
         def change(plan: Any) -> tuple[Any, str]:
+            from longrun.core.plan.edits import how_to_stay_out
+
             numbered = {**area, "id": f"avoid-{len(plan.request.avoid_polygons)}"}
             polygons = [*plan.request.avoid_polygons, numbered]
             return (
                 _with_request(plan, avoid_polygons=polygons),
-                f"{len(polygons)} avoid area(s) on this plan; {_line_was_drawn_without}",
+                f"{len(polygons)} avoid area(s) on this plan; {_drawn_without}; "
+                f"{how_to_stay_out(plan.request, path)}",
             )
 
-        return _started(plan_id, lambda report: _edit_request(path, plan_id, change, report))
+        return _started(plan_id, path, lambda report: _edit_request(path, plan_id, change, report))
 
     @app.post("/api/plans/{plan_id}/choose", status_code=202)
     async def choose_plan_alternative(plan_id: str, edit: ChooseEdit) -> JobView:
@@ -651,10 +743,19 @@ def create_app(
         if unknown := sorted(set(edit.only) - set(SCORERS)):
             raise HTTPException(status_code=422, detail=f"no scorer answers to {unknown}")
 
+        line = await _line_of(path)
         return _started(
             plan_id,
+            path,
             lambda report: _choose_alternative(
-                path, plan_id, edit.start_m, edit.end_m, points, set(edit.only) or None, report
+                path,
+                plan_id,
+                edit.start_m,
+                edit.end_m,
+                points,
+                set(edit.only) or None,
+                report,
+                line,
             ),
         )
 
@@ -669,11 +770,12 @@ def create_app(
         the contract tier draws through a real one.
 
         Refused synchronously: a plan with no start and end (repair mode - there is nothing
-        to route between) and a scorer nobody answers to. A router that is down is the
-        job's failure, in its event log, because finding that out is the work.
+        to route between, and `/repair` is its step) and a scorer nobody answers to. A router
+        that is down is the job's failure, in its event log, because finding that out is the work.
         """
         import anyio
 
+        from longrun.core.plan.edits import OWN_LINE
         from longrun.core.scorers.registry import SCORERS
 
         path = _writable(plan_id)
@@ -682,26 +784,55 @@ def create_app(
         if not await anyio.to_thread.run_sync(_has_endpoints, path):
             raise HTTPException(
                 status_code=422,
-                detail="this plan's request has no start and end to route between "
-                "(a repaired route is the runner's own line, not one drawn here)",
+                detail=f"{OWN_LINE}, and drawing it again would replace it: repair it instead "
+                "(POST /api/plans/{id}/repair, Repair on the page), which keeps the rest of it",
             )
 
         return _started(
             plan_id,
+            path,
             lambda report: _reroute(path, plan_id, set(edit.only) or None, report),
         )
+
+    @app.post("/api/plans/{plan_id}/repair", status_code=202)
+    async def repair_plan(plan_id: str, edit: RepairEdit) -> JobView:
+        """Repair a line of the runner's own again, through the stored request (scope 6.1, 10.3).
+
+        `/reroute` for a plan that was brought and not drawn (ADR 0144): the line is taken off
+        what it is to avoid and by the points it is to pass, improved where it is flagged, and
+        kept everywhere else. Locked stretches stay as they are.
+
+        Refused synchronously: a plan with a start and an end, which `/reroute` draws again. A
+        router that is down is the job's failure, as it is there, and the plan is left as it was.
+        """
+        import anyio
+
+        from longrun.agent.edits import DRAWN_HERE
+
+        path = _writable(plan_id)
+        if await anyio.to_thread.run_sync(_has_endpoints, path):
+            raise HTTPException(status_code=422, detail=DRAWN_HERE)
+        return _started(plan_id, path, lambda report: _repair(path, plan_id, edit, report))
 
     @app.get("/api/regions")
     async def list_regions() -> list[dict[str, Any]]:
         """Which regions are built and what they loaded (scope 10.3's region status).
 
         Read from each region's build manifest, which `build-region` writes and step 5's
-        coverage report fills. A region with no manifest is listed as unbuilt rather than
-        omitted - "not built" and "does not exist" are different answers.
+        coverage report fills, but for how old the sources are and whether the graph is of
+        them: those are asked now, as `longrun region-status` asks them. A region with no
+        manifest is listed as unbuilt rather than omitted - "not built" and "does not
+        exist" are different answers.
         """
         import anyio
 
         return await anyio.to_thread.run_sync(_regions)
+
+    # The map's alternatives and the start-time slider. Before the page, whose mount at `/`
+    # would otherwise answer for them.
+    planning.register(app, jobs, plans)
+    # The plan list, the preference panel and the chat pane.
+    library.register(app, jobs, plans)
 
     if ui_dir is not None and ui_dir.is_dir():
         from fastapi.staticfiles import StaticFiles
@@ -714,92 +845,39 @@ def create_app(
 def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
     """One plan, start to finish, on a worker thread.
 
-    Deliberately the same sequence `cli/plan.py` runs, in the same order, through the same
-    functions - open the cache, wrap the router in it, route, open the context, run the
-    loop. Scope 3.9 says the UI adds no capability; the way that stops being true is a
-    second orchestration here that slowly drifts from the first, so this one calls the same
-    pieces rather than reimplementing the middle.
+    `longrun.planning.run_plan`, which is what `longrun plan` runs. Scope 3.9 says the UI adds
+    no capability, and until M34 this was a second copy of the CLI's sequence that had fallen
+    behind it: every plan asked one router whatever region it was in, and none could take a
+    start window.
     """
-    from datetime import datetime
-
-    from longrun.agent.loop import call_sites_from_env, plan_route
-    from longrun.core.data.cache import SqliteCache, cache_path_from_env
-    from longrun.core.models.context import Budget
-    from longrun.core.models.plan import SnapshotPins
-    from longrun.core.models.request import PlanRequest
-    from longrun.core.preferences.store import load_profile
-    from longrun.core.routing.cached import CachedRouter
-    from longrun.core.routing.custom_model import drawn_with, to_custom_model
-    from longrun.core.routing.graphhopper import GraphHopperRouter
-    from longrun.runtime import PLAN_LATENCY_BUDGET_S, open_context
+    from longrun.core.preferences.remarks import profile_in_use
+    from longrun.planning import Places, Where, budget_for, build_request, run_plan
+    from longrun.runtime import runners_cache
     from longrun.tools.base import ToolSettings
 
     settings = ToolSettings.from_env()
-    waypoints = [_point(submission.start), *map(_point, submission.via), _point(submission.end)]
-    start_at = datetime.combine(submission.date, submission.start_time)
-    profile = load_profile(None)
-    request = PlanRequest(
-        mode="generate",
-        date=submission.date,
-        start=waypoints[0],
-        end=waypoints[-1],
-        via=list(waypoints[1:-1]),
-        loop=waypoints[0] == waypoints[-1],
-        start_time=submission.start_time,
-        target_distance_km=submission.target_km,
-        utc_offset_hours=submission.utc_offset_hours,
-        # Already rounded by the handler. `_policy` is what turns both of these into the
-        # frozen `RoutingPolicy` the whole plan is then drawn under - which is the reason
-        # they belong on the *submission* and not on an edit: an avoid the plan began with
-        # shapes every line it draws, and one added afterwards shapes none of them.
-        avoid_names=list(submission.avoid_names),
-        avoid_polygons=list(submission.avoid_polygons),
-    )
-
-    snapshot = SnapshotPins()
-    with SqliteCache(
-        settings.cache_path or cache_path_from_env(), offline=settings.offline
-    ) as cache:
-        budget = Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S)
-        router = CachedRouter(
-            GraphHopperRouter(settings.router_url or ""),
-            cache,
-            budget,
-            graph=snapshot.graph_identity,
+    where = Where(root=settings.root, offline=settings.offline)
+    budget = budget_for(submission.minutes)
+    with runners_cache(settings.cache_path, offline=settings.offline, root=settings.root) as cache:
+        profile = profile_in_use()
+        asked = build_request(
+            submission.fields(),
+            place=Places(where, cache, budget, report),
+            curves=profile.pacing.value,
         )
-        drawn = drawn_with(
-            profile, neutral=submission.neutral, avoid_high_stress=submission.avoid_high_stress
-        )
-        model = to_custom_model(drawn.params, profile) or None
         report("routing")
-        route = router.route(waypoints, custom_model=model)
-        report(f"routed {route.length_m / 1000:.2f} km")
-        with open_context(
-            route=route,
-            root=settings.root,
-            snapshot=snapshot,
-            start_at=start_at,
-            profile=profile,
-            offline=settings.offline,
-            utc_offset=submission.utc_offset_hours,
+        ran = run_plan(
+            asked,
+            where,
             cache=cache,
             budget=budget,
-        ) as ctx:
-            outcome = plan_route(
-                request,
-                ctx,
-                start_at=start_at,
-                route=route,
-                router=router,
-                max_rounds=submission.rounds,
-                custom_model=model,
-                drawn_with=drawn,
-                # The CLI has passed this since M5 and this path passed nothing, so the
-                # HTTP surface was model-free even with a key set - which made "the UI adds
-                # no capability" true in one direction and false in the other (scope 3.9).
-                sites=call_sites_from_env(budget),
-            )
-    return _finish(outcome, plans, report)
+            profile=profile,
+            rounds=submission.rounds,
+            neutral=submission.neutral,
+            avoid_high_stress=submission.avoid_high_stress,
+            report=report,
+        )
+    return _finish(ran.outcome, plans, report)
 
 
 #: What `via` and `avoid` say, and what the UI repeats, rather than implying a route that
@@ -810,8 +888,9 @@ def _run_plan(submission: PlanSubmission, plans: Path, report: Any) -> Any:
 #: half of a line was already drawn under would cost that invariant and buy a line that is
 #: half one thing and half another. The honest option is a whole re-route, which is a
 #: routing call: `POST /api/plans/{id}/reroute` from the map (M32), `longrun edit reroute`
-#: from a shell.
-_line_was_drawn_without = "the stored line was drawn without it; re-route to honour it"
+#: from a shell. A repaired line has nothing to route between: `POST /api/plans/{id}/repair`
+#: and `longrun repair` take it there instead (`edits.how_to_pass`).
+_drawn_without = "the stored line was drawn without it"
 
 
 def _rounded_area(
@@ -838,33 +917,53 @@ def _rounded_area(
 
 
 def _with_request(plan: Any, **fields: Any) -> Any:
-    """`plan` with `fields` changed on its request, and nothing else touched."""
-    return plan.model_copy(update={"request": plan.request.model_copy(update=fields)})
+    from longrun.agent.edits import with_request
+
+    return with_request(plan, **fields)
+
+
+def _receipt(plan_id: str, plan: Any) -> Any:
+    """What an edit's job stores, because `jobs.submit` is generic over `Scratchpad`.
+
+    A receipt rather than a resume point - the loop never reads one of these - and it
+    carries the plan id so that `_job_view` can tell a browser which plan to reload.
+    """
+    from longrun.core.plan.scratchpad import Scratchpad
+
+    return Scratchpad(plan_id=plan_id, request=plan.request, route=plan.route, status="complete")
+
+
+# The ones below are `agent.edits`, which the chat pane and the MCP tools call too: one
+# orchestration behind every surface (scope 3.9). What is theirs is only the receipt.
+
+
+async def _line_of(path: Path) -> str:
+    """Which line the runner is looking at, read off the event loop before their edit queues."""
+    import anyio
+
+    from longrun.agent.edits import load_plan
+    from longrun.core.plan.alternatives import line_digest
+
+    return await anyio.to_thread.run_sync(lambda: line_digest(load_plan(path).route))
+
+
+def _still_on(line: str, plan: Any) -> None:
+    """Refuse a stretch measured along a line that an edit ahead of this one has redrawn: the
+    same metres are other ground now. What a chat's proposal is refused for, too."""
+    from longrun.core.plan.alternatives import line_digest
+    from longrun.core.plan.edits import NotAnEdit
+
+    if line_digest(plan.route) != line:
+        raise NotAnEdit(
+            "the line was redrawn while this waited, so that stretch is other ground now; "
+            "nothing was changed"
+        )
 
 
 def _edit_request(path: Path, plan_id: str, change: Any, report: Any) -> Any:
-    """One request-level gesture - lock, unlock, via, avoid - applied to a stored plan.
+    from longrun.agent.edits import edit_request
 
-    **The line is not touched and the measurements are not touched**, which is what makes
-    these three safe to do without a router or a context. The two gestures that *do* move
-    the line are `choose`, below, and `longrun edit reroute`, and both re-score in the same
-    breath: a plan carrying an edited line and measurements of the old one is the state M11
-    exists to prevent.
-
-    Returns a `Scratchpad` because that is what `jobs.submit` is generic over. It is a
-    receipt rather than a resume point - the loop never reads one of these - and it carries
-    the plan id so that `_job_view` can tell a browser which plan to reload.
-    """
-    from longrun.core.models.plan import Plan
-    from longrun.core.plan.scratchpad import Scratchpad
-
-    plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
-    edited, note = change(plan)
-    path.write_text(edited.model_dump_json(indent=2), encoding="utf-8")
-    report(note)
-    return Scratchpad(
-        plan_id=plan_id, request=edited.request, route=edited.route, status="complete"
-    )
+    return _receipt(plan_id, edit_request(path, change, report))
 
 
 def _choose_alternative(
@@ -875,158 +974,44 @@ def _choose_alternative(
     points: list[Any],
     only: set[str] | None,
     report: Any,
+    line: str,
 ) -> Any:
-    """Splice a drawn alternative into a flagged stretch, auto-lock it, and re-score.
+    from longrun.agent.edits import choose, load_plan
+    from longrun.tools.base import ToolSettings
 
-    The same sequence `longrun edit choose` runs, through the same functions and in the
-    same order - `splice`, `lock_range`, `rescore_plan` - because scope 3.9's rule is not
-    that the UI calls *a* tool but that it calls the *same* one. A second orchestration
-    here would drift from the first, and the first thing to drift would be the hour the
-    edit is scored at, which is why `edits.scored_at` now owns that.
-
-    The lock is the runner's own (ADR 0019: they chose it), so `unlock --mine` can take it
-    back and the loop's next round will not reopen it.
-
-    **Nothing here samples elevation for the new stretch.** `splice` keeps the heights of
-    the ground it did not touch and leaves the replacement's `None`, and `rescore_plan`
-    reads the profile off the edited line - so the gap is real and `samples_missing`
-    reports it. A UI that drew it as zero would undo that in one step, which is why the
-    timeline draws it as a break.
-    """
-    from longrun.core.geo.gpx import normalize
-    from longrun.core.models.geometry import Route
-    from longrun.core.models.plan import Plan
-    from longrun.core.plan.edits import lock_range, splice
-
-    plan = Plan.model_validate_json(path.read_text(encoding="utf-8"))
-    replacement = Route(
-        id="alternative",
-        points=normalize([(point.lat, point.lon, None) for point in points]),
-        source="edited",
-    )
-    line = splice(plan.route, start_m, end_m, replacement)
-    locked = lock_range(
-        plan.request.locked, start_m, end_m, reason="chose an alternative", source="user"
-    )
-    stored = _with_request(plan, locked=locked)
-    report(
-        f"spliced {start_m:.0f}-{end_m:.0f} m: {plan.route.length_m / 1000:.2f} -> "
-        f"{line.length_m / 1000:.2f} km, and locked it"
-    )
-
-    return _rescore_into(path, plan_id, stored, line, only, report)
+    _still_on(line, load_plan(path))
+    settings = ToolSettings.from_env()
+    return _receipt(plan_id, choose(path, start_m, end_m, points, settings, report, only=only))
 
 
 def _has_endpoints(path: Path) -> bool:
     """Whether a stored plan's request names a start and an end - read off the event loop."""
     from longrun.core.models.plan import Plan
 
-    request = Plan.model_validate_json(path.read_text(encoding="utf-8")).request
+    request = Plan.model_validate_json(read_whole(path)).request
     return request.start is not None and request.end is not None
 
 
 def _reroute(path: Path, plan_id: str, only: set[str] | None, report: Any) -> Any:
-    """Redraw a stored plan through its request as it now stands, and re-score it.
-
-    The same sequence `longrun edit reroute` runs - `carrier`, `resolve`, `CachedRouter`,
-    `redraw` - and then the same re-score `choose` ends in, for scope 3.9's reason: the UI
-    calls the same tool, not a second copy of it. **The plan's own vector, not today's**:
-    `carrier` rebuilds the costing model from `manifest.drawn_with`, so a plan drawn with the
-    runner's fit is redrawn with that fit even if a different one has been saved since
-    (ADR 0051). The avoid areas are the request's, which is the half a drawn polygon changed.
-
-    The cache key carries the plan's own `graph_identity`, as the CLI's does, so a redraw
-    against a router rebuilt since is a miss rather than a stale hit.
-    """
-    from longrun.core.data.cache import SqliteCache, cache_path_from_env
-    from longrun.core.models.context import Budget
-    from longrun.core.models.plan import Plan
-    from longrun.core.plan.edits import carrier, redraw
-    from longrun.core.routing.cached import CachedRouter
-    from longrun.core.routing.custom_model import drawn_with
-    from longrun.core.routing.graphhopper import GraphHopperRouter
-    from longrun.regions.routers import resolve
-    from longrun.runtime import PLAN_LATENCY_BUDGET_S
+    from longrun.agent.edits import reroute
     from longrun.tools.base import ToolSettings
 
-    stored = Plan.model_validate_json(path.read_text(encoding="utf-8"))
-    request = stored.request
-    if request.start is None or request.end is None:  # pragma: no cover - the handler refuses
-        raise ValueError("this plan's request has no start and end to route between")
-    waypoints = [request.start, *request.via, request.end]
-    pad = carrier(stored)
-    if stored.manifest.drawn_with is None:
-        report("this plan records no vector (repair mode, or stored before M24): neutral")
-        stored = stored.model_copy(
-            update={"manifest": stored.manifest.model_copy(update={"drawn_with": drawn_with(None)})}
-        )
-    else:
-        report(f"drawing with the plan's own vector: {stored.manifest.drawn_with.text}")
-
-    settings = ToolSettings.from_env()
-    with SqliteCache(
-        settings.cache_path or cache_path_from_env(), offline=settings.offline
-    ) as cache:
-        chosen = resolve(waypoints, explicit=settings.router_url)
-        router = CachedRouter(
-            GraphHopperRouter(chosen.url),
-            cache,
-            Budget(latency_budget_s=PLAN_LATENCY_BUDGET_S),
-            graph=stored.manifest.snapshot.graph_identity,
-        )
-        report(f"routing {len(waypoints)} point(s) through {chosen.note}")
-        line = redraw(pad, router)
-    report(f"redrew {stored.route.length_m / 1000:.2f} -> {line.length_m / 1000:.2f} km")
-    return _rescore_into(path, plan_id, stored, line, only, report)
+    return _receipt(plan_id, reroute(path, ToolSettings.from_env(), report, only=only))
 
 
-def _rescore_into(
-    path: Path, plan_id: str, stored: Any, line: Any, only: set[str] | None, report: Any
-) -> Any:
-    """Score an edited line against the stored plan, write it, and say what the carry cost.
-
-    Shared by `choose` and `reroute` because they differ only in where the new line came
-    from - the split `cli/edit.py`'s `_rescore` makes for the same two commands.
-    """
-    from longrun.core.plan.edits import scored_at
-    from longrun.core.plan.refresh import rescore_plan
-    from longrun.core.plan.scratchpad import Scratchpad
-    from longrun.core.scorers.registry import closure
-    from longrun.runtime import open_context
+def _repair(path: Path, plan_id: str, edit: RepairEdit, report: Any) -> Any:
+    from longrun.agent.edits import repair
     from longrun.tools.base import ToolSettings
 
-    wanted = closure(only) if only is not None else None
-    if only is not None and wanted is not None and (added := sorted(set(wanted) - only)):
-        # Reported rather than widened quietly, which is the rule `run_scorers` keeps by
-        # refusing an unclosed set: a caller who asked for one scorer and got four should
-        # be told which three read the first one's output.
-        report(f"also re-scoring {', '.join(added)}, which a requested scorer reads")
-
-    settings = ToolSettings.from_env()
-    start_at = scored_at(stored)
-    report("re-scoring the edited line")
-    with open_context(
-        route=line,
-        root=settings.root,
-        snapshot=stored.manifest.snapshot,
-        start_at=start_at,
-        profile=stored.profile,
-        offline=settings.offline,
-        cache_path=settings.cache_path,
-        utc_offset=stored.request.utc_offset_hours,
-        start_window=stored.request.start_window,
-    ) as ctx:
-        rescored = rescore_plan(
-            stored, ctx, start_at=start_at, route=line, only=set(wanted) if wanted else None
-        )
-    for note in rescored.delta.lines():
-        report(note)
-    path.write_text(rescored.plan.model_dump_json(indent=2), encoding="utf-8")
-    return Scratchpad(
-        plan_id=plan_id,
-        request=rescored.plan.request,
-        route=rescored.plan.route,
-        status="complete",
+    return _receipt(
+        plan_id,
+        repair(
+            path,
+            ToolSettings.from_env(),
+            report,
+            minutes=edit.minutes,
+            neutral=edit.neutral,
+        ),
     )
 
 
@@ -1036,6 +1021,8 @@ def _finish(outcome: Any, plans: Path, report: Any) -> Any:
     The scratchpad is the return value because `jobs/` stores scratchpads, and a loop that
     failed has no plan to write - returning `None` there would make the runner's type a lie.
     """
+    from longrun.core.plan.versions import store_plan
+
     pad = outcome.scratchpad
     if outcome.plan is not None:
         # **Named by the plan, not by the job**, and that is a fix rather than a preference.
@@ -1051,10 +1038,7 @@ def _finish(outcome: Any, plans: Path, report: Any) -> Any:
         # `Plan.id` is `pad.plan_id` (`loop._finish` passes it), so this is stable across
         # every edit of the plan, which is what the old name was meant to be.
         directory = plans / outcome.plan.id
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / "plan.json").write_text(
-            outcome.plan.model_dump_json(indent=2), encoding="utf-8"
-        )
+        store_plan(outcome.plan, directory / "plan.json")
         report(f"wrote {directory / 'plan.json'}", "complete")
     return pad
 
@@ -1084,7 +1068,7 @@ def _sheet_html(path: Path) -> str:
     from longrun.core.export.sheet_html import render_html
     from longrun.core.models.plan import Plan
 
-    return render_html(Plan.model_validate_json(path.read_text(encoding="utf-8")))
+    return render_html(Plan.model_validate_json(read_whole(path)))
 
 
 def _measured_view(path: Path, goldens: Path) -> dict[str, Any]:
@@ -1094,7 +1078,7 @@ def _measured_view(path: Path, goldens: Path) -> dict[str, Any]:
     from longrun.core.models.plan import Plan
     from longrun.goldens import golden_names
 
-    plan_json = path.read_text(encoding="utf-8")
+    plan_json = read_whole(path)
     measured = measured_from_plan(Plan.model_validate_json(plan_json))
     return {
         "metrics": [
@@ -1127,7 +1111,7 @@ def _record_verdict(path: Path, submission: VerdictSubmission, labeler: str) -> 
 
     verdict = record_verdict(
         Ledger(labels_dir_from_env()),
-        path.read_text(encoding="utf-8"),
+        read_whole(path),
         golden=submission.golden,
         would_run=submission.would_run,
         reason=submission.reason,
@@ -1211,7 +1195,7 @@ def _version() -> str:
 def _read_json(path: Path) -> Any:
     import json
 
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(read_whole(path))
 
 
 #: Characters a plan id may not contain. `\\` and `/` are separators; `:` is the one
@@ -1316,27 +1300,9 @@ def _length_of(plan: dict[str, Any]) -> float | None:
 
 
 def _regions() -> list[dict[str, Any]]:
-    specs = Path("deploy/regions")
-    out: list[dict[str, Any]] = []
-    if not specs.is_dir():
-        return out
-    for spec in sorted(specs.glob("*.yaml")):
-        manifest = spec.with_suffix(".build.json")
-        entry: dict[str, Any] = {"name": spec.stem, "built": manifest.is_file()}
-        if manifest.is_file():
-            try:
-                data = _read_json(manifest)
-            except (OSError, ValueError):
-                data = {}
-            entry["steps"] = {
-                # `complete` is a property on `StepRecord` and the manifest stores
-                # `status`, so reading `complete` reported every step of every built
-                # region as not done. Found by looking at the panel after a real build.
-                name: bool(step.get("complete", step.get("status") == "done"))
-                for name, step in (data.get("steps") or {}).items()
-            }
-        out.append(entry)
-    return out
+    from longrun.regions.status import region_statuses_now
+
+    return [status.model_dump(mode="json") for status in region_statuses_now()]
 
 
 __all__ = ["DEFAULT_PLANS_DIR", "JobView", "PlanSubmission", "create_app"]

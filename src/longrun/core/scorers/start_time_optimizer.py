@@ -5,16 +5,21 @@ the question a runner actually asks the night before — *when should I set off*
 the only place in the plan where the answer is a table rather than a number.
 
 Scope §7.7: *"sweep start times across the window; re-run time-dependent scorers; return a
-table of heat, sun, daylight, service-hours, and transit outcomes"*. All five are here, and
-each is read from the source the scorer that owns it reads:
+table of heat, sun, daylight, service-hours, and transit outcomes"*. All five are here, with what
+is shut or under the tide on arrival, and each is read from the source the scorer that owns it
+reads:
 
 | column | from | owned by |
 |---|---|---|
-| peak WBGT | forecast temperature and humidity | `heat` |
+| peak WBGT | forecast, and the sun left by the horizons | `heat` |
 | sunlit fraction, mean irradiance | the corridor horizons and solar geometry | `sun_exposure` |
 | minutes in darkness | solar elevation against civil twilight | `lighting` |
-| water points open on arrival | `opening_hours` at the shifted ETA | `resupply_schedule` |
-| finish served by transit | the stop's service span for that day | `transit` |
+| water, food and toilets not shut | `opening_hours` at the shifted ETA | `resupply_schedule` |
+| finish served by transit | what leaves the stops in reach of it then | `transit` |
+| gates, parks, tides and closures met | those scorers' own flags | `access_hours`, `closures` |
+
+The last is there only where some start in the table meets one (ADR 0152): each candidate's own
+arrivals are put to both scorers, on records already read.
 
 **The sweep is nearly free, and that is a design property rather than luck.** ADR 0003
 chose a full horizon *profile* over a single ray partly because the profile is reusable
@@ -28,7 +33,7 @@ of the requested start when it did not** (M11.6, ADR 0033). A scorer receives
 `(route, segments, ctx, etas)` and never the `PlanRequest`, so §6.1's `start_window`
 reaches it on `ScorerContext` — the same route `utc_offset_hours` takes, and for the same
 reason: it is a fact about the request that one scorer needs, and widening the scorer
-contract would hand all twenty-one of them the request so that one could read one field.
+contract would hand every one of them the request so that one could read one field.
 
 The two cases are different questions and are kept apart. With no window the sweep asks
 *"would earlier be better, and by how much"* around the hour the runner named. With one it
@@ -36,8 +41,8 @@ asks *"when, within the hours I can actually leave"*, and the answer must not re
 them — a recommendation to start at 05:30 is worth nothing to somebody who said they cannot
 leave before seven.
 
-Nothing here flags. The optimizer measures alternatives; choosing among them is
-arbitration's business and, ultimately, the runner's.
+Nothing here flags. The optimizer measures alternatives; `core/plan/start_time.py` chooses
+among them when the runner gave a window (ADR 0069), and nobody does when they named an hour.
 """
 
 from __future__ import annotations
@@ -49,20 +54,45 @@ import numpy as np
 
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.data.forecast import route_forecast
+from longrun.core.data.timetable import HORIZON_MIN
 from longrun.core.geo.raycast import is_sunlit
 from longrun.core.geo.segments import corridor
-from longrun.core.geo.solar import CIVIL_TWILIGHT_DEG, clear_sky, solar_positions, utc_offset_for
+from longrun.core.geo.solar import (
+    CIVIL_TWILIGHT_DEG,
+    HIGH_SUN_DEG,
+    ClearSky,
+    SolarPosition,
+    clear_sky,
+    clock_shows,
+    solar_positions,
+    utc_offset_for,
+)
 from longrun.core.geo.svf import corridor_horizons
 from longrun.core.models.coverage import CoverageEntry
 from longrun.core.models.geometry import Route, Segment
 from longrun.core.models.measurement import ScorerResult, SegmentMeasurement
 from longrun.core.models.request import TimeWindow
-from longrun.core.scorers._common import ROUTE_SUMMARY_ID
-from longrun.core.scorers._hours import is_open, sun_at
+from longrun.core.scorers._common import ROUTE_SUMMARY_ID, eta_at
+from longrun.core.scorers._hours import sun_at
+from longrun.core.scorers._on_arrival import (
+    Met,
+    clear_starts,
+    just_open,
+    on_arrival,
+    place_of,
+)
 from longrun.core.scorers.base import record_coverage, unavailable
-from longrun.core.scorers.heat import wbgt_c
-from longrun.core.scorers.services import DEFAULT_BUFFER_M, all_kinds, category_of
-from longrun.core.scorers.transit import STOPS_LAYER, in_service
+from longrun.core.scorers.heat import WEATHER, segment_altitude, segment_means, segment_wbgt
+from longrun.core.scorers.resupply_schedule import dry_past_limit_min
+from longrun.core.scorers.services import find_services, open_when
+from longrun.core.scorers.sun import irradiance
+from longrun.core.scorers.transit import (
+    SEARCH_BUFFER_M,
+    STOPS_LAYER,
+    WALK_REACH_M,
+    StopsInReach,
+    walk_to,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import ScorerContext
@@ -81,6 +111,9 @@ STEP_MINUTES = 30.0
 #: not one: these rows describe the whole route at an hour, not a piece of it at any hour.
 CANDIDATE_PREFIX = "start@"
 
+#: And for what the scored start finds shut, with the nearest starts that find it open.
+SHUT_PREFIX = "shut@"
+
 #: Seconds of sun below `CIVIL_TWILIGHT_DEG` that count as running in the dark.
 DARK_ELEVATION_RAD = np.radians(CIVIL_TWILIGHT_DEG)
 
@@ -93,8 +126,9 @@ def candidate_starts(
 ) -> list[datetime]:
     """Start times to evaluate: the request's window if it gave one, else a span either side.
 
-    Kept on the same calendar day: a forecast is fetched per day, and a candidate that
-    crossed midnight would silently compare one day's weather against another's.
+    A span nobody asked for is kept on the same calendar day. A window is swept as it was
+    given, past midnight when it runs past midnight: every hour asked about has its own day's
+    forecast fetched (`route_forecast`'s `also`).
 
     A supplied window is swept from `earliest` to `latest` inclusive, at the same half-hour
     resolution — the resolution argument is about what makes an answer actionable and does
@@ -122,10 +156,12 @@ def candidate_starts(
 
 
 def _across(start: datetime, window: TimeWindow, step_minutes: float) -> list[datetime]:
-    """Every step from `window.earliest` to `window.latest`, on `start`'s own day."""
-    day = start.date()
-    first = datetime.combine(day, window.earliest)
-    last = datetime.combine(day, window.latest)
+    """Every step from `window.earliest` to `window.latest`, on the day `start` belongs to.
+
+    That is the day before for a start after midnight in a window that opens in the evening:
+    once the planner has settled on 00:30, the next sweep must be of the same night.
+    """
+    first, last = window.on(window.day_of(start))
     out: list[datetime] = []
     candidate = first
     while candidate < last:
@@ -156,7 +192,10 @@ def start_time_optimizer(
         return unavailable(name, "no ETA vector: a start-time sweep needs a pacing model")
 
     horizons = corridor_horizons(route, ctx)
-    if not horizons.coverage.answered:
+    # Without a surface model the sun column is empty and the other four are not: heat,
+    # darkness, opening hours and the last train do not depend on a skyline. Returning no
+    # table at all left a runner with a window and no DEM the hour at the start of it.
+    if not horizons.coverage.answered and ctx.start_window is None:
         return unavailable(
             name, f"no surface model: {horizons.coverage.describe()}", kind="surface_model"
         )
@@ -164,14 +203,56 @@ def start_time_optimizer(
     lat, lon = route.points[0].lat, route.points[0].lon
     offset, how = utc_offset_for(lat, lon, etas[0], ctx.utc_offset_hours)
     day = etas[0].date()
-    forecast = route_forecast(route, ctx, day)
+    asked = candidate_starts(etas[0], window=ctx.start_window)
+    # An hour the clocks jump over is nobody's start, unless it is all there was to choose from.
+    shown = [clock_shows(start, lat, lon) for start in asked]
+    starts = [start for start, seen in zip(asked, shown, strict=True) if start == seen] or shown
+    # Every hour the sweep will ask about, or the evening candidates have no weather.
+    latest = max(starts) + (etas[-1] - etas[0])
+    forecast = route_forecast(route, ctx, day, etas=etas, also=[min(starts), latest])
     water = _water_points(route, ctx)
-    stops = _stops(route, ctx)
+    finishes = [_shift(etas, start)[-1] for start in starts]
+    stops = _finish_stops(route, ctx, min(finishes), max(finishes))
 
     result = ScorerResult(name=name)
     rows: list[dict[str, Any]] = []
-    for start in candidate_starts(etas[0], window=ctx.start_window):
-        rows.append(_evaluate(route, _shift(etas, start), horizons, offset, forecast, water, stops))
+    altitude = segment_altitude(route, segments)
+    unread: str | None = None
+    dry: list[float] = []
+    for start in starts:
+        shifted = _shift(etas, start)
+        row, wbgt = _evaluate(route, segments, altitude, shifted, horizons, offset, forecast, water)
+        served, unread = _finish_served(stops, shifted[-1])
+        row["finish_served"] = served
+        if not horizons.coverage.answered:
+            # An open sky is what the heat is worked out under with no surface to go on, and
+            # not a thing to claim about the shade.
+            row["sunlit_fraction"] = None
+        if ctx.start_window is not None:
+            # Which side of the runner's sun pivot this hour falls on. Only with a window,
+            # because only then is an hour chosen - and `_summary_values` gives the reason a
+            # key may not be added to every plan.
+            row["mean_temp_c"] = _mean_temp(route, shifted, forecast)
+            if row["peak_wbgt_c"] is None:
+                # Where the sun is stands in for a forecast nobody has made yet (ADR 0115).
+                row["high_sun_minutes"] = _high_sun_minutes(shifted, lat, lon, offset)
+                row["noon_sun_deg"] = _noon_sun_deg(shifted[0], lat, lon, offset)
+            dry.append(_dry_past_limit_min(route, segments, ctx, shifted, wbgt))
+        rows.append(row)
+    if any(dry):
+        for row, over in zip(rows, dry, strict=True):
+            row["dry_past_limit_min"] = over
+
+    found_shut: list[SegmentMeasurement] = []
+    unjudged: str | None = None
+    try:
+        judged = {at: on_arrival(route, segments, ctx, _shift(etas, at)) for at in starts}
+        if any(met.shut for met in judged.values()):
+            for start, row in zip(starts, rows, strict=True):
+                row |= _met(judged[start])
+            found_shut = _ways_in(route, segments, ctx, etas, judged)
+    except Exception as exc:  # noqa: BLE001 - its own scorer says so too, and the table stands
+        unjudged = f"{type(exc).__name__}: {exc}"
 
     # One measurement per candidate rather than a table nested inside one. `values` holds
     # scalars by design - that is what keeps the plan sheet renderable and the golden
@@ -186,6 +267,8 @@ def start_time_optimizer(
                 confidence=1.0,
             )
         )
+
+    result.measurements += found_shut
 
     best = _best(rows)
     result.measurements.append(
@@ -205,7 +288,7 @@ def start_time_optimizer(
                 source="forecast",
                 kind="start_time_heat",
                 checked=False,
-                reason="no forecast: the sweep compares sun and daylight only",
+                reason="no forecast: the sweep compares the sun, the dark and what is open",
             )
         )
     if water is None:
@@ -217,13 +300,23 @@ def start_time_optimizer(
                 reason="no amenities layer: opening hours not compared across start times",
             )
         )
-    if stops is None:
+    if unjudged is not None:
+        result.coverage.append(
+            CoverageEntry(
+                source="access_hours",
+                kind="start_time_access",
+                checked=False,
+                reason=f"gates, tides and closures not compared across start times: {unjudged}",
+            )
+        )
+    if all(row["finish_served"] is None for row in rows):
+        why = "no transit stops layer" if stops is None else unread
         result.coverage.append(
             CoverageEntry(
                 source=STOPS_LAYER,
                 kind="start_time_transit",
                 checked=False,
-                reason="no transit stops layer: the finish is not compared across start times",
+                reason=f"{why}: the finish is not compared across start times",
             )
         )
     result.coverage.append(
@@ -278,14 +371,16 @@ def _summary_values(
 
 def _evaluate(
     route: Route,
+    segments: list[Segment],
+    altitude: np.ndarray,
     etas: list[datetime],
     horizons: Any,
     offset: float,
     forecast: Any,
-    water: list[tuple[float, str | None]] | None,
-    stops: list[dict[str, Any]] | None,
-) -> dict[str, Any]:
-    """One row of the table. Everything here is a lookup against work already done."""
+    water: list[tuple[float, dict[str, Any]]] | None,
+) -> tuple[dict[str, Any], np.ndarray | None]:
+    """One row of the table, and the heat it is the peak of. Everything here is a lookup against
+    work already done."""
     lat, lon = route.points[0].lat, route.points[0].lon
     position = solar_positions(etas, lat, lon, offset)
     sky = clear_sky(etas, lat, lon, offset)
@@ -295,13 +390,7 @@ def _evaluate(
     minutes = (etas[-1] - etas[0]).total_seconds() / 60.0
     ghi = np.asarray(sky.ghi, dtype=float)
 
-    peak_wbgt: float | None = None
-    for index, when in enumerate(etas):
-        reading = forecast.at_distance(route.points[index].cum_dist_m, when)
-        if reading is None or reading.temp_c is None or reading.relative_humidity_pct is None:
-            continue
-        value = wbgt_c(reading.temp_c, reading.relative_humidity_pct)
-        peak_wbgt = value if peak_wbgt is None else max(peak_wbgt, value)
+    wbgt = _wbgt(route, segments, altitude, etas, horizons, forecast, position, sky, lit)
 
     open_now = None
     if water is not None:
@@ -310,34 +399,139 @@ def _evaluate(
         sun = sun_at(lat, lon, offset)
         open_now = sum(
             1
-            for cum_m, hours in water
-            if is_open(hours, _eta_at(route, etas, cum_m), sun) is not False
+            for cum_m, tags in water
+            if open_when(tags, eta_at(route, etas, cum_m), sun) is not False
         )
 
-    finish_served = None
-    if stops is not None:
-        finish_served = any(in_service(stop, etas[-1]) is True for stop in stops)
-
-    return {
+    row = {
         "start": etas[0].strftime("%H:%M"),
         "finish": etas[-1].strftime("%H:%M"),
-        "sunlit_fraction": round(float(np.mean(lit)), 3),
+        "sunlit_fraction": round(float(np.mean(lit[~horizons.uncast])), 3),
         "mean_clear_sky_w_m2": round(float(np.mean(ghi)), 1),
         "dark_minutes": round(float(np.mean(dark)) * minutes, 1),
-        "peak_wbgt_c": None if peak_wbgt is None else round(peak_wbgt, 2),
+        "peak_wbgt_c": None if wbgt is None else round(float(wbgt.max()), 2),
         "water_open": open_now,
-        "finish_served": finish_served,
+        "finish_served": None,
     }
+    return row, wbgt
 
 
-def _eta_at(route: Route, etas: list[datetime], cum_m: float) -> datetime:
-    """The ETA at a distance along the route, to the nearest sampled point."""
-    best, arrival = None, etas[0]
-    for index, point in enumerate(route.points):
-        gap = abs(point.cum_dist_m - cum_m)
-        if best is None or gap < best:
-            best, arrival = gap, etas[min(index, len(etas) - 1)]
-    return arrival
+def _dry_past_limit_min(
+    route: Route,
+    segments: list[Segment],
+    ctx: ScorerContext,
+    etas: list[datetime],
+    wbgt: np.ndarray | None,
+) -> float:
+    """How far past the hard limit the run is without open water at these hours, whose heat
+    shortens it (scope 8.3), as `resupply_schedule` has it. Asked only in a window."""
+    heat = ScorerResult(name="heat_stress")
+    if wbgt is not None:
+        heat.measurements += [
+            SegmentMeasurement(segment_id=segment.id, values={"wbgt_c": value})
+            for segment, value in zip(segments, wbgt.tolist(), strict=True)
+        ]
+    return round(dry_past_limit_min(route, segments, ctx, etas, prior=[heat]), 1)
+
+
+def _met(met: Met) -> dict[str, Any]:
+    """What a start finds shut, for its row: in words, and as `choose_start` weighs it."""
+    weighed = {
+        "closed_roads": met.closed_roads,
+        "tidal_severity": met.tidal,
+        "shut_severity": met.severity,
+    }
+    return {"on_arrival": met.said, **{key: value for key, value in weighed.items() if value}}
+
+
+def _ways_in(
+    route: Route,
+    segments: list[Segment],
+    ctx: ScorerContext,
+    etas: list[datetime],
+    judged: dict[datetime, Met],
+) -> list[SegmentMeasurement]:
+    """For each thing the scored start finds shut, the nearest starts that find it open.
+
+    To the minute where its hours say when, and each judged by its own arrivals like any other.
+    Which of them the runner may take is not asked: a scorer is told of no time limit.
+    """
+    now = etas[0]
+    if now not in judged:
+        judged = {**judged, now: on_arrival(route, segments, ctx, etas)}
+    days = {start.date() for start in judged}
+    shut = {place_of(flag): flag for flag in judged[now].shut}
+    for place, flag in shut.items():
+        for start, step in just_open(flag, route, etas):
+            # What is shut until a minute is often still shut in it, so the next one is asked too.
+            for at in (start, start + step):
+                if at.date() not in days:
+                    break
+                if at not in judged:
+                    judged[at] = on_arrival(route, segments, ctx, _shift(etas, at))
+                if not judged[at].of(place):
+                    break
+    out = []
+    for place, flag in shut.items():
+        values: dict[str, Any] = {"on_arrival": Met(shut=(flag,)).said}
+        earlier, later = clear_starts(judged, now, place)
+        for which, found in (("earlier", earlier), ("later", later)):
+            if found is not None:
+                values[which] = found.isoformat(timespec="minutes")
+                values[f"{which}_meets"] = judged[found].said
+        out.append(SegmentMeasurement(segment_id=f"{SHUT_PREFIX}{place}", values=values))
+    return out
+
+
+def _high_sun_minutes(etas: list[datetime], lat: float, lon: float, offset: float) -> float:
+    """Minutes of the run with the sun above `HIGH_SUN_DEG`."""
+    high = solar_positions(etas, lat, lon, offset).elevation > np.radians(HIGH_SUN_DEG)
+    seconds = np.array([(eta - etas[0]).total_seconds() for eta in etas])
+    # Each step of the line counts by its time and not as one point of many.
+    return round(float((np.diff(seconds) * high[1:]).sum()) / 60.0, 1)
+
+
+def _noon_sun_deg(start: datetime, lat: float, lon: float, offset: float) -> float:
+    """How high the sun gets that day, whatever hours are asked about."""
+    midnight = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    day = [midnight + timedelta(minutes=10 * step) for step in range(144)]
+    return round(float(np.degrees(solar_positions(day, lat, lon, offset).elevation.max())), 1)
+
+
+def _mean_temp(route: Route, etas: list[datetime], forecast: Any) -> float | None:
+    temps = forecast.along("temp_c", [p.cum_dist_m for p in route.points], etas)
+    known = temps[~np.isnan(temps)]
+    return round(float(known.mean()), 1) if known.size else None
+
+
+def _wbgt(
+    route: Route,
+    segments: list[Segment],
+    altitude: np.ndarray,
+    etas: list[datetime],
+    horizons: Any,
+    forecast: Any,
+    position: SolarPosition,
+    sky: ClearSky,
+    lit: Any,
+) -> np.ndarray | None:
+    """`heat_stress`'s own figures at these hours, one a segment, from horizons already cast."""
+    # `for_segments`' own places and hours, a field at a time.
+    middles = [s.cum_start_m + s.length_m / 2.0 for s in segments]
+    clock = np.asarray(etas, dtype="datetime64[us]")
+    weather = forecast.all_along(WEATHER, middles, clock[[s.start_idx for s in segments]])
+    if np.isnan(weather["temp_c"] + weather["relative_humidity_pct"]).any():
+        return None  # as below, and before the dear part
+    found = forecast.all_along(("cloud_cover_pct",), [p.cum_dist_m for p in route.points], clock)[
+        "cloud_cover_pct"
+    ]
+    cloud = [None if np.isnan(value) else value for value in found.tolist()]
+    direct, diffuse = irradiance(position, sky, horizons.svf, cloud, lit)
+    beam, rest = (segment_means(light, segments) for light in (direct, diffuse))
+    wbgt = segment_wbgt(altitude, segments, weather, beam, rest, position.elevation)["wbgt_c"]
+    # The peak of part of the run is not the run's: an evening start whose last hours are past
+    # the end of the forecast would read as the cool one.
+    return None if not wbgt.size or np.isnan(wbgt).any() else wbgt
 
 
 def _best(rows: list[dict[str, Any]]) -> dict[str, str]:
@@ -350,57 +544,52 @@ def _best(rows: list[dict[str, Any]]) -> dict[str, str]:
     warm = [r for r in rows if r["peak_wbgt_c"] is not None]
     if warm:
         out["coolest"] = min(warm, key=lambda r: r["peak_wbgt_c"])["start"]
-    if rows:
-        out["shadiest"] = min(rows, key=lambda r: r["sunlit_fraction"])["start"]
+    shaded = [r for r in rows if r["sunlit_fraction"] is not None]
+    if shaded:
+        out["shadiest"] = min(shaded, key=lambda r: r["sunlit_fraction"])["start"]
     return out
 
 
-def _water_points(route: Route, ctx: ScorerContext) -> list[tuple[float, str | None]] | None:
-    """Water and food points along the route as (distance, opening hours)."""
-    from longrun.core.scorers._common import RouteFrame
-
+def _water_points(route: Route, ctx: ScorerContext) -> list[tuple[float, dict[str, Any]]] | None:
+    """Water, food and toilets along the route as (distance, what its tags say)."""
     try:
-        frame = ctx.layers.points_in_corridor(
-            corridor(route, buffer_m=DEFAULT_BUFFER_M), all_kinds()
-        )
+        services = find_services(route, ctx)
     except (LayerNotFound, FileNotFoundError):
         return None
-
-    positions = RouteFrame(route)
-    out: list[tuple[float, str | None]] = []
-    for _, row in frame.iterrows():
-        geometry = row.geometry
-        if geometry is None or geometry.is_empty:
-            continue
-        tags = {k: v for k, v in row.items() if k != "geometry"}
-        if category_of(tags) is None:
-            continue
-        cum_m, offset_m = positions.locate(geometry.x, geometry.y)
-        if offset_m > DEFAULT_BUFFER_M:
-            continue
-        hours = tags.get("opening_hours")
-        out.append((cum_m, None if hours is None else str(hours)))
-    return out
+    return [(service.cum_m, service.tags) for service in services]
 
 
-def _stops(route: Route, ctx: ScorerContext) -> list[dict[str, Any]] | None:
-    from longrun.core.scorers.transit import SEARCH_BUFFER_M
-
+def _finish_stops(
+    route: Route, ctx: ScorerContext, first: datetime, last: datetime
+) -> StopsInReach | None:
+    """The stops in reach of the finish, to be asked of every hour from `first` to `last` in one
+    question, or `None` where there is no layer to look in."""
     try:
         frame = ctx.layers.points_in_corridor(
             corridor(route, buffer_m=SEARCH_BUFFER_M), [], layer=STOPS_LAYER
         )
     except (LayerNotFound, FileNotFoundError):
         return None
-    return [
-        {k: v for k, v in row.items() if k != frame.geometry.name} for _, row in frame.iterrows()
-    ]
+    finish = route.points[-1]
+    until = last + walk_to(WALK_REACH_M) + timedelta(minutes=HORIZON_MIN)
+    return StopsInReach(ctx, frame, route, finish.lat, finish.lon, first, until)
+
+
+def _finish_served(stops: StopsInReach | None, at: datetime) -> tuple[bool | None, str | None]:
+    """`transit`'s own answer for a finish at this hour, so the hour chosen for its last train is
+    one the sheet then says has a train (ADR 0113)."""
+    if stops is None:
+        return None, None
+    if not stops.within or (found := stops.leaving_at(at)) is None:
+        return False, None
+    return found.served, found.why
 
 
 score = start_time_optimizer
 
 __all__ = [
     "CANDIDATE_PREFIX",
+    "SHUT_PREFIX",
     "STEP_MINUTES",
     "WINDOW_HOURS",
     "candidate_starts",

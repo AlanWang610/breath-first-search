@@ -21,9 +21,10 @@ import pytest
 from longrun.core.geo.gpx import DEFAULT_MAX_SPACING_M, densify, haversine_m, normalize
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.routing.base import NoRouteError, RouterUnavailable
+from longrun.core.routing.cached import route_args
 from longrun.core.routing.graphhopper import (
+    NO_FERRY,
     _routing_error,
-    _way_ids_per_point,
     path_to_route,
     route_body,
     url_from_env,
@@ -52,9 +53,19 @@ def test_flexible_mode_is_always_on() -> None:
 
 def test_a_custom_model_is_sent_only_when_there_is_one() -> None:
     """An empty `custom_model` key is not the same as no key: GraphHopper validates it."""
-    assert "custom_model" not in route_body([FERRY, DEYOUNG])
+    assert "custom_model" not in route_body([FERRY, DEYOUNG], profile="car")
     model = {"priority": [{"if": "lts >= 3", "multiply_by": "0.2"}]}
-    assert route_body([FERRY, DEYOUNG], custom_model=model)["custom_model"] == model
+    assert route_body([FERRY, DEYOUNG], "car", custom_model=model)["custom_model"] == model
+
+
+def test_no_run_goes_by_boat() -> None:
+    """GraphHopper's foot profile takes a ferry: Long Wharf to East Boston was 1.8 km, half of it
+    by water, and the plan paced the boat as running (ADR 0130). A crew's car may take one."""
+    keep = {"if": "lts >= 3", "multiply_by": "0.2"}
+    for given, before in ((None, []), ({"priority": [keep]}, [keep])):
+        body = route_body([FERRY, DEYOUNG], custom_model=given)
+        assert body["custom_model"]["priority"] == [*before, NO_FERRY]
+    assert "FERRY" not in str(route_body([FERRY, DEYOUNG], profile="car"))
 
 
 def test_avoid_polygons_become_inline_areas_with_a_priority_rule() -> None:
@@ -93,7 +104,7 @@ def test_avoid_polygons_do_not_discard_an_existing_priority_rule() -> None:
         custom_model={"priority": [keep]},
     )["custom_model"]
     assert keep in model["priority"]
-    assert len(model["priority"]) == 2
+    assert len(model["priority"]) == 3, "the rule, the area and no ferry"
 
 
 def test_alternatives_are_asked_for_explicitly() -> None:
@@ -180,23 +191,75 @@ def test_a_routing_error_keeps_the_hint_the_server_gave() -> None:
 # --- way id details ---------------------------------------------------------
 
 
-def test_detail_ranges_are_half_open_at_the_end() -> None:
+def _path(coordinates: list[list[float]], ranges: list[list[Any]] | None = None) -> dict:
+    details = {} if ranges is None else {"osm_way_id": ranges}
+    return {"points": {"coordinates": coordinates}, "details": details}
+
+
+#: 100 m north, a 0.2 m stub the router emits where two edges meet, then 100 m more.
+_NORTH = [[-94.5, 39.0], [-94.5, 39.0009], [-94.5, 39.0009018], [-94.5, 39.0018]]
+
+
+def test_a_drawn_point_is_on_the_way_it_was_drawn_along() -> None:
     """The off-by-one here is invisible: the route still scores, with every way id shifted
-    one point along, and every tag-driven scorer quietly describes the wrong way."""
-    ids = _way_ids_per_point({"details": {"osm_way_id": [[0, 2, 111], [2, 4, 222]]}}, 5)
-    assert ids == [111, 111, 222, 222, None]
+    along, and every tag-driven scorer quietly describes the wrong way.
+
+    The ranges count four points and the route has seven others: the stub's second point is
+    dropped as a duplicate and each 100 m edge gains its middle ones.
+    """
+    points = path_to_route(_path(_NORTH, [[0, 1, 111], [1, 2, 222], [2, 3, 333]]), "r").points
+
+    assert [round(p.cum_dist_m) for p in points] == [0, 33, 67, 100, 133, 167, 200]
+    assert [p.way_id for p in points] == [111, 111, 111, 333, 333, 333, 333]
 
 
-def test_a_detail_range_past_the_end_does_not_overflow() -> None:
-    assert _way_ids_per_point({"details": {"osm_way_id": [[0, 99, 111]]}}, 3) == [111, 111, 111]
+def test_the_finish_is_on_the_way_it_ends() -> None:
+    points = path_to_route(_path(_NORTH, [[0, 99, 111]]), "r").points
+    assert {p.way_id for p in points} == {111}
 
 
-def test_a_null_detail_value_is_not_a_way_id() -> None:
-    assert _way_ids_per_point({"details": {"osm_way_id": [[0, 2, None]]}}, 3) == [None] * 3
+def test_an_edge_with_no_id_says_so_and_leaves_its_neighbours_alone() -> None:
+    points = path_to_route(_path(_NORTH, [[0, 2, None], [2, 3, 333]]), "r").points
+    assert [p.way_id for p in points] == [None, None, None, 333, 333, 333, 333]
 
 
 def test_no_details_is_no_ids_rather_than_an_error() -> None:
-    assert _way_ids_per_point({}, 2) == [None, None]
+    assert {p.way_id for p in path_to_route(_path(_NORTH), "r").points} == {None}
+
+
+def test_a_plan_does_not_store_the_way_of_every_point() -> None:
+    route = path_to_route(_path(_NORTH, [[0, 3, 111]]), "r")
+    assert "way_id" not in route.model_dump_json()
+
+
+def test_a_drawn_line_is_not_matched_again() -> None:
+    """A match is a guess at what the router already said, and it was a different line."""
+    from longrun.core.plan.pipeline import matched_way_ids
+
+    class _Matcher:
+        asked = 0
+
+        def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
+            self.asked += 1
+            return track, [7] * len(track.points)
+
+    matcher = _Matcher()
+    drawn = path_to_route(_path(_NORTH, [[0, 3, 111]]), "r")
+    assert matched_way_ids(drawn, matcher) == (drawn, [111] * len(drawn.points))
+    assert matcher.asked == 0
+
+    recorded_before = path_to_route(_path(_NORTH), "r")
+    assert matched_way_ids(recorded_before, matcher) == (recorded_before, [7] * 7)
+    assert matcher.asked == 1
+
+
+def test_asking_for_way_ids_does_not_rekey_a_recorded_route() -> None:
+    """And asking for any other detail still does (M23)."""
+    waypoints = [FERRY, DEYOUNG]
+    bare = route_args(route_body(waypoints), waypoints, "g")
+    assert route_args(route_body(waypoints, details=("osm_way_id",)), waypoints, "g") == bare
+    keyed = route_args(route_body(waypoints, details=("osm_way_id", "lts")), waypoints, "g")
+    assert keyed["details"] == ["lts"]
 
 
 # --- densify ----------------------------------------------------------------
@@ -239,3 +302,45 @@ def test_densify_is_a_no_op_on_a_route_too_short_to_have_a_gap() -> None:
     assert densify([]) == []
     single = [RoutePoint(lat=37.79, lon=-122.4, cum_dist_m=0.0)]
     assert densify(single) == single
+
+
+def test_a_way_id_stays_on_its_own_ground_when_the_line_is_densified() -> None:
+    """The details index the server's points and the route has more of them. Expanded over
+    the route's points instead, a live 18.5 km Kansas City match put 821 of 863 ids on the
+    wrong point and left the last 124 with none."""
+    from longrun.core.routing.graphhopper import _way_ids_on, path_to_route
+
+    # Three edges: 1 km of way 1, a 0.3 m stub the decoder drops, 1 km of way 2.
+    lats = [39.0, 39.009, 39.0090027, 39.018]
+    path = {
+        "points": {"coordinates": [[-94.6, lat] for lat in lats]},
+        "details": {"osm_way_id": [[0, 1, 1], [1, 2, 9], [2, 3, 2]]},
+    }
+    route = path_to_route(path, "t")
+    ids = _way_ids_on(path, route)
+
+    assert len(route.points) > len(lats)
+    assert len(ids) == len(route.points)
+    for point, way in zip(route.points, ids, strict=True):
+        assert way == (1 if point.lat < 39.0089 else 2), point
+
+
+def test_a_dropped_point_moves_no_boundary() -> None:
+    """Review #11: the dropped points were spread over the line by one scale factor, so where
+    they bunched, the next boundary came up short and its point kept the way before it."""
+    from longrun.core.routing.graphhopper import _way_ids_on, path_to_route
+
+    metre = 1 / 111_195  # of latitude
+    # Twelve points 0.9 m apart at one end, then three blocks, the middle one a crossing.
+    north = [0.0] + [100.0 + 0.9 * i for i in range(12)] + [160.0, 172.0, 260.0]
+    path = {
+        "points": {"coordinates": [[-94.0, 39.0 + y * metre] for y in north]},
+        "details": {"osm_way_id": [[0, 12, 1], [12, 13, 2], [13, 14, 3], [14, 15, 4]]},
+    }
+    route = path_to_route(path, route_id="r")
+    ids = _way_ids_on(path, route)
+
+    assert len(ids) == len(route.points)
+    for (a, b), way in zip(zip(route.points, route.points[1:], strict=False), ids, strict=False):
+        middle = ((a.lat + b.lat) / 2 - 39.0) / metre
+        assert way == (1 if middle < 109.9 else 2 if middle < 160 else 3 if middle < 172 else 4)

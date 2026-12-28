@@ -12,6 +12,7 @@ what a jurisdiction reports when the answer came from somebody else's fetch.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -22,15 +23,18 @@ from longrun.adapters.base import (
     Adapter,
     AdapterContext,
     AdapterResult,
+    Covers,
     valid_jurisdiction_id,
 )
 from longrun.adapters.extraction.seam import ExtractionRequest, NullExtractor
+from longrun.adapters.portals.catalog import CatalogAdapter
 from longrun.adapters.registry import (
     MAX_ADAPTER_FETCHES,
     MAX_JURISDICTIONS,
     AdapterRegistry,
     discover,
     matches,
+    version_of,
 )
 from longrun.core.data.base import FeatureSource
 from longrun.core.data.cache import SqliteCache
@@ -59,6 +63,12 @@ WYANDOTTE = Jurisdiction(
 )
 
 
+#: A feed of every road of whoever it is registered against.
+EVERY_ROAD = Covers(
+    roads="both", said="every road", at="https://example.gov/feed", read_on=date(2026, 12, 25)
+)
+
+
 @dataclass
 class FakeAdapter:
     """An adapter that records how often it was asked."""
@@ -71,6 +81,7 @@ class FakeAdapter:
     result: AdapterResult = field(default_factory=AdapterResult)
     calls: list[Jurisdiction | None] = field(default_factory=list)
     raises: BaseException | None = None
+    covers: Covers | None = EVERY_ROAD
 
     def fetch(self, polygon: Any, day: date, ctx: AdapterContext) -> AdapterResult:
         self.calls.append(ctx.jurisdiction)
@@ -106,6 +117,30 @@ def test_the_registry_is_a_feature_source(registry_factory: Any) -> None:
     assert isinstance(registry_factory(), FeatureSource)
 
 
+# --- versions ----------------------------------------------------------------
+
+
+def test_the_adapters_a_plan_asked_have_a_version_and_the_others_do_not(
+    registry_factory: Any,
+) -> None:
+    """Scope 6.4 pins "adapter versions". The field was printed by the sheet and written by
+    nothing (results/153)."""
+    asked, other = (FakeAdapter(n, (j.id,)) for n, j in (("asked", MISSOURI), ("other", KANSAS)))
+    registry = registry_factory(asked, other)
+    registry.fetch("closures", [KCMO], None, DAY)
+    assert list(registry.versions()) == ["asked"]
+    assert re.fullmatch(r"[0-9a-f]{8}", registry.versions()["asked"])
+
+
+def test_a_row_of_the_catalogue_has_another_version_once_it_is_changed() -> None:
+    rows = [a for a in discover()[0] if isinstance(a, CatalogAdapter)]
+    row = rows[0].entry  # type: ignore[attr-defined]
+    before = version_of(CatalogAdapter(row))
+    assert before.startswith(f"{row.survey.read_on}+") and before == version_of(rows[0])
+    assert version_of(CatalogAdapter(row.model_copy(update={"where": "1=1"}))) != before
+    assert len({version_of(each) for each in rows}) == len(rows)
+
+
 # --- matching ---------------------------------------------------------------
 
 
@@ -139,6 +174,12 @@ def test_matching_never_uses_a_lexical_prefix() -> None:
 
 
 # --- the fan-out, which is the budget story ---------------------------------
+
+
+def test_an_answer_carries_whose_data_it_was(registry_factory: Any) -> None:
+    modot = FakeAdapter(name="wzdx.modot", jurisdictions=("tiger:state:29",), source="wzdx_modot")
+    (answer,) = registry_factory(modot).fetch("closures", [KCMO], None, DAY).answers
+    assert answer.coverage("closures").providers == ("wzdx_modot",)
 
 
 def test_one_statewide_fetch_covers_every_jurisdiction_inside_it(registry_factory: Any) -> None:
@@ -332,6 +373,22 @@ def test_too_many_jurisdictions_are_reported_not_dropped(registry_factory: Any) 
     assert len(overflow) == 5
 
 
+def test_a_place_past_the_cap_is_asked_about_where_somebody_publishes_for_it(
+    registry_factory: Any,
+) -> None:
+    """A 50 km run through Portland passes 130 owners, most of them home owners' associations."""
+    js = [
+        Jurisdiction(id=f"tiger:place:{2900000 + i}", level="place", name=f"P{i}")
+        for i in range(MAX_JURISDICTIONS + 5)
+    ]
+    last = FakeAdapter(name="portal.last", jurisdictions=(js[-1].id,))
+    found = registry_factory(last).fetch("closures", js, None, DAY)
+    by_id = {a.jurisdiction: a for a in found.answers}
+    assert last.calls and set(by_id) == {j.id for j in js}
+    assert by_id[js[-1].id].checked
+    assert sum("no source is known for this one" in (a.reason or "") for a in found.answers) == 4
+
+
 # --- discovery --------------------------------------------------------------
 
 
@@ -480,6 +537,8 @@ def test_every_declared_entry_point_target_imports() -> None:
 class _Key:
     """An `ApiKey`-shaped credential whose value the test decides."""
 
+    env_var = "LONGRUN_X"
+
     def __init__(self, value: str | None) -> None:
         self._value = value
 
@@ -574,7 +633,7 @@ def test_a_missing_key_is_skipped_for_free_and_falls_through(registry_factory: A
     found = registry.fetch("closures", [MISSOURI], None, DAY)
     assert found.answers[0].checked and found.answers[0].tier == 3
     assert found.answers[0].attempts[0].outcome == "skipped"
-    assert registry._fetches == {"closures": 1}, "only the portal's fetch is counted"
+    assert registry._budget.fetches_used == {"closures": 1}, "only the portal's fetch is counted"
 
 
 def test_a_ceiling_ends_a_ladder_and_says_so_in_the_manifest() -> None:
@@ -583,7 +642,7 @@ def test_a_ceiling_ends_a_ladder_and_says_so_in_the_manifest() -> None:
     budget = Budget()
     modot = FakeAdapter(name="wzdx.modot", jurisdictions=("tiger:state:29",))
     registry = AdapterRegistry(SqliteCache(), budget, adapters=[modot])
-    registry._fetches["closures"] = MAX_ADAPTER_FETCHES
+    registry._budget.fetches_used["closures"] = MAX_ADAPTER_FETCHES
     found = registry.fetch("closures", [MISSOURI], None, DAY)
     assert "ceiling" in (found.answers[0].reason or "")
     assert "tier 4" not in (found.answers[0].reason or "")
@@ -625,14 +684,14 @@ def test_the_same_question_twice_is_one_fetch(registry_factory: Any) -> None:
         registry.fetch("closures", [MISSOURI], corridor, DAY)
     assert len(feed.calls) == 1, "a statewide feed does not depend on the corridor"
     assert len(portal.calls) == 2, "a bounding-box source does, and is asked per corridor"
-    assert registry._fetches == {"closures": 3}
+    assert registry._budget.fetches_used == {"closures": 3}
 
 
 def test_one_kind_exhausting_its_ceiling_leaves_another_alone(registry_factory: Any) -> None:
     registry = registry_factory(
         FakeAdapter(name="portal.nps", jurisdictions=("tiger:state:29",), kind="trail_status")
     )
-    registry._fetches["closures"] = MAX_ADAPTER_FETCHES
+    registry._budget.fetches_used["closures"] = MAX_ADAPTER_FETCHES
     found = registry.fetch("trail_status", [MISSOURI], None, DAY)
     assert found.answers[0].checked
 
@@ -646,7 +705,7 @@ def test_the_null_extractor_spends_nothing(registry_factory: Any) -> None:
     registry = registry_factory()
     found = registry.fetch("closures", js, None, DAY)
     assert not any("ceiling" in (a.reason or "") for a in found.answers)
-    assert registry._fetches == {}
+    assert registry._budget.fetches_used == {}
 
 
 def test_an_extractor_that_raises_is_a_reason_not_a_crash(registry_factory: Any) -> None:
@@ -680,7 +739,7 @@ def test_a_failed_peer_is_named_on_an_answered_jurisdiction(registry_factory: An
     found = registry_factory(azdot, maricopa).fetch("closures", [phoenix], None, DAY)
     answer = found.answers[0]
     assert answer.checked and answer.tier == 1
-    assert answer.reason == "tier 1 wzdx.maricopa: not in the cassette"
+    assert (answer.reason or "").endswith("tier 1 wzdx.maricopa: not in the cassette")
 
 
 # --- volume hygiene (M17) ---------------------------------------------------
@@ -750,3 +809,101 @@ def test_adapters_for_says_whether_a_claimant_can_be_asked(registry_factory: Any
     infos = {i.name: i for i in registry_factory(keyed, open_feed).adapters_for("closures", KCMO)}
     assert not infos["wzdx.keyed"].key_present
     assert infos["wzdx.open"].key_present
+
+
+def test_each_line_scored_in_one_context_has_its_own_fetches() -> None:
+    """Three alternatives of one stretch shared sixteen fetches, and the last was asked about
+    with what the others had left."""
+    budget = Budget()
+    feeds = [
+        FakeAdapter("a.first", ("tiger:state:29",)),
+        FakeAdapter("b.next", ("tiger:state:20",)),
+    ]
+    registry = AdapterRegistry(SqliteCache(), budget, adapters=feeds, max_fetches=1)
+    assert registry.fetch("closures", [MISSOURI], None, DAY).answers[0].checked
+    assert not registry.fetch("closures", [KANSAS], None, DAY).answers[0].checked
+    budget.restart()
+    assert registry.fetch("closures", [KANSAS], None, DAY).answers[0].checked
+
+
+def test_an_adapter_that_does_not_reach_the_corridor_is_not_asked_or_charged() -> None:
+    """A dozen forests' layers claim `padus:USFS`. Asking the ones that are elsewhere would
+    spend the plan's fetches on sentences about other forests."""
+
+    @dataclass
+    class Elsewhere(FakeAdapter):
+        def reaches(self, polygon: Any) -> bool:
+            return False
+
+    far = [Elsewhere(f"portal.far{n}", ("tiger:state:29",)) for n in range(3)]
+    here = FakeAdapter("wzdx.here", ("tiger:state:29",))
+    registry = AdapterRegistry(SqliteCache(), Budget(), adapters=[*far, here], max_fetches=1)
+    (answer,) = registry.fetch("closures", [MISSOURI], None, DAY).answers
+    assert answer.checked and answer.adapter == "wzdx.here" and answer.reason is None
+    assert not any(a.calls for a in far)
+
+
+def test_what_a_source_says_about_itself_is_on_the_line_the_sheet_prints() -> None:
+    points = FakeAdapter(
+        "state511.points", ("tiger:state:29",), result=AdapterResult(note="only points")
+    )
+    registry = AdapterRegistry(SqliteCache(), Budget(), adapters=[points])
+    (answer,) = registry.fetch("closures", [MISSOURI], None, DAY).answers
+    assert answer.checked and "only points" in str(answer.coverage("closures"))
+
+
+def test_a_tier_four_reading_carries_its_note_to_the_same_line() -> None:
+    class Reader:
+        def wants(self, request: Any) -> bool:
+            return True
+
+        def extract(self, request: Any, ctx: Any) -> AdapterResult:
+            return AdapterResult(note="read with care")
+
+    registry = AdapterRegistry(SqliteCache(), Budget(), adapters=[], extractor=Reader())
+    (answer,) = registry.fetch("closures", [MISSOURI], None, DAY).answers
+    assert answer.checked and "read with care" in (answer.reason or "")
+
+
+# --- an adapter that will not load -----------------------------------------------------------
+
+
+def test_an_adapter_that_will_not_load_is_a_silent_feed_and_check_six_does_not_pass(
+    registry_factory: Any,
+) -> None:
+    """What it covers is written in the module that did not load. Until M34 it was named in a
+    log and nowhere else, and the check passed on the word of the feeds that were left."""
+    from longrun.adapters.registry import LoadFailure
+    from longrun.core.models.measurement import ScorerResult
+    from longrun.core.verify.runner import _unanswered
+
+    state = FakeAdapter(name="wzdx.modot", jurisdictions=("tiger:state:29",))
+    broken = LoadFailure(name="city.kc", reason="ImportError: no module named lxml")
+    trails = LoadFailure(name="parks.kc", reason="ImportError", kind="trail_status")
+
+    def unanswered(*failures: LoadFailure) -> list[str]:
+        found = registry_factory(state, failures=failures).fetch("closures", [MISSOURI], None, DAY)
+        result = ScorerResult(name="closures", coverage=found.coverage("closures"))
+        return _unanswered([result], "closures", "closures")
+
+    assert unanswered() == []
+    assert unanswered(broken) == ["no answer from city.kc"]
+    # One that says it reads something else has nothing to do with closures.
+    assert unanswered(trails) == []
+
+
+def test_a_broken_entry_point_is_a_failure_that_says_what_kind_it_was(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from importlib.metadata import EntryPoint
+
+    from longrun.adapters import registry as module
+
+    group = module.ENTRY_POINT_GROUP
+    broken = EntryPoint("city.kc", "longrun.adapters.no_such_module:CLOSURES", group)
+    monkeypatch.setattr("importlib.metadata.entry_points", lambda **_: [broken])
+
+    adapters, failures = module.discover()
+
+    assert not adapters
+    assert [(f.name, f.kind) for f in failures] == [("city.kc", "closures")]

@@ -11,17 +11,37 @@ polygon: phoenix.geojson
 
 # Clipped from Geofabrik arizona-latest by clip_pbf.py: 287 MB in, 114 MB out.
 osm_extract: ../../data/osm/phoenix.osm.pbf
+osm_sources:
+  - https://download.geofabrik.de/north-america/us/arizona-latest.osm.pbf
 
-# 1506 Middle Gila, 1507 Lower Gila, 1503 Verde. The Salt and the Gila run through the
-# metro area and both are dry most of the year, which is exactly the case `hazards` marks
-# as a possible crossing at reduced confidence rather than a ford.
+# From the Watershed Boundary Dataset, every four-digit basin the box meets. The Salt and the
+# Gila run through the metro area and both are dry most of the year, which is exactly the case
+# `hazards` marks as a possible crossing at reduced confidence rather than a ford. Only 1506
+# was named until 2026-12-24, so the Gila and the Agua Fria west of it had no water at all.
 huc4:
-  - "1506"
+  - "1505"  # Middle Gila
+  - "1506"  # Salt
+  - "1507"  # Lower Gila
 
-# None loaded. Valley Metro publishes GTFS and it is not here, so `transit` and `bailouts`
-# report what the loaded feeds say - nothing - rather than what Phoenix has. The coverage
-# manifest is where that distinction has to survive.
-gtfs: {}
+# Valley Metro: buses, light rail and the streetcar, from the City of Phoenix open data
+# portal. Until 2026-12-24 none was loaded and Phoenix reported zero stops.
+gtfs:
+  valley-metro:
+    path: ../../data/gtfs/phoenix/valley-metro.zip
+    url: https://phoenixopendata.com/dataset/3eae9a4a-98b9-40c8-8df7-8c00c1756235/resource/28ccc0a5-49c8-495c-b91f-193de5ce2cb7/download/googletransit.zip
+    licence: ODC-BY
+    licence_url: http://www.opendefinition.org/licenses/odc-by
+    attribution: Schedule data from Valley Metro and the City of Phoenix, ODC-BY
+
+# Left out, from the Mobility Database catalog of 2026-12-25, each file read (ADR 0122). Valley
+# Metro's is the only city network with a running file in the box:
+#   - Gila River Transit (ntd-99436): inactive, ended in December 2024. 19 stops in the box
+#   - the University of Arizona's Cat Tran (mdb-2206): Tucson's, inactive, ended in May 2025
+#   - intercity: Amtrak (mdb-11, 3 stops in the box); Flixbus (mdb-593) and Groome's Arizona Shuttle
+#     (mdb-156), both inactive
+#   - Megabus (mdb-2321), Coach USA (tld-5741), Groome (mdb-319): their boxes in the catalog span the
+#     country and no stop is in this one. Mountain Rides (mdb-2282) and Jefferson Lines (tld-5878)
+#     are the same and give no file
 
 # Endpoint pairs for `verify_lts_routing.py --region phoenix`. Region 2's arterials are wide,
 # fast and gridded at a mile spacing, so the parallel residential street the LTS term wants is

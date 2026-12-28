@@ -1,65 +1,58 @@
-"""Air quality along a route (scope 7.4, 14).
+"""Modelled air quality along a route, hour by hour (scope 7.4, 14).
 
-Scope §7.4 names AirNow (EPA) and PurpleAir. Both need API keys, `.env.example` ships both
-blank, and a scorer that can only ever report "unavailable" is not a scorer. **ADR 0006**
-records the substitution: Open-Meteo's air-quality endpoint needs no key, publishes US AQI
-and PM2.5 on the same grid as its weather forecast, and reaches the same cache through the
-same door.
+Open-Meteo's air-quality endpoint: US AQI and PM2.5 on a grid, keyless, through the same cache
+as the weather (ADR 0006). It publishes a model (CAMS), and a model over a street canyon is not
+a measurement in it. The agencies' own forecast and monitors are `core.data.airnow`; this is
+what is left for a place or an hour they do not speak for, and the only one of the two with a
+number for each hour of a run (ADR 0075).
 
-The deviation is real and is not free. AirNow is the authoritative US source and reports
-what monitors actually measured; Open-Meteo publishes a model (CAMS), and a model over a
-street canyon is not a measurement in it. So the coverage entry says which one answered,
-and `air_quality` reports the model's own resolution rather than implying a roadside
-reading.
-
-Scope §7.4's signature is `air_quality(gpx, date)` — by date, not by ETA, unlike every
-other environment tool. That is the scope's inconsistency with its own §3 "time-aware
-everything" principle, and this module resolves it the other way: the series is hourly and
-is read at the ETA, because a route that finishes at dusk meets a different AQI from one
-that finishes at noon.
+Scope 7.4's signature is `air_quality(gpx, date)` - by date, unlike every other environment
+tool. That is the scope's inconsistency with its own "time-aware everything" principle, and
+this module resolves it the other way: the series is hourly and is read at the ETA, because a
+route that finishes at dusk meets a different AQI from one that finishes at noon.
 
 **Same clock convention as `core.data.forecast`, and for the same reason** (ADR 0045).
 `AirHour.time` is a naive **UTC** instant; an ETA is a naive **local** wall clock; and
-`RouteAirQuality.at_distance` is the one place the two meet. Until ADR 0045 they met without
-converting: `air_args` asks for `timezone=UTC` exactly as `open_meteo_args` does, so a
-17:30 local ETA read the 17:30 UTC row and every plan reported air quality from the wrong
-hour. Weather and air quality resolve their offset through the same
-`forecast.route_offset`, so the two can never be read on two different clocks.
-
-**`air_args` carries the same window gap as `open_meteo_args`, and here it is worse.** One
-local calendar day of UTC hours leaves an evening ETA uncovered at a negative offset — but
-`AirSite.at` takes the *nearest* hour with no horizon, so instead of reporting absence it
-quietly clamps to the last hour in the window. That is left alone here rather than fixed:
-widening the request would change the cache key, and unlike `forecast.open_meteo_root`
-this module has **no archive endpoint**, so a past-dated air-quality cassette re-fetches as
-nothing at all. The clamp is named in `AirSite.at` so the next reader meets it there.
+`RouteAirQuality.at_distance` is the one place the two meet. Both resolve their offset through
+`forecast.route_offset`, so weather and air quality can never be read on two different clocks,
+and both ask for every UTC day the plan touches (`forecast.utc_days`, ADR 0075).
 """
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
-from longrun.core.data.cache import COORD_PRECISION, fetch
+from longrun.core.data.cache import COORD_PRECISION, Ahead, answer, fetch_ahead
 from longrun.core.data.forecast import (
     DEFAULT_SPACING_M,
     MAX_SAMPLE_POINTS,
+    MAX_SILENCES,
+    Failed,
     ForecastSite,
     as_naive_utc,
+    describe_failure,
+    missing,
     route_offset,
-    sample_points,
+    sites_for,
     to_utc,
+    utc_days,
 )
+from longrun.core.data.outage import within
+from longrun.core.data.reach import AIR, ask_for_day
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Sequence
+
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.geometry import Route
 
-OPEN_METEO_AIR_ROOT = "https://air-quality-api.open-meteo.com/v1/air-quality"
+OPEN_METEO_AIR_ROOT = AIR.url
 
 #: Hourly fields, as a tuple so the cache key cannot change because a set iterated
 #: differently.
@@ -70,6 +63,10 @@ HTTP_TIMEOUT_S = 10.0
 #: Air quality varies over kilometres, not metres, and the model grid is coarser than the
 #: weather one. Sampling as densely as the forecast would spend calls for identical answers.
 DEFAULT_AIR_SPACING_M = DEFAULT_SPACING_M * 2
+
+
+#: How far from an hour a reading of it may be used. Past that it is another hour's air.
+MAX_HOUR_GAP = timedelta(hours=1)
 
 
 class AirHour(BaseModel):
@@ -83,6 +80,11 @@ class AirHour(BaseModel):
     us_aqi: float | None = None
     pm2_5: float | None = None
     pm10: float | None = None
+
+    @property
+    def empty(self) -> bool:
+        """Whether the hour is there and nothing was given for it."""
+        return self.us_aqi is None and self.pm2_5 is None and self.pm10 is None
 
 
 class AirSite(BaseModel):
@@ -100,16 +102,14 @@ class AirSite(BaseModel):
         `when` is naive UTC, matching `AirHour.time` — not a plan ETA, which is naive local
         and which `RouteAirQuality.at_distance` converts (ADR 0045).
 
-        **Nearest with no horizon, so an ETA past the end of the window clamps** rather
-        than returning nothing, unlike `forecast.SiteForecast.at`. It is a real difference
-        and it is kept: widening the request is what would remove the need for it, and that
-        is the one change this module cannot make, because it has no archive endpoint and
-        a past-dated cassette cannot be re-fetched.
+        None more than an hour outside the series, as `forecast.SiteForecast.at` returns
+        None outside its own. It used to clamp, and an evening was given noon's air.
         """
         if not self.hours:
             return None
         when = as_naive_utc(when)
-        return min(self.hours, key=lambda h: abs((h.time - when).total_seconds()))
+        nearest = min(self.hours, key=lambda h: abs(h.time - when))
+        return nearest if abs(nearest.time - when) <= MAX_HOUR_GAP else None
 
 
 class RouteAirQuality(BaseModel):
@@ -140,18 +140,24 @@ class RouteAirQuality(BaseModel):
         nearest = min(with_hours, key=lambda s: abs(s.site.cum_dist_m - cum_dist_m))
         return nearest.at(to_utc(when, self.utc_offset_hours))
 
-    def coverage(self) -> list[CoverageEntry]:
+    def coverage(self, readings: Sequence[AirHour | None] = ()) -> list[CoverageEntry]:
+        """What the model gave for the run, whose `readings` are one a segment.
+
+        Past its last hour it answers with the hours and nothing in them, which is no answer.
+        """
         answered = sum(1 for s in self.sites if s.hours)
         if answered:
+            missing = sum(1 for reading in readings if reading is None or reading.empty)
+            said = f"{answered} of {len(self.sites)} sites, modelled (CAMS) rather than measured"
+            if missing:
+                said += f"; nothing for {missing} of {len(readings)} segments' arrival times"
+            nothing = 0 < missing == len(readings)
             return [
                 CoverageEntry(
                     source="open_meteo",
                     kind="air_quality",
-                    checked=True,
-                    reason=(
-                        f"{answered} of {len(self.sites)} sites, modelled (CAMS) rather "
-                        "than measured; AirNow needs a key this install does not have"
-                    ),
+                    checked=not nothing,
+                    reason=self._ended() if nothing else said,
                 )
             ]
         reasons = sorted({s.reason or "unknown" for s in self.sites})
@@ -164,14 +170,18 @@ class RouteAirQuality(BaseModel):
             )
         ]
 
+    def _ended(self) -> str:
+        """Why sites that answered have nothing for any hour of the run."""
+        said = "nothing for the hours of this run"
+        given = [h.time for s in self.sites for h in s.hours if not h.empty]
+        if not given or self.utc_offset_hours is None:
+            return said
+        last = max(given) + timedelta(hours=self.utc_offset_hours)
+        return f"{said}: the last hour the model gave is {last:%Y-%m-%d %H:%M} local"
+
 
 def air_args(lat: float, lon: float, day: date) -> dict[str, Any]:
-    """Cache-key inputs, rounded before hashing like the weather client's.
-
-    **Not widened, and the module docstring says why.** These four values are the whole
-    cache key; changing any of them orphans every committed air-quality cassette, and this
-    module has no archive endpoint to re-record them from.
-    """
+    """Cache-key inputs for one UTC day, rounded before hashing like the weather client's."""
     return {
         "latitude": round(lat, COORD_PRECISION),
         "longitude": round(lon, COORD_PRECISION),
@@ -207,10 +217,34 @@ def _get(args: dict[str, Any]) -> Any:
         OPEN_METEO_AIR_ROOT,
         params={**args, "hourly": ",".join(AIR_FIELDS)},
         headers={"Accept": "application/json"},
-        timeout=HTTP_TIMEOUT_S,
+        timeout=within(HTTP_TIMEOUT_S),
     )
     response.raise_for_status()
     return response.json()
+
+
+def _site_day(site: ForecastSite, ctx: ScorerContext, day: date) -> Ahead:
+    args = air_args(site.lat, site.lon, day)
+    call = partial(ask_for_day, ctx, AIR, day, partial(_get, args), patience=MAX_SILENCES)
+    return Ahead("open_meteo.air_quality", args, day, call)
+
+
+def _site_hours(
+    site: ForecastSite, ctx: ScorerContext, days: Sequence[date], failed: Failed
+) -> AirSite:
+    hours: list[AirHour] = []
+    reason = "no hours returned"
+    for day in days:
+        one = _site_day(site, ctx, day)
+        try:
+            payload = answer(ctx.cache, failed, one.tool, one.args, day, one.call)
+        except BudgetExceeded:
+            raise
+        except Exception as exc:  # one day missing does not take the others with it
+            reason = describe_failure(missing(ctx, AIR, day, exc))
+            continue
+        hours.extend(parse_air(payload or {}))
+    return AirSite(site=site, hours=hours, reason=None if hours else reason)
 
 
 def route_air_quality(
@@ -218,6 +252,7 @@ def route_air_quality(
     ctx: ScorerContext,
     day: date,
     *,
+    etas: Sequence[datetime] = (),
     spacing_m: float = DEFAULT_AIR_SPACING_M,
     max_points: int = MAX_SAMPLE_POINTS,
 ) -> RouteAirQuality:
@@ -227,41 +262,21 @@ def route_air_quality(
     a plan's air quality and its weather are read at the same instant (ADR 0045).
     """
     offset, how = route_offset(route, ctx)
+    days = utc_days(day, offset, *etas)
     results: list[AirSite] = []
     exhausted = False
 
-    for site in sample_points(route, spacing_m=spacing_m, max_points=max_points):
-        if exhausted:
-            results.append(AirSite(site=site, reason="external API budget exhausted"))
-            continue
-
-        args = air_args(site.lat, site.lon, day)
-
-        def producer(args: dict[str, Any] = args) -> Any:
-            ctx.budget.spend_api_call()
-            return _get(args)
-
-        try:
-            payload = fetch(ctx.cache, "open_meteo.air_quality", args, day, producer)
-        except BudgetExceeded:
-            exhausted = True
-            results.append(AirSite(site=site, reason="external API budget exhausted"))
-            continue
-        except Exception as exc:
-            from longrun.core.data.cache import CacheMiss
-
-            reason = (
-                "not in the cassette"
-                if isinstance(exc, CacheMiss)
-                else f"{type(exc).__name__}: {exc}"
-            )
-            results.append(AirSite(site=site, reason=reason))
-            continue
-
-        hours = parse_air(payload or {})
-        results.append(
-            AirSite(site=site, hours=hours, reason=None if hours else "no hours returned")
-        )
+    sites = sites_for(route, ctx, "air", spacing_m=spacing_m, max_points=max_points)
+    ahead = [_site_day(site, ctx, day) for site in sites for day in days]
+    failed = fetch_ahead(ctx.cache, ahead)
+    for site in sites:
+        if not exhausted:
+            try:
+                results.append(_site_hours(site, ctx, days, failed))
+                continue
+            except BudgetExceeded:
+                exhausted = True
+        results.append(AirSite(site=site, reason="external API budget exhausted"))
 
     return RouteAirQuality(sites=results, utc_offset_hours=offset, utc_offset_source=how)
 

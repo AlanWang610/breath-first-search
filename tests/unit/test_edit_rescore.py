@@ -227,7 +227,7 @@ def test_what_the_edit_took_away_is_reported_rather_than_dropped_quietly(
     assert alpha.regrounded is not None
     assert alpha.regrounded.measurements_dropped > 0
     assert alpha.regrounded.measurements_kept == len(alpha.measurements)
-    assert "no longer on the route" in alpha.regrounded.describe()
+    assert "dropped where the line moved or is cut elsewhere" in alpha.regrounded.describe()
 
 
 def test_a_rescored_scorer_is_measured_on_the_new_line_not_carried(
@@ -315,7 +315,8 @@ def test_an_edit_re_runs_everything_unless_told_otherwise(tmp_path: Path) -> Non
     out = rescore_plan(stored, _ctx(tmp_path), start_at=MADE_AT, route=_edited(stored.route))
 
     assert out.delta.carried == (), "an edit with no `only` carries nothing"
-    assert set(out.delta.rescored) == set(registry.SCORERS)
+    # Asked, every one of them; the ones nothing answered kept what they had (ADR 0092).
+    assert set(out.delta.rescored) | {name for name, _ in out.delta.kept} == set(registry.SCORERS)
 
 
 def test_a_partial_rescore_across_an_edit_reports_what_the_carry_cost(tmp_path: Path) -> None:
@@ -348,3 +349,23 @@ def test_an_edited_plan_keeps_the_elevations_of_the_ground_it_did_not_touch(
     assert heights[0] == 100.0, "the head keeps the profile it had"
     assert heights[-1] is not None, "and so does the tail"
     assert any(height is None for height in heights), "the spliced stretch does not pretend"
+
+
+def test_new_ground_is_read_from_the_terrain_model_and_old_ground_is_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A re-route has no old heights at all, so without this its profile was empty while the
+    DEM it was planned with sat beside it."""
+    monkeypatch.setattr(
+        "longrun.core.plan.refresh.sample_elevation",
+        lambda route, rasters: [500.0] * len(route.points),
+    )
+    stored = _stored_plan(tmp_path)
+    edited = _edited(stored.route)
+
+    out = rescore_plan(stored, _ctx(tmp_path), start_at=MADE_AT, route=edited, only={"lighting"})
+
+    heights = [point.ele_m for point in out.plan.route.points]
+    given = [point.ele_m for point in edited.points]
+    assert None in given
+    assert heights == [500.0 if height is None else height for height in given]

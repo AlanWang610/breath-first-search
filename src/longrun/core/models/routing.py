@@ -49,6 +49,22 @@ class RoutingPolicy(BaseModel):
     #: silently.
     notes: list[str] = Field(default_factory=list)
 
+    #: What staying off the named places cost, when it was more than the runner accepts for a
+    #: detour. Known only when the opening line is drawn, and said on the plan.
+    avoiding_cost: str | None = None
+
+    #: Which of the streets to stay off had to be opened for there to be a line at all, and
+    #: how far. Said on the plan, like the cost.
+    opened: str | None = None
+
+    #: Names that nothing here has and were read as the one they can only be (ADR 0117). Said on
+    #: the plan for as long as it stays off that street.
+    read_as: list[str] = Field(default_factory=list)
+
+    #: What of the runner's own gave way when the line was drawn again: a point beside a locked
+    #: stretch, a lock an area was laid over (ADR 0118).
+    gave_way: list[str] = Field(default_factory=list)
+
     @property
     def areas(self) -> list[dict[str, Any]] | None:
         """The avoid list in the shape the router protocol takes: `None` when empty."""
@@ -64,7 +80,7 @@ NEUTRAL_POLICY = RoutingPolicy()
 __all__ = ["NEUTRAL_POLICY", "RoutingPolicy"]
 
 
-#: Why a plan holds no cue sheet. Four facts, four sentences, and never collapsed into "no
+#: Why a plan holds no cue sheet. Different facts, different sentences, and never collapsed into "no
 #: cues": a runner told "no turns" about a route with forty of them has been misinformed,
 #: and each cause needs a different thing done about it.
 NO_ROUTER = (
@@ -72,12 +88,17 @@ NO_ROUTER = (
     "from geometry - a bearing detector would invent street names and turn a measurement "
     "into a guess"
 )
-NOT_REQUESTED = "turn instructions were not requested; re-run with --cue-sheet"
+NOT_REQUESTED = "turn instructions were not requested when this plan was made"
 NOT_RETURNED = "the router was asked for turn instructions and returned none"
 REROUTED = (
-    "the loop rerouted after the cues were drawn, so the turns on record describe a line "
-    "this plan no longer holds"
+    "the line was changed after the cues were drawn, and no router was there to read the "
+    "turns of the new one"
 )
+
+
+#: The router's code for getting on a boat, and the word for it.
+FERRY_SIGN = 9
+FERRY = "ferry"
 
 
 class Cue(BaseModel):
@@ -105,6 +126,10 @@ class Cue(BaseModel):
     #: `None` is *unknown*, not *unnamed* - scope 12's rule. An unnamed way and a way whose
     #: name the extract does not carry are different facts.
     street_name: str | None = None
+    #: What an unnamed way is, as somebody standing there would say it: "sidewalk along State
+    #: Line Road". From the map and not the router (`core.plan.unnamed`), and None where the map
+    #: was not read or does not say.
+    way: str | None = None
     lat: float = 0.0
     lon: float = 0.0
     #: Metres from this cue to the next, as the engine measured this instruction's span.
@@ -112,6 +137,38 @@ class Cue(BaseModel):
     #: Scope 7.2's "ambiguity flags", and only what is measurable from the response alone.
     ambiguous: bool = False
     ambiguity: str | None = None
+
+
+#: Two cues closer together than this cannot be separated at running pace.
+#:
+#: Scope 7.2 asks for ambiguity flags; this and an unnamed way are the two that are
+#: measurable from the response alone. Inventing a third from imagery or tags would make
+#: this a scorer rather than a decoder.
+AMBIGUOUS_GAP_M = 25.0
+
+#: A `Cue.way` that says what a way is and still not which one.
+UNNAMED_STREET = "unnamed street"
+
+
+def flag_ambiguity(cues: list[Cue]) -> list[Cue]:
+    """Scope 7.2's ambiguity flags: a way nothing identifies, and two turns too close to
+    separate."""
+    out: list[Cue] = []
+    for index, cue in enumerate(cues):
+        reasons: list[str] = []
+        told = cue.street_name or (cue.way if cue.way != UNNAMED_STREET else None)
+        if told is None and cue.manoeuvre not in ("arrive", "arrive at via point"):
+            reasons.append("the way carries no name")
+        if index + 1 < len(cues):
+            gap = cues[index + 1].cum_dist_m - cue.cum_dist_m
+            if 0 <= gap < AMBIGUOUS_GAP_M:
+                reasons.append(f"{gap:.0f} m to the next turn")
+        out.append(
+            cue.model_copy(
+                update={"ambiguous": bool(reasons), "ambiguity": "; ".join(reasons) or None}
+            )
+        )
+    return out
 
 
 class CueSheet(BaseModel):
@@ -131,6 +188,9 @@ class CueSheet(BaseModel):
     #: the router drew. Reported rather than gated on: the honest thing is to say how far
     #: apart the two readings are, not to invent a threshold and fail above it.
     frame_shift_m: float = 0.0
+    #: Turns the router's match made that this line does not. A match of a long line strays
+    #: down a side street and back a few times, and those are not turns a runner makes.
+    left_out: int = 0
 
     @property
     def turn_count(self) -> int:

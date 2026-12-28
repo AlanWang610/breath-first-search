@@ -33,7 +33,9 @@ from longrun.core.geo.gpx import normalize
 from longrun.core.geo.segments import segment_route
 from longrun.core.models.context import FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
+from longrun.core.models.features import Feature, FeatureSet, JurisdictionAnswer
 from longrun.core.models.geometry import Route, Segment
+from longrun.core.models.jurisdiction import AdapterInfo
 from longrun.core.models.measurement import FlagKind, ScorerResult, Tier
 from longrun.core.models.profile import PreferenceEntry, PreferenceProfile
 from longrun.core.preferences.floors import LTS_HARD
@@ -45,15 +47,18 @@ from longrun.core.scorers import services as services_mod
 from longrun.core.scorers import stop_density as stop_density_mod
 from longrun.core.scorers import surface as surface_mod
 from longrun.core.scorers._common import ROUTE_SUMMARY_ID, UNKNOWN_WAY_CONFIDENCE
+from longrun.core.scorers._hours import is_open
 from longrun.core.scorers.crossings import classify, crossings, grade_separated
 from longrun.core.scorers.hostility import segment_hostility, severity_for_level
 from longrun.core.scorers.legality import legality, violation_of
-from longrun.core.scorers.services import max_gap_m, services_along
+from longrun.core.scorers.services import category_of, find_services, max_gap_m, services_along
 from longrun.core.scorers.stop_density import stop_density, window_density
 from longrun.core.scorers.surface import (
     UNKNOWN_SURFACE_CONFIDENCE,
     has_shoulder,
+    in_roadway,
     on_shoulder,
+    shoulder_unmapped,
     surface_class,
     surface_profile,
 )
@@ -342,8 +347,8 @@ def test_legality_records_the_layer_it_checked(tmp_path: Path) -> None:
 
     result = legality(route, _segments(route, way_ids), ctx)
 
-    assert [e.source for e in result.coverage] == ["ways"]
-    assert result.coverage[0].checked
+    # There is no layer of nodes here, and it says that nobody read the gates (ADR 0150).
+    assert [(e.source, e.checked) for e in result.coverage] == [("ways", True), ("nodes", False)]
 
 
 # --- hostility (scope 7.2, 8.3) ---------------------------------------------
@@ -660,6 +665,39 @@ def test_a_primary_with_no_posted_speed_is_soft_not_hard(
     assert flag.segment_id == segments[9].id
 
 
+def test_a_speed_only_hpms_has_is_quoted_as_its_own_and_makes_nothing_hard(
+    tmp_path: Path,
+) -> None:
+    """ADR 0088: it came to the way by geometry, and a hard flag it could be wrong about is worse
+    than an unknown. A slip road is given the speed of the road beside it, so it quotes none."""
+    route = _route(21)
+    hpms = "hpms_speed_limit_kph"
+    roads = {
+        3: {"highway": "primary", hpms: 88.5},
+        7: {"highway": "primary", "maxspeed": "80", hpms: 40.2},
+        11: {"highway": "motorway_link", hpms: 104.6},
+        15: {"highway": "secondary", hpms: 56.3},
+        19: {"highway": "primary", hpms: 24.1},
+    }
+    extra = [(10 + at, tags, _crossing_way(route, at)) for at, tags in roads.items()]
+    _write_ways(tmp_path, route, [1] * 21, {1: {"highway": "footway"}}, extra=extra)
+    _write_points(tmp_path, [{"kind": "gate"}], [Point(LON, _lat(route, 0))])
+    segments = _segments(route, [1] * 21, max_len_m=250.0)
+
+    flags = crossings(route, segments, _ctx(tmp_path)).flags
+
+    record = "by the state's record (HPMS), no sign in OSM"
+    said = [(f.reason_code, f.kind, f.detail.partition(" km")[2]) for f in flags]
+    unknown = "unsignalized_primary_crossing_unknown_speed"
+    assert said == [
+        (unknown, FlagKind.SOFT, f", 55 mph (88 km/h) {record}"),
+        ("unsignalized_primary_crossing", FlagKind.HARD, ", posted 50 mph (80 km/h)"),
+        (unknown, FlagKind.SOFT, ""),
+        ("unsignalized_secondary_crossing", FlagKind.SOFT, f", 35 mph (56 km/h) {record}"),
+        (unknown, FlagKind.SOFT, f", 15 mph (24 km/h) {record}"),
+    ]
+
+
 def test_the_route_own_ways_are_not_reported_as_crossings(
     crossing_corridor: tuple[Path, Route, list[Segment]],
 ) -> None:
@@ -822,6 +860,15 @@ def test_surface_class_table(tags: dict[str, Any], expected: str | None) -> None
         ({"shoulder:both": "none"}, False),
         ({"shoulder": "both"}, True),
         ({"shoulder:right": "yes"}, True),
+        ({"shoulder:left": "no", "shoulder:right": "yes"}, True),
+        # None on either side is none. None on one says nothing of the other.
+        ({"shoulder:left": "no", "shoulder:right": "no"}, False),
+        ({"shoulder:left": "no"}, None),
+        # Told by the bicycles on it, unless the shoulder's own tag says otherwise.
+        ({"cycleway": "shoulder"}, True),
+        ({"cycleway:right": "shoulder", "shoulder:left": "no"}, True),
+        ({"cycleway:right": "shoulder", "shoulder": "no"}, False),
+        ({"cycleway:right": "lane"}, None),
         ({}, None),
     ],
 )
@@ -830,21 +877,60 @@ def test_has_shoulder_table(tags: dict[str, Any], expected: bool | None) -> None
 
 
 @pytest.mark.parametrize(
-    ("tags", "expected"),
+    ("tags", "shoulder", "roadway"),
     [
-        ({"highway": "secondary", "sidewalk": "no", "shoulder": "no"}, True),
-        ({"highway": "secondary", "sidewalk": "no", "shoulder": "both"}, False),
-        ({"highway": "secondary", "sidewalk": "both", "shoulder": "no"}, False),
+        ({"highway": "secondary", "sidewalk": "no", "shoulder": "no"}, False, True),
+        ({"highway": "secondary", "sidewalk": "no", "shoulder": "both"}, True, False),
+        ({"highway": "secondary", "sidewalk": "no", "shoulder:right": "yes"}, True, False),
+        ({"highway": "secondary", "sidewalk": "no", "cycleway": "shoulder"}, True, False),
+        ({"highway": "secondary", "sidewalk": "both", "shoulder": "no"}, False, False),
+        ({"highway": "secondary", "sidewalk": "both", "shoulder": "both"}, False, False),
         # Untagged either way: unknown, which is most of rural US OSM (scope 12).
-        ({"highway": "secondary", "shoulder": "no"}, None),
-        ({"highway": "secondary", "sidewalk": "no"}, None),
-        ({"highway": "secondary"}, None),
-        # A separated path is not roadway running whatever else is tagged.
-        ({"highway": "footway", "sidewalk": "no", "shoulder": "no"}, False),
+        ({"highway": "secondary", "shoulder": "no"}, None, None),
+        ({"highway": "secondary", "shoulder": "yes"}, None, None),
+        ({"highway": "secondary", "sidewalk": "no"}, None, None),
+        ({"highway": "secondary"}, None, None),
+        # A sidewalk mapped as its own way: which of the two is run is not known.
+        ({"highway": "secondary", "sidewalk": "separate", "shoulder": "yes"}, None, False),
+        (
+            {"highway": "secondary", "sidewalk:left": "no", "sidewalk:right": "separate"}
+            | {"shoulder": "yes"},
+            None,
+            False,
+        ),
+        # A separated path is neither, whatever else is tagged.
+        ({"highway": "footway", "sidewalk": "no", "shoulder": "no"}, False, False),
+        ({"highway": "cycleway", "sidewalk": "no", "shoulder": "yes"}, False, False),
     ],
 )
-def test_on_shoulder_table(tags: dict[str, Any], expected: bool | None) -> None:
-    assert on_shoulder(tags) is expected
+def test_on_shoulder_and_in_roadway_table(
+    tags: dict[str, Any], shoulder: bool | None, roadway: bool | None
+) -> None:
+    assert (on_shoulder(tags), in_roadway(tags)) == (shoulder, roadway)
+
+
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        ({"highway": "tertiary", "sidewalk": "no"}, True),
+        ({"highway": "tertiary", "sidewalk:both": "none"}, True),
+        ({"highway": "tertiary", "sidewalk": "no", "shoulder:left": "no"}, True),
+        # The shoulder is known, either way: a flag says so where it is long enough.
+        ({"highway": "tertiary", "sidewalk": "no", "shoulder": "no"}, False),
+        ({"highway": "tertiary", "sidewalk": "no", "shoulder": "yes"}, False),
+        ({"highway": "tertiary", "sidewalk": "no", "cycleway:right": "shoulder"}, False),
+        ({"highway": "tertiary", "sidewalk": "no", "cycleway:right": "no"}, True),
+        # There is a sidewalk, on the road or beside it, or nobody has said.
+        ({"highway": "tertiary", "sidewalk": "right"}, False),
+        ({"highway": "tertiary", "sidewalk": "separate"}, False),
+        ({"highway": "tertiary", "sidewalk:left": "no", "sidewalk:right": "separate"}, False),
+        ({"highway": "tertiary", "sidewalk:left": "no"}, False),
+        ({"highway": "tertiary"}, False),
+        ({"highway": "footway", "sidewalk": "no"}, False),
+    ],
+)
+def test_shoulder_unmapped_table(tags: dict[str, Any], expected: bool) -> None:
+    assert shoulder_unmapped(tags) is expected
 
 
 @pytest.fixture
@@ -941,7 +1027,7 @@ def test_a_long_run_split_into_many_segments_is_still_one_flag(tmp_path: Path) -
     way_ids = [1] * 21
     _write_ways(tmp_path, route, way_ids, {1: {"highway": "track", "surface": "gravel"}})
     segments = _segments(route, way_ids, max_len_m=250.0)
-    profile = apply_overrides(load_defaults(), {"surface": "paved"})
+    profile = apply_overrides(load_defaults(), {"surface": {"value": "paved", "weight": 1.0}})
 
     result = surface_profile(route, segments, _ctx(tmp_path, profile))
 
@@ -951,21 +1037,83 @@ def test_a_long_run_split_into_many_segments_is_still_one_flag(tmp_path: Path) -
     assert _flag(result, "sustained_unpaved").severity == 1.0
 
 
-def test_sustained_shoulder_running_is_flagged_where_it_is_taggable(tmp_path: Path) -> None:
+def test_a_shoulder_and_a_roadway_are_each_flagged_in_their_own_words(tmp_path: Path) -> None:
+    """Scope 7.2 asks for the shoulder. Only the roadway was flagged, and by the other's name."""
+    route = _route(21)
+    way_ids = [1] * 10 + [2] * 11
+    road = {"highway": "secondary", "sidewalk": "no", "surface": "asphalt"}
+    _write_ways(
+        tmp_path, route, way_ids, {1: road | {"shoulder": "no"}, 2: road | {"shoulder": "both"}}
+    )
+
+    result = surface_profile(route, _segments(route, way_ids), _ctx(tmp_path))
+    roadway = _flag(result, "sustained_roadway_running")
+    shoulder = _flag(result, "sustained_shoulder_running")
+
+    assert sorted(_codes(result)) == ["sustained_roadway_running", "sustained_shoulder_running"]
+    assert "in the roadway" in roadway.detail and "no shoulder" in roadway.detail
+    assert "on the shoulder" in shoulder.detail and "slopes" in shoulder.detail
+    assert {(f.kind, f.tier) for f in result.flags} == {(FlagKind.SOFT, Tier.COMFORT)}
+    assert roadway.severity == 1.0 and shoulder.severity == 0.5
+    assert roadway.ground_m[0][1] == pytest.approx(shoulder.ground_m[0][0])
+
+
+def test_the_roadway_flag_says_when_a_sidewalk_is_mapped_beside_it(tmp_path: Path) -> None:
+    """`sidewalk=separate`: "no sidewalk" was not so, and it is most of the roads flagged."""
+    route = _route(21)
+    road = {"highway": "secondary", "shoulder": "no", "surface": "asphalt"}
+    for sidewalk, said in (("separate", True), ("no", False)):
+        _write_ways(tmp_path, route, [1] * 21, {1: road | {"sidewalk": sidewalk}})
+
+        result = surface_profile(route, _segments(route, [1] * 21), _ctx(tmp_path))
+
+        detail = _flag(result, "sustained_roadway_running").detail
+        assert ("sidewalk beside it" in detail) is said
+
+
+def test_the_tool_an_assistant_calls_says_the_shoulder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The road that said nothing: MA 225, with a shoulder on both sides and no sidewalk."""
+    from longrun.core.data.where import FIXTURES_ENV_VAR
+    from longrun.tools.server import build_server
+
     route = _route(11)
-    way_ids = [1] * 11
+    road = {"highway": "secondary", "sidewalk": "no", "shoulder": "both", "surface": "asphalt"}
+    _write_ways(tmp_path, route, [1] * 11, {1: road})
+    points = "".join(f'<trkpt lat="{p.lat}" lon="{p.lon}"/>' for p in route.points)
+    gpx = tmp_path / "road.gpx"
+    gpx.write_text(
+        '<gpx version="1.1" creator="t" xmlns="http://www.topografix.com/GPX/1/1">'
+        f"<trk><trkseg>{points}</trkseg></trk></gpx>",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(FIXTURES_ENV_VAR, str(tmp_path))
+    tool = {t.name: t.fn for t in build_server()._tool_manager.list_tools()}["surface_profile"]
+
+    answer = tool(str(gpx), "2026-07-04", "07:00")
+
+    assert [f["reason_code"] for f in answer["flags"]] == ["sustained_shoulder_running"]
+    assert "on the shoulder" in answer["flags"][0]["detail"]
+
+
+def test_a_short_shoulder_is_not_sustained(tmp_path: Path) -> None:
+    route = _route(11)
+    way_ids = [1] * 2 + [2] * 9
     _write_ways(
         tmp_path,
         route,
         way_ids,
-        {1: {"highway": "secondary", "sidewalk": "no", "shoulder": "no", "surface": "asphalt"}},
+        {
+            1: {"highway": "secondary", "sidewalk": "no", "shoulder": "yes"},
+            2: {"highway": "secondary", "sidewalk": "both"},
+        },
     )
+    segments = _segments(route, way_ids)
+    result = surface_profile(route, segments, _ctx(tmp_path))
 
-    result = surface_profile(route, _segments(route, way_ids), _ctx(tmp_path))
-    flag = _flag(result, "sustained_shoulder_running")
-
-    assert flag.kind is FlagKind.SOFT
-    assert flag.tier is Tier.COMFORT
+    assert result.flags == []
+    assert _values(result, segments[0].id)["on_shoulder"] is True
 
 
 def test_an_untagged_rural_road_is_not_shoulder_running(tmp_path: Path) -> None:
@@ -1111,8 +1259,95 @@ def test_an_absent_park_layer_degrades_one_value_not_the_scorer(tmp_path: Path) 
     assert _summary(result)["parks_checked"] is False
     assert _values(result, segments[0].id)["in_park"] is None
     assert _confidence(result, segments[0].id) < 1.0
-    assert [e.kind for e in result.coverage if not e.checked] == ["park_boundaries"]
+    assert [e.kind for e in result.coverage if not e.checked] == ["urgent_care", "park_boundaries"]
     assert [e.kind for e in result.coverage if e.checked] == ["services"]
+
+
+class _CityList:
+    """A registry in which one city lists its own fountains and toilets."""
+
+    def __init__(self, *features: Feature, claims: bool = True) -> None:
+        self.features, self.claims = list(features), claims
+        self.asked: list[str] = []
+
+    def adapters_for(self, kind: Any, jurisdiction: Any) -> list[AdapterInfo]:
+        if kind != "park_facility" or not self.claims:
+            return []
+        return [AdapterInfo(name="portal.x", tier=3, kind=kind, source="portal_tempe")]
+
+    def fetch(self, kind: Any, jurisdictions: Any, polygon: Any, day: Any) -> FeatureSet:
+        self.asked += [j.id for j in jurisdictions]
+        answers = [
+            JurisdictionAnswer(
+                jurisdiction=j.id, kind=kind, checked=True, tier=3, adapter="portal.x"
+            )
+            for j in jurisdictions
+        ]
+        return FeatureSet.from_answers(self.features, answers)
+
+
+def _facility(lon: float, lat: float, **changes: Any) -> Feature:
+    values: dict[str, Any] = {
+        "kind": "park_facility",
+        "category": "drinking_fountain",
+        "geometry": {"type": "Point", "coordinates": [lon, lat]},
+        "tier": 3,
+        "confidence": 0.7,
+        "name": "Oak Park fountain",
+    }
+    return Feature(**(values | changes))
+
+
+def _in_a_city(root: Path, route: Route) -> None:
+    lons, lats = [p.lon for p in route.points], [p.lat for p in route.points]
+    around = box(min(lons) - 0.01, min(lats) - 0.01, max(lons) + 0.01, max(lats) + 0.01)
+    frame = gpd.GeoDataFrame(
+        [{"geoid": "0473000", "level": "place", "name": "Tempe", "statefp": "04"}],
+        geometry=[around],
+        crs="EPSG:4326",
+    )
+    frame.to_file(root / "boundaries.geojson", driver="GeoJSON")
+
+
+def test_a_citys_own_fountain_is_water_osm_did_not_have(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    """Scope 7.5's "local park-facility datasets as optional adapters"."""
+    root, route, segments = services_corridor
+    _in_a_city(root, route)
+    before = _summary(services_along(route, segments, _ctx(root)))["water_count"]
+    end = route.points[-1]
+    ctx = _ctx(root)
+    ctx.features = _CityList(
+        _facility(end.lon, end.lat, hours="Mo-Su 08:00:00-20:00:00"),
+        _facility(end.lon, end.lat + 0.02),  # over two kilometres off
+        _facility(end.lon, end.lat, category="bench"),
+    )
+
+    result = services_along(route, segments, ctx)
+
+    assert _summary(result)["water_count"] == before + 1
+    assert "Oak Park fountain" in {w.label for w in result.waypoints}
+    entry = next(e for e in result.coverage if e.kind == "park_facility")
+    # The publisher and not the kind, because the sheet credits a coverage entry's source.
+    assert (entry.source, entry.checked, entry.tier) == ("portal_tempe", True, 3)
+    found = find_services(route, ctx, categories=("water",))
+    assert found[-1].tags["opening_hours"] == "Mo-Su 08:00-20:00"
+    assert is_open(found[-1].tags["opening_hours"], datetime(2026, 9, 4, 7, 0)) is False
+
+
+def test_a_city_with_no_list_of_its_own_is_not_a_gap(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    root, route, segments = services_corridor
+    _in_a_city(root, route)
+    ctx = _ctx(root)
+    ctx.features = registry = _CityList(claims=False)
+
+    result = services_along(route, segments, ctx)
+
+    assert registry.asked == []
+    assert "park_facility" not in {e.kind for e in result.coverage}
 
 
 def test_services_along_never_flags(
@@ -1124,6 +1359,231 @@ def test_services_along_never_flags(
     root, route, segments = services_corridor
 
     assert services_along(route, segments, _ctx(root)).flags == []
+
+
+def _places(root: Path, rows: list[tuple[dict[str, Any], Point]]) -> None:
+    _write(root / "places.gpkg", [r for r, _ in rows], [g for _, g in rows])
+
+
+def test_one_emergency_room_is_listed_once(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    """A hospital in OSM twice, its emergency room in Overture under two names, and the hospital in
+    the next block. 100 m of longitude here is 0.00114 degrees."""
+    root, route, segments = services_corridor
+    at = _lat(route, 20)
+    _write_points(
+        root,
+        [
+            {"kind": "hospital", "emergency": "yes", "name": "Boston Medical Center"},
+            {"kind": "hospital", "emergency": "yes", "name": "Boston Medical Center Campus"},
+        ],
+        [Point(LON + 0.008, at), Point(LON + 0.010, at)],
+    )
+    er = "emergency_department"
+    _places(
+        root,
+        [
+            ({"place_id": "a", "kind": er, "name": "Emergency Room"}, Point(LON + 0.0092, at)),
+            (
+                {"place_id": "b", "kind": er, "name": "Trauma Services at Boston Medical Center."},
+                Point(LON + 0.0115, at),
+            ),
+            (
+                {"place_id": "c", "kind": er, "name": "Tufts Medical Center Emergency Department"},
+                Point(LON + 0.0118, at),
+            ),
+        ],
+    )
+    result = services_along(route, segments, _ctx(root))
+    assert [w.label for w in result.waypoints if w.kind == "medical"] == [
+        "Boston Medical Center",
+        "Tufts Medical Center Emergency Department",
+    ]
+    assert _summary(result)["medical_count"] == 2
+
+
+@pytest.mark.parametrize(
+    ("osm", "overture"),
+    [
+        (["Legacy Emanuel Medical Center", "Randall Children's Hospital at Legacy Emanuel"], []),
+        (["Banner Desert Medical Center", "Banner Children’s at Desert"], []),
+        (["Washington Health Urgent Care", "Washington Hospital"], ["Washington Hospital ~ ER"]),
+        (["Mercy Hospital", "Mercy Heart Hospital"], []),
+    ],
+)
+def test_a_hospital_is_not_lost_to_a_neighbour_with_part_of_its_name(
+    services_corridor: tuple[Path, Route, list[Segment]], osm: list[str], overture: list[str]
+) -> None:
+    """Whichever was nearer the route was kept, so an adult was sent to a children's hospital,
+    or to a clinic that shuts. Either may be the nearer."""
+    root, route, segments = services_corridor
+    at = _lat(route, 20)
+
+    def kind(name: str) -> dict[str, Any]:
+        care = {"kind": "clinic"} if "Urgent" in name else {"kind": "hospital", "emergency": "yes"}
+        return care | {"name": name}
+
+    if overture:
+        rows = [{"place_id": n, "kind": "emergency_department", "name": n} for n in overture]
+        _places(root, [(row, Point(LON + 0.0015, at)) for row in rows])
+
+    for names in (osm, osm[::-1]):
+        _write_points(
+            root,
+            [kind(name) for name in names],
+            [Point(LON + 0.005 - i * 0.002, at) for i in range(len(names))],
+        )
+        found = services_along(route, segments, _ctx(root)).waypoints
+        assert {w.label for w in found if w.kind == "medical"} == set(osm)
+
+
+@pytest.mark.parametrize(
+    ("tags", "category"),
+    [
+        ({"kind": "drinking_water"}, "water"),
+        ({"kind": "drinking_water", "drinking_water": "no"}, None),
+        ({"kind": "fountain"}, None),
+        ({"kind": "fountain", "drinking_water": "no"}, None),
+        ({"kind": "fountain", "drinking_water": "yes"}, "water"),
+        ({"kind": "water_tap"}, None),
+        ({"kind": "water_tap", "drinking_water": "yes"}, "water"),
+        ({"kind": "drinking_fountain"}, "water"),
+        ({"kind": "toilets", "drinking_water": "no"}, "toilet"),
+        ({"kind": "hospital"}, None),
+        ({"kind": "hospital", "emergency": "yes"}, "medical"),
+        ({"kind": "clinic", "name": "Eastside Dermatology"}, None),
+        ({"kind": "clinic", "name": "Eastside Urgent Care"}, "medical"),
+        ({"kind": "urgent_care"}, "medical"),
+        ({"kind": "emergency_department"}, "medical"),
+        ({"kind": "emergency_department", "name": "Mass General Hospital ER"}, "medical"),
+        ({"kind": "emergency_department", "name": "Florence Bourgeois, MD, MPH"}, None),
+        ({"kind": "emergency_department", "name": "Adrienne Hughes, M.D."}, None),
+        ({"kind": "emergency_department", "name": "Medical Pavilion Optical Shop"}, None),
+        ({"kind": "emergency_department", "name": "Emergency Pet Hospital"}, None),
+        ({"kind": "urgent_care", "name": "F. Thomas Meyer, MD"}, None),
+        ({"kind": "urgent_care", "name": "Banner Urgent Care | Mesa, Az | Crismon Rd"}, "medical"),
+        ({"kind": "parking"}, None),
+    ],
+)
+def test_what_counts_as_a_service(tags: dict[str, Any], category: str | None) -> None:
+    """An ornamental basin is not water and a dermatologist is not urgent care (ADR 0078)."""
+    assert category_of(tags) == category
+
+
+def test_a_basin_nobody_may_drink_from_does_not_shorten_the_dry_gap(tmp_path: Path) -> None:
+    route = _route(41)
+    segments = _segments(route, [1] * 41, max_len_m=250.0)
+    _write_points(
+        tmp_path,
+        [{"kind": "fountain", "drinking_water": "no"}, {"kind": "fountain"}],
+        [Point(LON, _lat(route, 10)), Point(LON, _lat(route, 20))],
+    )
+    summary = _summary(services_along(route, segments, _ctx(tmp_path)))
+    assert summary["water_count"] == 0
+    assert summary["max_water_gap_m"] == pytest.approx(route.length_m)
+
+
+def test_overture_adds_what_osm_lacks_and_repeats_nothing(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    """Merged by category and distance, with a shared name believed further; OSM's copy is
+    the one kept because only it can carry opening hours."""
+    root, route, segments = services_corridor
+    _write_points(
+        root,
+        [{"kind": "cafe", "name": "Corner Cafe", "opening_hours": "24/7"}],
+        [Point(LON, _lat(route, 5))],
+    )
+    near = Point(LON + 0.0003, _lat(route, 5))  # 26 m off OSM's cafe, under another name
+    named = Point(LON + 0.0012, _lat(route, 5))  # 106 m, under the same one
+    _places(
+        root,
+        [
+            ({"place_id": "a", "kind": "cafe", "name": "The Corner Café"}, near),
+            ({"place_id": "b", "kind": "cafe", "name": "corner cafe"}, named),
+            (
+                {"place_id": "c", "kind": "convenience", "name": "Fuel Stop"},
+                Point(LON, _lat(route, 30)),
+            ),
+        ],
+    )
+    found = find_services(route, _ctx(root))
+    assert [(s.label, s.layer) for s in found] == [
+        ("Corner Cafe", "amenities"),
+        ("Fuel Stop", "places"),
+    ]
+    result = services_along(route, segments, _ctx(root))
+    assert _summary(result)["food_count"] == 2
+    assert [e.source for e in result.coverage if e.kind == "services"] == ["nodes", "places"]
+
+
+def test_urgent_care_is_looked_for_further_out_than_water(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    root, route, segments = services_corridor
+    _places(
+        root,
+        [
+            (
+                {"place_id": "a", "kind": "urgent_care", "name": "QuickCare"},
+                Point(LON + 0.012, _lat(route, 20)),
+            ),
+            (
+                {"place_id": "b", "kind": "emergency_department", "name": "County ER"},
+                Point(LON + 0.1, _lat(route, 20)),
+            ),
+        ],
+    )
+    result = services_along(route, segments, _ctx(root))
+    summary = _summary(result)
+    assert summary["medical_count"] == 1
+    assert 1_000 < summary["nearest_medical_m"] < 1_100
+    (place,) = [w for w in result.waypoints if w.kind == "medical"]
+    assert place.label == "QuickCare" and "urgent care, 10" in (place.detail or "")
+    assert "urgent_care" not in [e.kind for e in result.coverage]
+
+
+def test_no_urgent_care_is_said_only_by_a_layer_that_could_hold_one(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    root, route, segments = services_corridor
+    bare = services_along(route, segments, _ctx(root))
+    assert "medical_count" not in _summary(bare)
+    assert [e.reason for e in bare.coverage if e.kind == "urgent_care"] == [
+        "no places layer: urgent care near the route not established"
+    ]
+    _places(root, [({"place_id": "c", "kind": "cafe", "name": "Cafe"}, Point(LON, _lat(route, 3)))])
+    summary = _summary(services_along(route, segments, _ctx(root)))
+    assert summary["medical_count"] == 0 and summary["nearest_medical_m"] is None
+
+
+def test_a_park_with_water_in_it_is_named(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    """Scope 7.5's "parks with fountains": the park polygon and the tap, joined."""
+    root, route, segments = services_corridor
+    _write_points(root, [{"kind": "drinking_water"}], [Point(LON, _lat(route, 15))])
+    result = services_along(route, segments, _ctx(root))
+    assert _summary(result)["parks_with_water_count"] == 1
+    assert [w.detail for w in result.waypoints] == ["in Test Park"]
+
+    # PAD-US has parks with no name, which the loader calls "unnamed": not what one is called.
+    parks = gpd.read_file(root / "parks.gpkg")
+    parks["name"] = "unnamed"
+    parks.to_file(root / "parks.gpkg", driver="GPKG")
+    nameless = services_along(route, segments, _ctx(root))
+    assert _summary(nameless)["parks_with_water_count"] == 1
+    assert [w.detail for w in nameless.waypoints] == [None]
+
+
+def test_the_types_asked_for_are_the_types_answered(
+    services_corridor: tuple[Path, Route, list[Segment]],
+) -> None:
+    root, route, segments = services_corridor
+    result = services_along(route, segments, _ctx(root), types={"water"})
+    assert {w.kind for w in result.waypoints} == {"water"}
+    assert "toilet_count" not in _summary(result) and _summary(result)["water_count"] == 2
 
 
 # --- cross-scorer invariants ------------------------------------------------
@@ -1233,7 +1693,11 @@ def test_every_scorer_reports_what_it_consulted(
 
     for result in _run_all(root, route, segments):
         assert result.coverage
-        assert all(entry.checked for entry in result.coverage)
+        # The corridor has no Overture places, and `services_along` says so (ADR 0078). Its gates
+        # have no tags, and `legality` says that (ADR 0150).
+        unchecked = [entry.kind for entry in result.coverage if not entry.checked]
+        expected = {"services_along": ["urgent_care"], "legality": ["osm_gate_tags"]}
+        assert unchecked == expected.get(result.name, [])
 
 
 def test_worst_orders_hard_safety_flags_first(
@@ -1249,3 +1713,43 @@ def test_worst_orders_hard_safety_flags_first(
     for result in results:
         ordered = result.worst(10)
         assert [f.kind for f in ordered] == sorted([f.kind for f in ordered], key=lambda k: -int(k))
+
+
+def test_a_tap_that_is_private_broken_or_gone_is_no_service() -> None:
+    from longrun.core.scorers.services import category_of
+
+    def tap(**tags: str) -> str | None:
+        return category_of({"kind": "drinking_water", **tags})
+
+    assert tap() == tap(access="yes") == tap(access="customers") == "water"
+    # Of several values one that lets a runner in is enough.
+    assert tap(access="private;yes") == tap(access="unknown") == "water"
+    for said in ("private", "no", "Permit", "residents;guests"):
+        assert tap(access=said) is None
+    for key, said in (
+        ("disused", "yes"),
+        ("operational_status", "broken"),
+        ("wetap:status", "broken"),
+        ("condition", "not working"),
+        ("working", "no"),
+        ("airside", "yes"),
+    ):
+        assert tap(**{key: said}) is None
+    assert tap(**{"wetap:status": "working"}) == "water"
+    # An emergency room behind a gate still takes who is hurt.
+    assert category_of({"kind": "emergency_department", "access": "private"}) == "medical"
+
+
+def test_a_tap_is_shut_out_of_its_season() -> None:
+    from longrun.core.scorers.services import open_when
+
+    january, july, october = (datetime(2027, month, 10, 9) for month in (1, 7, 10))
+    # In its season, and at which hours the map does not say.
+    warm = {"seasonal": "spring;summer;autumn"}
+    assert [open_when(warm, at) for at in (january, july, october)] == [False, None, None]
+    assert open_when(warm | {"opening_hours": "24/7"}, july) is True
+    assert [open_when({"seasonal": "yes"}, at) for at in (january, july)] == [False, None]
+    assert open_when({"seasonal": "no"}, january) is None
+    # Not understood is unknown, and never makes a shut one open.
+    assert open_when({"seasonal": "wet_season"}, january) is None
+    assert open_when({"seasonal": "x", "opening_hours": "18:00-20:00"}, january) is False

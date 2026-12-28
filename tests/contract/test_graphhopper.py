@@ -88,10 +88,13 @@ def test_the_foot_profile_exists(info: dict[str, Any]) -> None:
 
 def test_a_custom_model_moves_the_route(router: GraphHopperRouter) -> None:
     """The claim scope 7.1 rests on. Seeking LTS >= 3 has to produce a *different and
-    longer* route than avoiding it, or the encoded value is present and inert."""
+    longer* route than avoiding it, or the encoded value is present and inert.
+
+    By 1.2 times on the first Bay Area graph and 1.16 on the one with heights, so the bar is
+    under both and still far over the 5% that `avoid` and neutral may differ by."""
     avoiding = router.route([FERRY, DEYOUNG], custom_model=AVOID)
     seeking = router.route([FERRY, DEYOUNG], custom_model=SEEK)
-    assert seeking.length_m > avoiding.length_m * 1.2, (
+    assert seeking.length_m > avoiding.length_m * 1.1, (
         f"avoiding {avoiding.length_m:.0f} m, seeking {seeking.length_m:.0f} m - "
         f"the custom model is not reaching the graph"
     )
@@ -192,7 +195,8 @@ def test_pinning_a_span_without_avoiding_it_returns_the_same_route(
 
     pinned = router.paths(route_body(pins), pins)
 
-    assert round(pinned[0]["distance"]) == round(route.length_m)
+    # A pin snaps to the nearest point of a way, which can be a few metres along from the line.
+    assert pinned[0]["distance"] == pytest.approx(route.length_m, rel=0.002)
 
 
 def test_the_alternatives_algorithm_refuses_via_points(router: GraphHopperRouter) -> None:
@@ -296,3 +300,38 @@ def test_a_vector_that_seeks_is_a_route_and_moves_toward_what_it_seeks(
         return sum(m for key, m in summary.metres_by_class.items() if key[2]) / summary.length_m
 
     assert path_share(CustomModelParams(path_bonus=4.0)) > path_share(NEUTRAL)
+
+
+# --- M34: the turns along a line somebody already has -------------------------
+
+
+def test_matching_a_drawn_line_gives_the_turns_it_was_drawn_with(
+    router: GraphHopperRouter,
+) -> None:
+    from longrun.core.plan.cues import cues_for
+
+    route, drawn = router.route_cues([FERRY, DEYOUNG])
+    sheet = cues_for(route, router)
+    assert sheet.checked
+    assert abs(len(sheet.cues) - len(drawn.cues)) <= len(drawn.cues) // 10
+    assert sheet.frame_shift_m < 20.0
+
+
+# --- a point on a bridge (ADR 0139) ------------------------------------------
+
+
+def test_a_run_to_the_middle_of_a_bridge_ends_there_and_not_over_a_tunnel_in_it(
+    router: GraphHopperRouter,
+) -> None:
+    """The router's own configuration takes the first 909 m away, and the second must stay on the
+    street that is 5 m from the middle of the Broadway tunnel."""
+    from longrun.core.geo.gpx import haversine_m
+
+    bridge, above = LatLon(lat=37.8199, lon=-122.4785), LatLon(lat=37.796839, lon=-122.41457)
+    line = router.route([LatLon(lat=37.8069, lon=-122.4750), bridge])
+    end = line.points[-1]
+    assert haversine_m(end.lat, end.lon, bridge.lat, bridge.lon) < 15
+    assert line.length_m < 2000
+
+    end = router.route([FERRY, above]).points[-1]
+    assert 3 < haversine_m(end.lat, end.lon, above.lat, above.lon) < 15

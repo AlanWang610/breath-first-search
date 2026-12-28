@@ -33,7 +33,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.ddl import EmptyAnswer, ensure, fetched_at, record_vintage
+
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Callable, Sequence
+    from datetime import datetime
     from pathlib import Path
 
     from geopandas import GeoDataFrame
@@ -235,12 +239,15 @@ STALL_TIMEOUT_S = 45.0
 DOWNLOAD_ATTEMPTS = 3
 
 
-def download(url: str, into: Path, *, timeout_s: float = STALL_TIMEOUT_S) -> Path:
+def download(
+    url: str, into: Path, *, timeout_s: float = STALL_TIMEOUT_S, refresh: bool = False
+) -> Path:
     """Fetch a file to `into/<basename>`, or return it if it is already there.
 
     Content-addressed, so an existing file is the answer rather than a cache to validate:
-    the bytes at a TIGER URL for a published year do not change. Delete the file to force a
-    re-fetch; that is the deliberate act, and re-running a build is not.
+    the bytes at a TIGER URL for a published year do not change. `refresh` fetches again and
+    replaces the file only once the new one is whole; that is the deliberate act, and
+    re-running a build is not.
 
     A stalled attempt is retried with a `Range` request from where it stopped, so the
     retry costs the remainder rather than the whole file. Federal endpoints are not fast
@@ -250,10 +257,13 @@ def download(url: str, into: Path, *, timeout_s: float = STALL_TIMEOUT_S) -> Pat
 
     into.mkdir(parents=True, exist_ok=True)
     destination = into / url.rsplit("/", 1)[-1]
-    if destination.exists() and destination.stat().st_size > 0:
+    if not refresh and destination.exists() and destination.stat().st_size > 0:
         return destination
 
     partial = destination.with_suffix(destination.suffix + ".part")
+    if refresh:
+        # Bytes of an older version are not the start of the newer one.
+        partial.unlink(missing_ok=True)
     timeout = httpx.Timeout(timeout_s, connect=min(timeout_s, 30.0))
     last: Exception | None = None
 
@@ -294,7 +304,8 @@ def get_json(
     connections mid-body, and a region build pages through tens of megabytes of them. The
     Portland-Vancouver build lost its `layers` step - twenty-one minutes of OSM and GTFS
     loading - to one PAD-US page cut off at 8 of 24.7 MB (M30). A transport failure or a
-    5xx is asked again; a 4xx is the service's answer and is raised at once.
+    5xx is asked again; a 4xx is the service's answer and is raised at once. ArcGIS sends both
+    inside a 200, and an error read as an answer is a region with no parks in it.
     """
     import httpx
 
@@ -310,7 +321,14 @@ def get_json(
                 )
                 continue
             response.raise_for_status()
-            return response.json()
+            answer = response.json()
+            error = answer.get("error") if isinstance(answer, dict) else None
+            if error is None:
+                return answer
+            code = error.get("code") if isinstance(error, dict) else None
+            last = ValueError(f"{url} answered with an error: {error}")
+            if not isinstance(code, int) or code < 500:
+                raise last
         except httpx.TransportError as exc:
             last = exc
     raise RuntimeError(f"could not query {url} in {attempts} attempts: {last}")
@@ -432,6 +450,9 @@ def load_frame(
     vintage: str | None = None,
     source_url: str | None = None,
     source: str | None = None,
+    replaces: tuple[float, float, float, float] | None = None,
+    as_of: datetime | None = None,
+    record: bool = True,
 ) -> int:
     """Upsert a normalised frame into its table and record the vintage.
 
@@ -444,6 +465,15 @@ def load_frame(
     `source` names the `meta.layer_vintage` row when one table holds several sources of the
     same kind - two GTFS feeds in one region (M26.2) - and defaults to `spec.source`. Without
     it the second feed's vintage overwrote the first's, and the region recorded one feed.
+
+    `replaces` is a west, south, east, north box the frame is the source's whole answer for.
+    A row meeting it that the frame does not carry has been withdrawn, and is removed: an
+    upsert alone keeps every park and stream that ever was. An empty frame over a box that has
+    rows is refused: a service that answered nothing has not said the region is empty.
+
+    `as_of` is when the frame's file was fetched, if it was read from one (`record_vintage`). A
+    source of several files dated by its first would be current with the rest never loaded, so a
+    loader of one says `record=False`, and dates and commits the whole when it has it.
     """
     names = [spec.key, *spec.columns, "geom"]
     types = ["text", *spec.columns.values(), "text"]
@@ -452,7 +482,7 @@ def load_frame(
 
     with connection.cursor() as cursor:
         for statement in create_statements(spec):
-            cursor.execute(statement)
+            ensure(cursor, statement)
 
         cursor.execute(f"DROP TABLE IF EXISTS pg_temp.{staging}")
         columns = ", ".join(f"{name} {sql}" for name, sql in spec.columns.items())
@@ -470,6 +500,15 @@ def load_frame(
                     copy.write_row(row)
             written += len(batch)
 
+        if not written and replaces is not None:
+            cursor.execute(
+                f"SELECT EXISTS (SELECT 1 FROM {spec.qualified} t "
+                f"WHERE ST_Intersects(t.geom, ST_MakeEnvelope(%s, %s, %s, %s, {WGS84})))",
+                replaces,
+            )
+            held = cursor.fetchone()
+            if held and held[0]:
+                raise EmptyAnswer(f"{spec.source} answered nothing over a box that has rows")
         if written:
             updates = ", ".join(f"{n} = EXCLUDED.{n}" for n in names if n != spec.key)
             joined = ", ".join(names)
@@ -480,16 +519,28 @@ def load_frame(
                 f"ORDER BY {spec.key} "
                 f"ON CONFLICT ({spec.key}) DO UPDATE SET {updates}"
             )
+            if replaces is not None:
+                cursor.execute(
+                    f"DELETE FROM {spec.qualified} t "
+                    f"WHERE ST_Intersects(t.geom, ST_MakeEnvelope(%s, %s, %s, %s, {WGS84})) "
+                    f"AND NOT EXISTS (SELECT 1 FROM pg_temp.{staging} s "
+                    f"WHERE s.{spec.key} = t.{spec.key})",
+                    replaces,
+                )
         cursor.execute(f"DROP TABLE IF EXISTS pg_temp.{staging}")
 
-        cursor.execute(
-            "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage, source_url) "
-            "VALUES (%s, %s, %s, %s, %s) "
-            "ON CONFLICT (layer_schema, source, region) DO UPDATE SET "
-            "vintage = EXCLUDED.vintage, source_url = EXCLUDED.source_url, loaded_at = now()",
-            (spec.schema, source or spec.source, region, vintage or spec.vintage, source_url),
-        )
-    connection.commit()
+        if record:
+            record_vintage(
+                cursor,
+                spec.schema,
+                source or spec.source,
+                region,
+                vintage or spec.vintage,
+                source_url,
+                as_of=as_of,
+            )
+    if record:
+        connection.commit()
     return written
 
 
@@ -624,44 +675,121 @@ def normalise_fcc_bdc(frame: GeoDataFrame, statefp: str) -> GeoDataFrame:
 def load_tiger(
     connection: Any,
     region: str,
-    states: list[str],
+    states: Sequence[str] | Callable[[], Sequence[str]],
     *,
     into: Path | None = None,
     levels: list[str] | None = None,
+    year: str = TIGER_YEAR,
+    refresh: bool = False,
 ) -> dict[str, int]:
     """Load state, county and place boundaries into `tiger.boundaries`.
 
     `states` are two-digit FIPS codes, and they are required rather than optional because
     places are published per state: there is no national place file, so a build has to know
     which states its polygon touches before it can ask. A region crossing a state line — §11
-    names one deliberately — passes both.
+    names one deliberately — passes both. A build finds out from the state boundaries, so it
+    gives a function, called when those are loaded.
+
+    The levels are one source and are dated together, when the last of them is in. They are
+    committed together too: rows of a load that failed on its last download, or that is not over,
+    would be another map under the old one's name (ADR 0116).
     """
     from pathlib import Path as _Path
 
     directory = into or _Path(DEFAULT_DOWNLOAD_DIR)
     counts: dict[str, int] = {}
+    archives: list[Path] = []
+    url = ""
+
+    # By itself and first: a new column shuts every reader out until it is committed, and the
+    # rows are not until the last download is in.
+    with connection.cursor() as cursor:
+        for statement in create_statements(TIGER):
+            ensure(cursor, statement)
+    connection.commit()
 
     for level in levels or list(TIGER_LEVELS):
         kind, scope = TIGER_LEVELS[level]
-        scopes = [scope] if scope is not None else states
+        if scope is not None:
+            scopes: Sequence[str] = [scope]
+        else:
+            scopes = states() if callable(states) else states
         for one in scopes:
-            url = TIGER.url(year=TIGER_YEAR, kind=kind, scope=one, lower=level)
-            frame = read_zipped_vector(download(url, directory))
-            written = load_frame(
-                connection,
-                normalise_tiger(frame, level),
-                TIGER,
-                region=region,
-                source_url=url,
+            url = TIGER.url(year=year, kind=kind, scope=one, lower=level)
+            archives.append(download(url, directory, refresh=refresh))
+            frame = normalise_tiger(read_zipped_vector(archives[-1]), level)
+            counts[f"{level}:{one}"] = load_frame(
+                connection, frame, TIGER, region=region, record=False
             )
-            counts[f"{level}:{one}"] = written
+    if archives:
+        with connection.cursor() as cursor:
+            record_vintage(
+                cursor,
+                TIGER.schema,
+                TIGER.source,
+                region,
+                f"tiger-{year}",
+                url,
+                as_of=fetched_at(*archives),
+            )
+        connection.commit()
     return counts
 
 
+def newest_tiger_year(this_year: int, published: Callable[[str], bool] | None = None) -> str:
+    """The newest TIGER/Line year the Census has published, for a refresh.
+
+    A build uses `TIGER_YEAR`, so two builds a month apart load one vintage. `published` says
+    whether a URL is there.
+    """
+
+    def there(url: str) -> bool:
+        import httpx
+
+        return httpx.head(url, timeout=60, follow_redirects=True).status_code == 200
+
+    ask = published or there
+    kind, scope = TIGER_LEVELS["state"]
+    for year in range(this_year, int(TIGER_YEAR), -1):
+        if ask(TIGER.url(year=str(year), kind=kind, scope=scope or "us", lower="state")):
+            return str(year)
+    return TIGER_YEAR
+
+
+def nhd_vintage(path: Path) -> str:
+    """When USGS last wrote the flowlines in a HUC4 archive, as `nhd-hu4@YYYY-MM-DD`.
+
+    The archive is one S3 key rewritten in place, so its URL pins nothing. The date the
+    zip records for its own GeoPackage does, and survives a copy, which a file's mtime
+    would not.
+    """
+    import zipfile
+
+    with zipfile.ZipFile(path) as archive:
+        dates = [
+            info.date_time[:3]
+            for info in archive.infolist()
+            if info.filename.lower().endswith(VECTOR_MEMBER_SUFFIXES)
+        ]
+    if not dates:
+        return NHD.vintage
+    year, month, day = max(dates)
+    return f"{NHD.vintage}@{year:04d}-{month:02d}-{day:02d}"
+
+
 def load_nhd(
-    connection: Any, region: str, huc4s: list[str], *, into: Path | None = None
+    connection: Any,
+    region: str,
+    huc4s: list[str],
+    *,
+    into: Path | None = None,
+    bounds: tuple[float, float, float, float] | None = None,
+    refresh: bool = False,
 ) -> dict[str, int]:
     """Load flowlines for each HUC4 watershed a region touches into `nhd.flowlines`.
+
+    `bounds` keeps the flowlines that meet the region's box. Without it a basin loads
+    whole, and Portland's two are 513,548 flowlines of which 1,442 are in the region.
 
     Per watershed rather than per state: California's NHD download is 1,831 MB and the
     San Francisco Bay HUC4 is 121 MB for the same water a Bay Area region can reach.
@@ -670,14 +798,40 @@ def load_nhd(
 
     directory = into or _Path(DEFAULT_DOWNLOAD_DIR)
     counts: dict[str, int] = {}
+    # A plain tuple is read in the layer's own CRS, which for NHD is NAD83, not WGS84.
+    clip = {} if bounds is None else {"bbox": _wgs84_box(bounds)}
 
     for huc4 in huc4s:
         url = NHD.url(huc4=huc4)
-        frame = read_zipped_vector(download(url, directory), layer=NHD_FLOWLINE_LAYER)
+        archive = download(url, directory, refresh=refresh)
+        frame = read_zipped_vector(archive, layer=NHD_FLOWLINE_LAYER, **clip)
         counts[huc4] = load_frame(
-            connection, normalise_nhd(frame, huc4), NHD, region=region, source_url=url
+            connection,
+            normalise_nhd(frame, huc4),
+            NHD,
+            region=region,
+            source=f"nhd_{huc4}",
+            vintage=nhd_vintage(archive),
+            source_url=url,
+            as_of=fetched_at(archive),
         )
+    if counts:
+        with connection.cursor() as cursor:
+            # The one shared row a region wrote before each basin had its own.
+            cursor.execute(
+                "DELETE FROM meta.layer_vintage "
+                "WHERE layer_schema = %s AND source = %s AND region = %s",
+                (NHD.schema, NHD.source, region),
+            )
+        connection.commit()
     return counts
+
+
+def _wgs84_box(bounds: tuple[float, float, float, float]) -> Any:
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    return gpd.GeoSeries([box(*bounds)], crs=f"EPSG:{WGS84}")
 
 
 def read_vector(path: Path, layer: str | None = None, **kwargs: Any) -> GeoDataFrame:
@@ -761,6 +915,8 @@ __all__ = [
     "load_frame",
     "load_nhd",
     "load_tiger",
+    "newest_tiger_year",
+    "nhd_vintage",
     "normalise_fcc_bdc",
     "normalise_nhd",
     "normalise_tiger",

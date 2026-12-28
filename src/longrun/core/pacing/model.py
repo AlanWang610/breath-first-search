@@ -89,13 +89,15 @@ def pacing_model(
     elevations: list[float | None] | None = None,
     unpaved: list[bool] | None = None,
     stop_allowance_s: float = 0.0,
+    stops: Sequence[tuple[float, float]] = (),
 ) -> ETAVector:
     """Project an arrival time at every point on the route.
 
-    `stop_allowance_s` is spread evenly over the route rather than placed at the stops
-    that cause it, because the crossings and stop-density scorers that know where those
-    are run *after* this. Their output refines the vector on a later pass; the first pass
-    only has to be right in aggregate.
+    Standing still reaches the vector two ways (scope 7.3: "stop allowances added").
+    `stops` are `(distance along the route, seconds)` for stops whose place is known - a
+    signal, a gate - and delay everything after them. `stop_allowance_s` is for time that
+    has no place, such as a runner's usual minutes at fountains, and is spread evenly.
+    `on_route.pace_route` supplies both.
     """
     points = route.points
     n = len(points)
@@ -107,6 +109,9 @@ def pacing_model(
     gradients = _gradients(route, elevations)
     total_m = route.length_m
     stop_per_m = stop_allowance_s / total_m if total_m > 0 else 0.0
+
+    waiting = sorted((at_m, seconds) for at_m, seconds in stops if seconds > 0)
+    served = 0
 
     etas = [start_time]
     moving_s = 0.0
@@ -124,6 +129,9 @@ def pacing_model(
         )
         leg_moving = span_m / speed
         leg_stopped = span_m * stop_per_m
+        while served < len(waiting) and (waiting[served][0] <= points[i].cum_dist_m or i == n - 1):
+            leg_stopped += waiting[served][1]
+            served += 1
         moving_s += leg_moving
         stopped_s += leg_stopped
         etas.append(etas[-1] + timedelta(seconds=leg_moving + leg_stopped))
@@ -157,6 +165,11 @@ def _caveats(
         out.append(
             "Pacing uses a population grade-adjusted curve (Minetti) with a default "
             "fatigue drift; no run history was supplied."
+        )
+    if curves.reported_runs:
+        out.append(
+            f"The curve is moved by what {curves.reported_runs} earlier run(s) you reported took, "
+            "against what their plans gave."
         )
     if curves.extrapolates_beyond_history(total_m):
         longest = curves.longest_effort_m

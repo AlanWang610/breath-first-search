@@ -86,6 +86,10 @@ describe("the body the form sends", () => {
     });
   });
 
+  it("sends no hour where none was given, so that the runner's usual one is used", () => {
+    expect(planBody({ ...FORM, startTime: "" })).not.toHaveProperty("start_time");
+  });
+
   it("never sends both flags, so the API's two-vector refusal cannot be reached", () => {
     for (const vector of ["saved", "neutral", "avoid-high-stress"] as const) {
       const body = planBody({ ...FORM, vector });

@@ -12,6 +12,8 @@ shape as a kind list that does not match, which `test_osm_vocabulary` guards for
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import geopandas as gpd
 import pytest
 from shapely.geometry import LineString, MultiLineString, Polygon
@@ -294,21 +296,74 @@ def test_an_empty_part_is_dropped_rather_than_written() -> None:
 def test_every_part_of_an_aggregate_keeps_its_agency_and_gets_its_own_id() -> None:
     """An aggregate row is one *manager*, not one place - so the agency is copied to every
     part, and the id has to distinguish them or the upsert keeps only the last."""
+    from shapely.geometry import box
+
     from longrun.core.data.padus import _normalise
 
     properties = {"Unit_Nm": "", "Mang_Name": "CITY", "Mang_Type": "LOC"}
-    first = _normalise(properties, 3, 0)
-    second = _normalise(properties, 3, 1)
+    first = _normalise(properties, box(0, 0, 1, 1))
+    second = _normalise(properties, box(2, 0, 3, 1))
     assert first["agency"] == second["agency"] == "CITY"
     assert first["unit_id"] != second["unit_id"]
+
+
+def test_a_park_id_is_its_ground_and_not_its_place_in_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`padus.units` holds every region and each region's answer starts at row 0, so an id
+    made from the row number was one park in Kansas City and another in Portland (ADR 0088).
+    The same park met by two overlapping regions must still be one row."""
+    from longrun.core.data import national
+    from longrun.core.data.padus import fetch_units
+    from longrun.core.models.geometry import BBox
+
+    def square(west: float) -> dict[str, object]:
+        ring = [[west, 0.0], [west + 0.1, 0.0], [west + 0.1, 0.1], [west, 0.1], [west, 0.0]]
+        return {
+            "geometry": {"type": "Polygon", "coordinates": [ring]},
+            "properties": {"Unit_Nm": None, "Mang_Name": None},
+        }
+
+    def ids(*wests: float) -> list[str]:
+        payload = {"features": [square(w) for w in wests]}
+        monkeypatch.setattr(national, "get_json", lambda *a, **k: payload)
+        frame = fetch_units(BBox(min_lon=0, min_lat=0, max_lon=10, max_lat=1))
+        return list(frame["unit_id"])
+
+    assert ids(1.0) != ids(5.0)
+    assert ids(1.0, 5.0)[1] == ids(5.0)[0]
+
+
+def test_a_part_of_an_aggregate_outside_the_box_is_not_loaded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from longrun.core.data import national
+    from longrun.core.data.padus import fetch_units
+    from longrun.core.models.geometry import BBox
+
+    def ring(west: float) -> list[list[list[float]]]:
+        return [[[west, 0.0], [west + 0.1, 0.0], [west + 0.1, 0.1], [west, 0.0]]]
+
+    payload = {
+        "features": [
+            {
+                "geometry": {"type": "MultiPolygon", "coordinates": [ring(1.0), ring(80.0)]},
+                "properties": {"Mang_Name": "CITY"},
+            }
+        ]
+    }
+    monkeypatch.setattr(national, "get_json", lambda *a, **k: payload)
+    assert len(fetch_units(BBox(min_lon=0, min_lat=0, max_lon=10, max_lat=1))) == 1
 
 
 def test_a_row_with_no_name_is_still_loaded() -> None:
     """PAD-US publishes protected land with no name and no manager recorded. It is still
     protected land, and `services_along` asks only whether a point is inside it."""
+    from shapely.geometry import box
+
     from longrun.core.data.padus import _normalise
 
-    row = _normalise({}, 0, 0)
+    row = _normalise({}, box(0, 0, 1, 1))
     assert row["name"] == "unnamed"
     assert row["agency"] == "unknown"
     assert row["unit_id"]
@@ -507,6 +562,32 @@ def test_a_service_that_refuses_the_query_is_not_asked_again(
     assert len(calls) == 1
 
 
+_DOWN = {"error": {"code": 500, "message": "The connection attempt failed.", "details": []}}
+
+
+def test_an_error_inside_a_200_is_no_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """How ArcGIS says that it is down, or that a query is wrong. Read as an answer it had no
+    features, and a build in that hour put a region with no parks in place of the one it had."""
+    from longrun.core.data.national import DOWNLOAD_ATTEMPTS, get_json
+    from longrun.core.data.padus import fetch_units
+    from longrun.core.models.geometry import BBox
+
+    calls = _serve(monkeypatch, _Answer(200, _DOWN), _Answer(200, {"features": [1]}))
+    assert get_json("https://example.invalid/query") == {"features": [1]}
+    assert len(calls) == 2, "an outage is asked again"
+
+    refused = {"error": {"code": 400, "message": "Invalid field"}}
+    calls = _serve(monkeypatch, _Answer(200, refused), _Answer(200, {"features": []}))
+    with pytest.raises(ValueError, match="Invalid field"):
+        get_json("https://example.invalid/query")
+    assert len(calls) == 1, "and a refusal is not"
+
+    box = BBox(min_lat=37.0, min_lon=-122.0, max_lat=37.1, max_lon=-121.9)
+    _serve(monkeypatch, *[_Answer(200, _DOWN)] * DOWNLOAD_ATTEMPTS)
+    with pytest.raises(RuntimeError, match="connection attempt failed"):
+        fetch_units(box)
+
+
 def test_a_query_that_never_answers_says_how_many_times_it_was_asked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -518,3 +599,47 @@ def test_a_query_that_never_answers_says_how_many_times_it_was_asked(
 
     with pytest.raises(RuntimeError, match=f"in {DOWNLOAD_ATTEMPTS} attempts"):
         get_json("https://example.invalid/query")
+
+
+def test_nhd_is_dated_by_the_file_inside_its_archive(tmp_path: Path) -> None:
+    """One S3 key rewritten in place, so `nhd-hu4` alone pinned nothing (scope 6.4)."""
+    import zipfile
+
+    from longrun.core.data.national import nhd_vintage
+
+    path = tmp_path / "NHD_H_1805_HU4_GPKG.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(zipfile.ZipInfo("NHD_H_1805_HU4_GPKG.xml", (2026, 1, 1, 0, 0, 0)), "x")
+        archive.writestr(zipfile.ZipInfo("NHD_H_1805_HU4_GPKG.gpkg", (2025, 3, 9, 0, 0, 0)), "x")
+    assert nhd_vintage(path) == "nhd-hu4@2025-03-09"
+
+
+def test_overture_releases_are_read_from_the_bucket_listing() -> None:
+    """The pinned release was deleted from the bucket within four months of being pinned."""
+    from longrun.core.data.overture import releases_in
+
+    listing = (
+        "<Prefix>release/</Prefix><Prefix>release/2026-12-16.0/</Prefix>"
+        "<Prefix>release/2026-11-18.0/</Prefix><Prefix>release/notes/</Prefix>"
+    )
+    assert releases_in(listing) == ["2026-11-18.0", "2026-12-16.0"]
+
+
+def test_a_building_under_a_licence_the_sheet_does_not_credit_is_said() -> None:
+    """Scope 14: Overture's licence is checked per theme at ingest."""
+    from collections import Counter
+
+    from longrun.core.data.overture import BuildingsLoad
+    from longrun.core.export.attribution import licence_for
+
+    usual = BuildingsLoad(3, Counter({"ODbL-1.0": 3})).licence_line()
+    assert usual == "overture buildings licence: ODbL-1.0 3"
+    esri = BuildingsLoad(3, Counter({"ODbL-1.0": 2, "CC-BY-4.0": 1})).licence_line()
+    assert "NOT COVERED" not in esri
+    assert "Esri Community Maps" in licence_for("overture").line()  # type: ignore[union-attr]
+    # A public-domain footprint, of which Portland has 121,086, asks for no credit. It is counted.
+    free = Counter({"ODbL-1.0": 3, "LicenseRef-Public-Domain-US": 1})
+    line = BuildingsLoad(3, free).licence_line()
+    assert line.endswith("ODbL-1.0 3, LicenseRef-Public-Domain-US 1")
+    odd = BuildingsLoad(3, Counter({"ODbL-1.0": 2, "CC-BY-SA-4.0": 1})).licence_line()
+    assert odd.endswith("NOT COVERED by the sheet's credit: CC-BY-SA-4.0")

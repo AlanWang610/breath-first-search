@@ -13,7 +13,7 @@ drawn. What is here is the semantics those numbers rest on.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import geopandas as gpd
@@ -21,16 +21,15 @@ import pytest
 from shapely.geometry import LineString, Point
 
 from longrun.core.data.alerts import (
-    ALERT_HORIZON_DAYS,
     Alert,
     RouteAlerts,
-    SiteAlerts,
     alert_args,
     covers_day,
     parse_alerts,
 )
-from longrun.core.data.cache import SqliteCache
+from longrun.core.data.cache import SqliteCache, args_hash
 from longrun.core.data.file_store import LayerNotFound
+from longrun.core.data.forecast import ForecastSite, HourlyPoint, RouteForecast, SiteForecast
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
@@ -182,6 +181,23 @@ def test_a_railway_across_the_route_is_flagged_at_grade() -> None:
     assert flag.tier is Tier.COMFORT
 
 
+def test_a_railway_an_out_and_back_crosses_twice_is_on_both_ways() -> None:
+    there = _route().points
+    back = [p.model_copy(update={"cum_dist_m": 880.0 - p.cum_dist_m}) for p in there[-2::-1]]
+    route = Route(id="r", points=[*there, *back])
+    result = _run(_Layers(railways=_lines([{"way_id": 9}], [_crossing_at(4.5)])), route)
+    middles = [sum(span) / 2 for flag in result.flags for span in flag.ground_m]
+    assert sorted({round(at) for at in middles}) == [198, 682]
+
+
+def test_a_street_with_no_tags_is_down_as_unread() -> None:
+    """A tunnel found there before is not taken off it by a pass that could not look."""
+    ways = _lines([{"way_id": 7, "highway": "footway"}], [_crossing_at(0)])
+    result = _run(_Layers(ways=ways))
+    unread = result.unread_m["osm_hazard_tags"]
+    assert (unread[0][0], unread[-1][1]) == pytest.approx((0.0, 440.0))
+
+
 def test_a_railway_running_alongside_the_route_is_not_a_crossing() -> None:
     """The negative control the synthetic golden also carries."""
     alongside = LineString([(LON, LAT + 0.002), (LON + 0.005, LAT + 0.002)])
@@ -234,6 +250,12 @@ def test_a_watercourse_with_no_bridge_is_a_possible_crossing_at_low_confidence()
     assert entry is not None and entry.confidence == mod.CONFLATION_CONFIDENCE
 
 
+def test_an_unnamed_watercourse_is_not_called_nan() -> None:
+    """Most of the Ozarks' streams have no name, and a frame gives those a NaN."""
+    flow = _lines([{"permanent_identifier": "c", "gnis_name": float("nan")}], [_crossing_at(6.5)])
+    assert _run(_Layers(flowlines=flow)).flags[0].detail.startswith("an unnamed watercourse meets")
+
+
 def test_a_tagged_ford_is_a_different_and_stronger_claim() -> None:
     """`ford=yes` is somebody saying they have been there; the inferred crossing is not."""
     ways = _lines([{"way_id": 1, "highway": "path", "ford": "yes"}], [_crossing_at(0)])
@@ -263,6 +285,85 @@ def test_a_trunk_bridge_with_no_footway_is_flagged() -> None:
         [{"way_id": 1, "highway": "trunk", "bridge": "yes", "sidewalk": "no"}], [_crossing_at(0)]
     )
     assert "bridge_no_walkway" in _codes(_run(_Layers(ways=ways)))
+
+
+def _windy(monkeypatch: pytest.MonkeyPatch, wind_ms: float | None) -> list[int]:
+    """Answer every forecast site with one wind, and count how often a forecast was asked."""
+    asked: list[int] = []
+    when = datetime(2026, 9, 12, 7, 0)
+
+    def forecast(
+        route: Route, ctx: ScorerContext, day: date, *, etas: list[datetime]
+    ) -> RouteForecast:
+        assert len(etas) == len(route.points)
+        asked.append(1)
+        site = ForecastSite(index=0, route_index=0, lat=LAT, lon=LON, cum_dist_m=0.0)
+        hours = [
+            HourlyPoint(time=when + timedelta(hours=h), wind_speed_ms=wind_ms) for h in (-1, 1)
+        ]
+        return RouteForecast(sites=[SiteForecast(site=site, hours=hours)], utc_offset_hours=0.0)
+
+    monkeypatch.setattr(mod, "route_forecast", forecast)
+    return asked
+
+
+def test_a_bridge_is_read_on_both_of_its_sides() -> None:
+    """ "No" on the left and "separate" on the right was "no footway", and mirrored it was not."""
+    from longrun.core.scorers.hazards import has_walkway
+
+    def bridge(left: str | None, right: str | None) -> bool | None:
+        sides = {"sidewalk:left": left, "sidewalk:right": right}
+        return has_walkway({"highway": "primary"} | {k: v for k, v in sides.items() if v})
+
+    assert bridge("no", "separate") is bridge("separate", "no") is True
+    assert bridge("no", "no") is False
+    assert bridge("no", None) is bridge(None, "no") is bridge(None, None) is None
+
+
+def _bridge(points: int = 11) -> Any:
+    ways = _lines([{"way_id": 1, "highway": "cycleway", "bridge": "yes"}], [_crossing_at(0)])
+    route = _route(points)
+    etas = [datetime(2026, 9, 12, 7, 0)] * points
+    return mod.hazards(route, _segments(route), _ctx(_Layers(ways=ways)), etas)
+
+
+def _wind_entry(result: Any) -> Any:
+    return next((c for c in result.coverage if c.kind == "bridge_wind"), None)
+
+
+def test_a_long_bridge_in_a_strong_breeze_is_flagged_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two segments of one 440 m deck are one bridge, and a footway does not shelter it."""
+    _windy(monkeypatch, 14.0)
+    result = _bridge()
+    flags = [f for f in result.flags if f.reason_code == "bridge_high_wind"]
+    assert len(flags) == 1
+    assert "14 m/s (31 mph)" in (flags[0].detail or "")
+    assert flags[0].tier is Tier.COMFORT
+    assert _wind_entry(result).checked
+    assert result.measurements[0].values["bridge_wind_ms"] == 14.0
+
+
+def test_a_calm_bridge_is_measured_and_not_flagged(monkeypatch: pytest.MonkeyPatch) -> None:
+    _windy(monkeypatch, 4.0)
+    result = _bridge()
+    assert "bridge_high_wind" not in _codes(result)
+    assert result.measurements[0].values["bridge_wind_ms"] == 4.0
+
+
+def test_a_bridge_with_no_wind_forecast_is_not_a_calm_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    _windy(monkeypatch, None)
+    result = _bridge()
+    assert "bridge_high_wind" not in _codes(result)
+    assert "bridge_wind_ms" not in result.measurements[0].values
+    assert _wind_entry(result).checked is False
+    assert "no wind forecast at the ETA on 1 of 1 bridge(s)" in _wind_entry(result).reason
+
+
+def test_a_creek_bridge_asks_for_no_forecast(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = _windy(monkeypatch, 14.0)
+    result = _bridge(points=3)
+    assert asked == []
+    assert _wind_entry(result) is None
 
 
 def test_a_residential_bridge_with_no_footway_is_not_flagged() -> None:
@@ -380,33 +481,11 @@ def test_an_alert_is_placed_against_the_day_it_covers() -> None:
     assert covers_day(alert, date(2026, 9, 20)) is False
 
 
-def test_a_run_beyond_the_alert_horizon_is_unknown_not_an_all_clear() -> None:
-    """NWS publishes active alerts, not forecasts of them. Silence at three weeks out is
-    not the same claim as "no flood warning is in force"."""
-    from longrun.core.data.alerts import route_alerts
-
-    far = date(2026, 9, 12).replace(day=12).toordinal() + ALERT_HORIZON_DAYS + 5
-    result = route_alerts(_route(), _ctx(_Layers()), date.fromordinal(far))
-    assert result.beyond_horizon
-    assert not result.sites
-
-
-def test_alerts_are_deduplicated_across_sites() -> None:
-    """Adjacent sample points share a warning zone, so the same alert comes back twice."""
-    alert = Alert("Flood Warning", "Severe", "same headline", None, None)
-    from longrun.core.data.forecast import ForecastSite
-
-    site = ForecastSite(index=0, route_index=0, lat=LAT, lon=LON, cum_dist_m=0.0)
-    route_result = RouteAlerts(
-        sites=[SiteAlerts(site=site, alerts=[alert]), SiteAlerts(site=site, alerts=[alert])]
+def test_the_question_is_the_same_for_every_line() -> None:
+    """A recording is found by it, so a change here loses every one of them."""
+    assert args_hash(alert_args()) == (
+        "5fa7023d49a3091d4ae99ed488a537f7ba636d2077e77db37659ea6692d735f9"
     )
-    assert len(route_result.all_alerts) == 1
-
-
-def test_the_alert_cache_key_rounds_so_nearby_sites_share_it() -> None:
-    a = alert_args(37.795512, -122.400031, date(2026, 9, 12))
-    b = alert_args(37.795489, -122.399977, date(2026, 9, 12))
-    assert a == b
 
 
 def test_alerts_are_recorded_against_the_route_not_a_segment(monkeypatch: Any) -> None:
@@ -422,12 +501,7 @@ def test_alerts_are_recorded_against_the_route_not_a_segment(monkeypatch: Any) -
         "2026-09-11T00:00:00+00:00",
         "2026-09-13T00:00:00+00:00",
     )
-    site = alerts_mod.ForecastSite(index=0, route_index=0, lat=LAT, lon=LON, cum_dist_m=0.0)
-    monkeypatch.setattr(
-        alerts_mod,
-        "route_alerts",
-        lambda *a, **k: RouteAlerts(sites=[SiteAlerts(site=site, alerts=[alert])]),
-    )
+    monkeypatch.setattr(alerts_mod, "route_alerts", lambda *a, **k: RouteAlerts(alerts=[alert]))
     result = _run(_Layers())
     flood = [f for f in result.flags if f.reason_code == "flood_warning"]
     assert flood and flood[0].segment_id == ROUTE_SUMMARY_ID

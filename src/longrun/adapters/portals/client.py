@@ -113,13 +113,34 @@ def stale_reason(entry: CatalogEntry, updated: date | None, day: date) -> str | 
     return None
 
 
+def outside_reason(entry: CatalogEntry, polygon: Any) -> str | None:
+    """Why a dataset has nothing to say about this corridor, or `None` when it may.
+
+    Only for a row that states an `extent`. A corridor that pokes out of the box is asked
+    about: the part inside is real, and such a row is never `complete`.
+    """
+    if entry.extent is None:
+        return None
+    box = snap_bbox(getattr(polygon, "bounds", None))
+    if box is None:
+        return None
+    west, south, east, north = entry.extent
+    if box[0] <= east and box[2] >= west and box[1] <= north and box[3] >= south:
+        return None
+    return f"{entry.name} covers only part of this agency's ground, and not this corridor"
+
+
 def fetch_portal(
     entry: CatalogEntry, polygon: Any, day: date, ctx: AdapterContext
 ) -> AdapterResult:
     """One dataset's answer for one corridor and day, cached, mapped and never raised out of."""
-    from longrun.adapters.base import AdapterResult, describe
+    from longrun.adapters.base import POINTS_NOTE, AdapterResult, describe
     from longrun.adapters.portals.catalog import to_features
     from longrun.core.data.cache import CacheMiss, fetch
+
+    outside = outside_reason(entry, polygon)
+    if outside is not None:
+        return AdapterResult(reason=outside, source_url=entry.page)
 
     client = platform(entry.platform)
     week = week_of(day)
@@ -130,6 +151,7 @@ def fetch_portal(
             meta_args(entry.name, week),
             week,
             client.metadata(entry, ctx),
+            kept=entry.kept,
         )
     except Exception as exc:  # noqa: BLE001 - a portal that is down is a reason
         # A cassette that lacks the metadata lacks the rows too, and says so in the same
@@ -140,6 +162,8 @@ def fetch_portal(
             source_url=entry.page,
         )
     updated = _date(meta.get("updated") if isinstance(meta, dict) else None)
+    if updated is None and entry.dated_by == "survey":
+        updated = entry.survey.read_on
     stale = stale_reason(entry, updated, day)
     if stale is not None:
         return AdapterResult(reason=stale, source_url=entry.page)
@@ -158,12 +182,13 @@ def fetch_portal(
             portal_args(entry.name, bbox, day),
             day,
             client.produce(entry, bbox, day, ctx),
+            kept=entry.kept,
         )
     except Exception as exc:  # noqa: BLE001 - a portal that is down is a reason
         return AdapterResult(reason=describe(exc), source_url=entry.page)
 
     records = client.rows(payload)
-    mapped = to_features(entry, records)
+    mapped = to_features(entry, records, day)
     reason = None
     if records and not mapped.features:
         # Every record failing is one wrong column name far more often than many bad rows,
@@ -177,6 +202,7 @@ def fetch_portal(
         reason=reason,
         vintage=f"{entry.platform}-{updated.isoformat()}" if updated else None,
         source_url=entry.page,
+        note=POINTS_NOTE if entry.points_only else None,
     )
 
 
@@ -201,6 +227,7 @@ __all__ = [
     "SNAP_DEG",
     "fetch_portal",
     "meta_args",
+    "outside_reason",
     "platform",
     "portal_args",
     "snap_bbox",

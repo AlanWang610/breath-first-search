@@ -1,5 +1,5 @@
 /**
- * The read-only panels (scope 10.3): metrics, trade-offs, coverage, preferences, regions.
+ * The read-only panels about the open plan (scope 10.3): metrics, trade-offs, coverage.
  *
  * Every one of these renders an absence as an absence. That is the whole reason they are
  * hand-written rather than a generic JSON viewer: the backend spends real effort keeping
@@ -7,7 +7,9 @@
  * `checked: false` and a reason, a jurisdiction nobody had an adapter for — and a panel
  * that printed `0`, or omitted the row, would throw all of it away at the last step.
  */
-import type { CoverageEntry, Plan, Region, TradeOff } from "../api";
+import type { CoverageEntry, Plan, TradeOff } from "../api";
+import { groundOf, isUnverified, notesOf } from "../lib/coverage";
+import { flagText, tierColour, unsaidRouteFlags } from "../lib/plan";
 import { drawnWithLine } from "../lib/vector";
 
 function fmt(value: number | null | undefined, digits = 1, suffix = ""): string {
@@ -22,7 +24,8 @@ export function MetricsPanel({ plan }: { plan: Plan }) {
       <h2>Acceptance metrics</h2>
       <dl className="kv">
         <dt>Length</dt>
-        <dd>{fmt((plan.route.length_m ?? 0) / 1000, 2, " km")}</dd>
+        {/* The last point's distance: `length_m` is computed on the server and not sent. */}
+        <dd>{fmt((plan.route.points[plan.route.points.length - 1]?.cum_dist_m ?? 0) / 1000, 2, " km")}</dd>
         <dt>At LTS 3 or worse</dt>
         <dd>
           {fraction === null || fraction === undefined
@@ -92,8 +95,13 @@ export function TradeOffsPanel({ tradeOffs }: { tradeOffs: TradeOff[] }) {
   );
 }
 
+/**
+ * What was not checked, and what was checked with something to say about it: a page read by a
+ * model and reviewed by nobody (UNVERIFIED), or a source that gives a closure as one point.
+ */
 export function CoveragePanel({ entries }: { entries: CoverageEntry[] }) {
   const unchecked = entries.filter((entry) => !entry.checked);
+  const notes = notesOf(entries);
   return (
     <section className="panel">
       <h2>
@@ -107,79 +115,118 @@ export function CoveragePanel({ entries }: { entries: CoverageEntry[] }) {
             <li key={`${entry.source}-${index}`}>
               <strong>{entry.source}</strong>
               {entry.jurisdiction ? <span className="muted"> · {entry.jurisdiction}</span> : null}
+              {groundOf(entry) ? <span className="muted"> · {groundOf(entry)}</span> : null}
               {entry.tier ? <span className="muted"> · tier {entry.tier}</span> : null}
               <div className="muted small">{entry.reason ?? "not checked"}</div>
             </li>
           ))}
         </ul>
       )}
+      {notes.length > 0 && (
+        <>
+          <h3>Answered, with a note</h3>
+          <ul className="coverage">
+            {notes.map((note) => (
+              <li key={`${note.source}-${note.tier}-${note.reason}`}>
+                <strong>{note.source}</strong>
+                {note.tier ? <span className="muted"> · tier {note.tier}</span> : null}
+                {note.given ? <span className="muted"> · answered {note.given}</span> : null}
+                <div className={isUnverified(note) ? "unverified small" : "muted small"}>{note.reason}</div>
+                {note.places.map((place) => (
+                  <div className="small" key={place}>
+                    {place}
+                  </div>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 }
 
-export function WarningsPanel({ plan }: { plan: Plan }) {
-  const all = [...(plan.pacing_caveats ?? []), ...(plan.warnings ?? [])];
-  if (all.length === 0) return null;
+/** How the warning about closed ground begins (`CLOSED_SAID` in `core/plan/warnings.py`). */
+const CLOSED_SAID = "DO NOT RUN THIS LINE AS IT IS.";
+
+/** What comes before every other warning (`closed_first`, beside it). */
+const SAID_FIRST = [
+  "MADE OFFLINE:",
+  CLOSED_SAID,
+  "This line runs along a road said to be closed",
+  "HIGH WATER AT YOUR HOUR",
+  "SHUT AT YOUR HOUR",
+  "HEAT WAS NOT CHECKED",
+  "DANGEROUS TRAFFIC:",
+  "DANGEROUS HEAT:",
+  "A long way without open water:",
+  "Failed check ",
+];
+
+const closedGround = (plan: Plan) => (plan.warnings ?? []).filter((text) => text.startsWith(CLOSED_SAID));
+
+/** Above the map: everything under it reads as a run somebody can go on. */
+export function ClosedBanner({ plan }: { plan: Plan }) {
+  return closedGround(plan).map((text) => (
+    <p key={text} className="closed" role="alert">
+      {text}
+    </p>
+  ));
+}
+
+/**
+ * How the plan was made: what was settled, left out or not looked at. None of it is needed to run
+ * the line, or it would be a warning; it was on the printed sheet and nowhere on this page.
+ */
+export function NotesPanel({ plan }: { plan: Plan }) {
+  const notes = [...new Set(plan.manifest?.degradation ?? [])];
+  if (notes.length === 0) return null;
   return (
     <section className="panel">
-      <h2>Warnings</h2>
-      <ul>
-        {all.map((warning) => (
-          <li key={warning}>{warning}</li>
+      <h2>How this plan was made</h2>
+      <ul className="small">
+        {notes.map((note) => (
+          <li key={note}>{note}</li>
         ))}
       </ul>
     </section>
   );
 }
 
-export function PreferencePanel({ profile }: { profile: Plan["profile"] | null }) {
-  if (!profile) return null;
-  const rows = Object.entries(profile).filter(
-    ([, entry]) => entry && typeof entry === "object" && "provenance" in entry,
-  );
+function Said({ lines }: { lines: string[] }) {
+  if (lines.length === 0) return null;
   return (
-    <section className="panel">
-      <h2>Preferences</h2>
-      {/* Provenance is the point, not a detail. `stated` outranks `inferred` outranks
-          `default` (scope 6.3), and the store refuses a write that would lower one, so a
-          panel that hid it could not show the one distinction every write turns on. */}
-      <table className="profile">
-        <tbody>
-          {rows.map(([key, entry]) => (
-            <tr key={key}>
-              <td>{key.replace(/_/g, " ")}</td>
-              <td className="mono">{JSON.stringify(entry.value)}</td>
-              <td className={`prov prov-${entry.provenance}`}>{entry.provenance}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
+    <ul>
+      {lines.map((line) => (
+        <li key={line}>{line}</li>
+      ))}
+    </ul>
   );
 }
 
-export function RegionsPanel({ regions }: { regions: Region[] }) {
-  if (regions.length === 0) return null;
+export function WarningsPanel({ plan }: { plan: Plan }) {
+  // The server's order, which the printed sheet has too; the pacing model's own go after these.
+  const first = (plan.warnings ?? []).filter((text) => SAID_FIRST.some((start) => text.startsWith(start)));
+  const rest = (plan.warnings ?? []).filter((text) => !first.includes(text));
+  // On no segment, so there is nothing on the map to hover: a flood warning is said here or
+  // nowhere on the page.
+  const whole = unsaidRouteFlags(plan);
+  const after = [...(plan.pacing_caveats ?? []), ...rest];
+  if (first.length === 0 && after.length === 0 && whole.length === 0) return null;
   return (
     <section className="panel">
-      <h2>Regions</h2>
-      <ul className="regions">
-        {regions.map((region) => {
-          const steps = region.steps ?? {};
-          const done = Object.values(steps).filter(Boolean).length;
-          const total = Object.keys(steps).length;
-          return (
-            <li key={region.name}>
-              <strong>{region.name}</strong>{" "}
-              {/* "not built" and "does not exist" are different answers, so an unbuilt
-                  region is listed rather than omitted. */}
-              <span className="muted">
-                {region.built ? `${done}/${total} steps` : "not built"}
-              </span>
+      <h2>Warnings</h2>
+      <Said lines={first} />
+      {whole.length > 0 && (
+        <ul className="reasons">
+          {whole.map((flag) => (
+            <li key={`${flag.reason_code}-${flag.detail}`} style={{ borderColor: tierColour(flag.tier) }}>
+              {flagText(plan, flag)}
             </li>
-          );
-        })}
-      </ul>
+          ))}
+        </ul>
+      )}
+      <Said lines={after} />
     </section>
   );
 }

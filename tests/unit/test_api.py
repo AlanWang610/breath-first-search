@@ -24,7 +24,7 @@ import pytest
 
 from longrun.core.models.geometry import LatLon, Route, RoutePoint
 from longrun.core.models.plan import Plan
-from longrun.core.models.request import PlanRequest
+from longrun.core.models.request import LockedRange, PlanRequest
 from longrun.core.plan.scratchpad import Scratchpad
 
 fastapi = pytest.importorskip("fastapi", reason="the api extra is not installed")
@@ -261,6 +261,18 @@ def test_a_submission_takes_the_same_fields_the_cli_does(client: Any) -> None:
         # has its own test in `test_cli.py`.
         "avoid_names",
         "avoid_polygons",
+        # M34, with `longrun plan`'s flags of the same names in the same commit;
+        # `overrides` is `--set`, and `total_budget_min` is `--total-budget` as a number.
+        "loop",
+        "start_window",
+        "earliest_start",
+        "arrive_by",
+        "total_budget",
+        "total_budget_min",
+        "tolerance_pct",
+        "overrides",
+        # ADR 0131, with `--minutes`.
+        "minutes",
     }
 
 
@@ -279,6 +291,11 @@ def test_a_submission_asking_for_two_vectors_is_refused(client: Any) -> None:
 
     assert response.status_code == 422
     assert "two vectors" in response.text
+
+
+def test_true_is_not_one_minute_to_search(client: Any) -> None:
+    asked = {"start": "37.7955,-122.3937", "end": "37.7715,-122.4686", "date": "2026-09-15"}
+    assert client.post("/api/plans", json={**asked, "minutes": True}).status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -353,6 +370,9 @@ def test_a_submissions_vector_is_the_one_its_plan_is_drawn_with_and_says_so(
     )
     monkeypatch.setenv("LONGRUN_FIXTURES", str(tmp_path / "empty"))
     monkeypatch.setenv("LONGRUN_OFFLINE", "1")
+    # Offline is only to keep the scorers off the network. Over a runner's own cache it would
+    # refuse a plan that was never made there (ADR 0116), so this one is a recording.
+    monkeypatch.setattr("longrun.runtime.is_dated", lambda *args: False)
 
     submission = PlanSubmission(
         start="37.7955,-122.3937",
@@ -633,7 +653,18 @@ def test_a_via_goes_in_in_route_order_and_the_line_is_left_where_it_was(
     ]
     assert after.route.points == before.points, "nothing here routes"
     messages = " ".join(event.message for event in runner.events(job_id))
-    assert "re-route to honour it" in messages, "a via nobody has routed through says so"
+    assert "drawn without it" in messages, "a via nobody has routed through says so"
+    # And a repaired line cannot be re-routed, which this told its runner to do.
+    assert f"longrun repair {scored} --out DIR" in messages and "re-route" not in messages
+
+
+def test_a_point_or_an_area_on_a_plan_that_can_be_drawn_again_says_to_do_that(
+    client: Any, runner: Any, routable: Path
+) -> None:
+    at = f"{EDIT_LAT},{EDIT_LON + 4 * EDIT_STEP}"
+    for gesture, body in (("via", {"at": at}), ("avoid", {"polygon": _ring(0.002)})):
+        job_id = _applied(runner, client.post(f"/api/plans/editable/{gesture}", json=body))
+        assert "; re-route to " in " ".join(event.message for event in runner.events(job_id))
 
 
 def test_a_via_that_does_not_read_as_a_coordinate_is_refused(client: Any, scored: Path) -> None:
@@ -671,6 +702,7 @@ def test_a_drawn_polygon_is_rounded_server_side(client: Any, runner: Any, scored
     assert all(value == round(value, 6) for point in ring for value in point)
     messages = " ".join(event.message for event in runner.events(job_id))
     assert "drawn without it" in messages, "the frozen policy is admitted, not papered over"
+    assert "Repair on the page, or longrun repair" in messages and "re-route" not in messages
 
 
 def test_two_drawn_areas_get_two_ids(client: Any, runner: Any, scored: Path) -> None:
@@ -728,9 +760,14 @@ def test_choosing_an_alternative_splices_locks_and_rescores_in_one_request(
     assert after.route.source == "edited"
     assert after.route.length_m != before.route.length_m
     assert after.id == before.id, "the same plan with a different line"
-    assert [(lock.start_m, lock.end_m, lock.source) for lock in after.request.locked] == [
-        (800.0, 1300.0, "user")
-    ]
+    (lock,) = after.request.locked
+    assert (lock.start_m, lock.source) == (800.0, "user")
+    grew = after.route.length_m - before.route.length_m
+    assert lock.end_m == pytest.approx(1300.0 + grew), "the lock covers the line that was chosen"
+    # It runs 200 m north of the line and nothing leads to it. Only the command line said so.
+    [jumps] = [said for said in after.warnings if said.startswith("The line jumps ")]
+    assert "at km 0.80 and " in jumps
+    assert jumps in [event.message for event in runner.events(response.json()["job_id"])]
 
 
 def test_the_new_stretch_of_an_edited_line_has_no_elevation_and_the_plan_says_so(
@@ -825,7 +862,7 @@ def routable(scored: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> P
     monkeypatch.setattr(
         "longrun.core.routing.cached.CachedRouter", lambda router, *args, **kwargs: router
     )
-    monkeypatch.setenv("LONGRUN_GRAPHHOPPER_URL", "http://router.test:8989")
+    monkeypatch.setenv("LONGRUN_GRAPHHOPPER_URL_BAYAREA", "http://router.test:8989")
     monkeypatch.setenv("LONGRUN_FIXTURES", str(tmp_path))
     _DrawingRouter.asked = []
     _DrawingRouter.down = False
@@ -890,6 +927,89 @@ def test_a_reroute_draws_with_the_vector_the_plan_was_drawn_with(
     (asked,) = _DrawingRouter.asked
     assert asked["custom_model"], "a fitted plan was redrawn with no costing model"
     assert _stored(routable).manifest.drawn_with == fitted
+
+
+def _main_street(tmp_path: Path) -> None:
+    """The street the stored line runs along, block by block."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    at = [(EDIT_LON + i * EDIT_STEP, EDIT_LAT) for i in range(21)]
+    gpd.GeoDataFrame(
+        {"name": ["Main Street"] * 20, "ref": [None] * 20, "highway": ["primary"] * 20},
+        geometry=[LineString(block) for block in zip(at, at[1:], strict=False)],
+        crs="EPSG:4326",
+    ).to_file(tmp_path / "ways.gpkg", driver="GPKG")
+
+
+def _name(plan_path: Path, *names: str) -> None:
+    plan = _stored(plan_path)
+    request = plan.request.model_copy(update={"avoid_names": list(names)})
+    plan_path.write_text(
+        plan.model_copy(update={"request": request}).model_dump_json(indent=2), encoding="utf-8"
+    )
+
+
+def test_a_reroute_stays_off_the_streets_the_plan_was_to_stay_off(
+    client: Any, runner: Any, routable: Path, tmp_path: Path
+) -> None:
+    """An area for a name was never stored with the plan, so a redraw drew as if no street had
+    been named: 868 m of West Burnside, on a plan made to stay off it."""
+    _main_street(tmp_path)
+    _name(routable, "Main Street")
+    _applied(runner, client.post("/api/plans/editable/avoid", json={"polygon": _ring(0.002)}))
+
+    job = _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+
+    asked, without = _DrawingRouter.asked
+    streets = [a["properties"].get("asked") for a in asked["avoid_polygons"]]
+    assert "Main Street" in streets and None in streets, "the street and the drawn area, both"
+    assert [a["properties"] for a in without["avoid_polygons"]] == [{}], "what avoiding it cost"
+    said = "avoid 'Main Street': closed to running along it"
+    assert any(said in event.message for event in runner.events(job))
+    after = _stored(routable)
+    assert any(said in note for note in after.manifest.degradation)
+    assert any("run along Main Street, which you asked" in w for w in after.warnings)
+
+
+def test_a_reroute_says_a_street_that_is_not_there_was_not_avoided(
+    client: Any, runner: Any, routable: Path, tmp_path: Path
+) -> None:
+    _main_street(tmp_path)
+    _name(routable, "Highway 19")
+
+    job = _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+
+    said = "no street called Highway 19 was found near this route, so it was not avoided"
+    assert any(said in event.message for event in runner.events(job))
+    shown = client.get("/api/plans/editable").json()
+    assert any(said in line for line in shown["warnings"])
+    assert not any(asked["avoid_polygons"] for asked in _DrawingRouter.asked)
+
+
+def test_a_reroute_opens_a_street_the_start_is_shut_in_by_and_the_sheet_says_so(
+    client: Any, runner: Any, routable: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.core.plan.avoided import OPENED_SAID
+    from longrun.core.routing.base import NoRouteError
+
+    _main_street(tmp_path)
+    _name(routable, "Main Street")
+    draw = _DrawingRouter.route
+
+    def shut_in(self: Any, waypoints: list[LatLon], **kwargs: Any) -> Route:
+        for area in kwargs.get("avoid_polygons") or []:
+            if "multiply_by" not in area["properties"]:
+                raise NoRouteError(waypoints[0], waypoints[-1])
+        return draw(self, waypoints, **kwargs)
+
+    monkeypatch.setattr(_DrawingRouter, "route", shut_in)
+
+    _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+    redrawn = [w for w in _stored(routable).warnings if w.startswith(OPENED_SAID)]
+    _applied(runner, client.post("/api/plans/editable/lock", json={"start_m": 0, "end_m": 100}))
+
+    assert len(redrawn) == 1 and "Main Street" in redrawn[0]
 
 
 def test_a_plan_with_nothing_to_route_between_is_refused_before_a_job_starts(
@@ -1086,3 +1206,72 @@ def test_a_misconfigured_provider_is_a_reason_and_not_a_500(
     assert response.status_code == 200
     assert response.json()["provider"] is None
     assert "LONGRUN_TILE_URL" in response.json()["reason"]
+
+
+def test_a_field_nobody_knows_is_refused_rather_than_dropped(client: Any) -> None:
+    """A misspelled `arrive_by` was a plan made without its last train."""
+    body = {"start": "39.0,-94.6", "end": "39.01,-94.6", "date": "2026-09-12"}
+
+    answer = client.post("/api/plans", json=body | {"arive_by": "21:00"})
+
+    assert answer.status_code == 422
+    assert "arive_by" in answer.text
+
+
+def test_a_point_the_locked_street_keeps_the_line_from_is_said_with_how_far(
+    client: Any, runner: Any, routable: Path
+) -> None:
+    """A lock and a point 645 m from it came back as "same line", nothing failed and nothing
+    said: the redraw went to the point, and the locked street was put back over it."""
+    far = f"{EDIT_LAT + 0.005},{EDIT_LON + 10 * EDIT_STEP}"
+    length = _stored(routable).route.length_m
+    held = {"start_m": 0.1 * length, "end_m": 0.9 * length}
+    _applied(runner, client.post("/api/plans/editable/lock", json=held))
+    _applied(runner, client.post("/api/plans/editable/via", json={"at": far}))
+    assert any("Failed check 11" in w for w in _stored(routable).warnings), "before any redraw"
+
+    _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+
+    after = _stored(routable)
+    [said] = [w for w in after.warnings if w.startswith("Not both could be kept: a locked")]
+    assert "via point 1" in said and "The lock was kept" in said and "55" in said
+    assert after.verify is not None and 11 in [c.number for c in after.verify.failures]
+
+
+def test_a_reroute_reads_a_name_spelled_wrong_as_the_street_it_can_only_be(
+    client: Any, runner: Any, routable: Path, tmp_path: Path
+) -> None:
+    _main_street(tmp_path)
+    _name(routable, "Main Stret")
+
+    for _ in range(2):  # The second reads it afresh, from what was typed.
+        _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+        after = _stored(routable)
+        assert after.request.avoid_names == ["Main Stret"]
+        assert after.avoid_read == {"Main Stret": "Main Street"}
+        [read] = [w for w in after.warnings if "'Main Stret' was read as Main Street" in w]
+        [along] = [w for w in after.warnings if " of this route run along " in w]
+        assert "along Main Street (your 'Main Stret'), which you asked to avoid" in along
+
+
+def test_a_redraw_that_moved_nothing_still_checks_what_is_asked_of_it_now(
+    client: Any, runner: Any, routable: Path
+) -> None:
+    """As stored before an edit made the checks again: a point, and the report from before it."""
+    plan = _stored(routable)
+    length = plan.route.length_m
+    asked = plan.request.model_copy(
+        update={
+            "via": [LatLon(lat=EDIT_LAT + 0.005, lon=EDIT_LON + 10 * EDIT_STEP)],
+            "locked": [LockedRange(start_m=0.1 * length, end_m=0.9 * length)],
+        }
+    )
+    stale = plan.model_copy(update={"request": asked})
+    routable.write_text(stale.model_dump_json(indent=2), encoding="utf-8")
+    assert stale.verify is not None and 11 not in [c.number for c in stale.verify.failures]
+
+    _applied(runner, client.post("/api/plans/editable/reroute", json={}))
+
+    after = _stored(routable)
+    assert after.verify is not None and 11 in [c.number for c in after.verify.failures]
+    assert any(w.startswith("Failed check 11") for w in after.warnings)

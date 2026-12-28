@@ -58,3 +58,10 @@ If a raster source ever becomes date-dependent — a daily fire-perimeter raster
 surface — it stops being content-addressed and the argument collapses. Such a source
 belongs behind `cache.fetch` like any other dated API, fetched as bytes rather than read
 through GDAL.
+
+## Amended 2026-12-24 (ADR 0089)
+
+A region build now stages its terrain and canopy locally, and a plan inside a built region reads
+those. The rules above still govern the remote read, which is what a route outside every built
+region has. "Rasters are immutable" was also too strong: USGS rewrites a 3DEP tile in place under
+the same URL, so a staged copy records the date it was published.

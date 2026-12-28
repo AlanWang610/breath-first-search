@@ -19,10 +19,21 @@ import json
 import re
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 from tests.golden import harness
-from tests.golden.expectation import describe_difference, digest, serialize
+from tests.golden.expectation import describe_difference, digest, serialize, settled
+
+from longrun.core.data.file_store import FileLayerStore
+from longrun.core.data.frames import TAGS_COLUMN, frame_tags
+from longrun.core.export.markers import dangers, distance_markers
+from longrun.core.routing.lts import (
+    AADT_CONFLATED_COLUMN,
+    HPMS_SPEED_COLUMN,
+    SURVEY_SOURCE_COLUMN,
+    SURVEY_SPEED_COLUMN,
+)
 
 pytestmark = pytest.mark.golden
 
@@ -146,7 +157,7 @@ def test_the_route_matches_its_expectation(
         pytest.skip(f"rewrote {expected_path.relative_to(harness.ROUTES_DIR.parent.parent)}")
 
     expected = json.loads(expected_path.read_text(encoding="utf-8"))
-    assert actual == expected, (
+    assert settled(actual) == settled(expected), (
         f"{name} no longer scores the way it used to.\n\n"
         f"{describe_difference(expected, actual)}\n"
         "If this change is intended, rerun with --update-golden and review the diff."
@@ -163,10 +174,59 @@ def test_the_route_matches_its_expectation(
     # is precisely the failure scope 9's first output has had since M1: `gpx_write` took a
     # `waypoints` argument for nine milestones and no caller ever passed one.
     assert run.gpx, f"{name} wrote no course.gpx"
-    assert run.gpx.count("<wpt") == len(run.plan.waypoints), (
-        f"{name} carries {len(run.plan.waypoints)} waypoints and its GPX has "
-        f"{run.gpx.count('<wpt')}"
+    # The distance markers, and where a dangerous road begins, are added by the exporter and are
+    # not on the plan (scope 7.8).
+    added = [*distance_markers(run.plan.route), *dangers(run.plan)]
+    placed = len(run.plan.waypoints) + len(added)
+    assert run.gpx.count("<wpt") == placed, (
+        f"{name} carries {placed} waypoints and markers and its GPX has {run.gpx.count('<wpt')}"
     )
+
+
+def test_a_plan_from_live_shaped_layers_is_the_plan_from_the_fixture(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A fixture has a column per OSM tag and a live region has one `tags` column (ADR 0090).
+
+    Every other golden runs on the first shape. The crossings scorer once asked a frame for its
+    `highway` column, so on every live plan it found no road to cross and check 8 passed, with
+    the whole suite green.
+    """
+    load = FileLayerStore._load
+    #: What each OSM table has beside its tags; the merged way inputs are columns too.
+    kept = {
+        "ways": {
+            "way_id",
+            SURVEY_SPEED_COLUMN,
+            SURVEY_SOURCE_COLUMN,
+            AADT_CONFLATED_COLUMN,
+            HPMS_SPEED_COLUMN,
+        },
+        "nodes": {"node_id", "kind"},
+        "amenities": {"osm_id", "kind"},
+        "railways": {"way_id"},
+    }
+    nested: dict[str, Any] = {}
+
+    def as_live(self: FileLayerStore, layer: str) -> Any:
+        frame = load(self, layer)
+        if layer not in kept:
+            return frame
+        if layer not in nested:
+            own = [c for c in frame.columns if c in kept[layer]]
+            live = frame[[*own, "geometry"]].copy()
+            live[TAGS_COLUMN] = frame_tags(frame[[c for c in frame.columns if c not in own]])
+            nested[layer] = live
+        return nested[layer]
+
+    monkeypatch.setattr(FileLayerStore, "_load", as_live)
+    directory = harness.ROUTES_DIR / "kc-stateline"
+    run = harness.run(directory, tmp_path / "out")
+
+    expected = json.loads((directory / "expected.json").read_text(encoding="utf-8"))
+    actual = digest(run.plan, run.scratchpad)
+    assert set(nested) == set(kept)
+    assert settled(actual) == settled(expected), describe_difference(expected, actual)
 
 
 @pytest.mark.parametrize("name", ROUTE_NAMES)
@@ -184,6 +244,18 @@ def test_the_sheet_reports_what_was_not_checked(
     assert "Coverage" in run.sheet
     for entry in run.plan.coverage.unchecked()[:3]:
         assert entry.source in run.sheet
+
+
+def test_a_road_with_no_sidewalk_and_no_word_of_a_shoulder_is_among_the_warnings(
+    golden_run: harness.GoldenRunner,
+) -> None:
+    """Way 103 of `synthetic-hazards` is `sidewalk=no` and has no shoulder tag (scope 12)."""
+    run = golden_run("synthetic-hazards")
+    said = "Shoulder data is missing on 0.4 of 4.0 km (10%), on roads with no sidewalk"
+    assert len([text for text in run.plan.warnings if text.startswith(said)]) == 1
+    assert run.sheet.partition("## Warnings")[2].count(said) == 1
+    # The Embarcadero and Kearny Street have theirs beside them, mapped as ways of their own.
+    assert "Shoulder data is missing" not in golden_run("bay-urban").sheet
 
 
 @pytest.mark.parametrize("name", ROUTE_NAMES)

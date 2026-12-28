@@ -92,3 +92,16 @@ reach the stop. GTFS-RT is not built.**
 
 The same as ADR 0043's: a same-day use case, and an agency RT feed whose terms grant
 redistribution, so it could be recorded and tested.
+
+## Addendum, 2026-12-24
+
+GTFS-RT is built, for a run in the next two hours and for alerts, and `frequencies.txt` is
+expanded (ADR 0079). Everything else here stands.
+
+## Addendum, 2026-12-26: whose buses are not on the board
+
+Where one agency at a shared pole could not be read and another had departures, the other's were
+shown and the first was not named. In the week before Kansas City's own calendar began, Union
+Station had two suburban buses and no word of the rest; so had San Francisco's stations of BART.
+A board now carries `not_read`, one reason for each agency at the pole that is not on it, and
+`boards_near` lists the nearest stop of every agency, past its limit of stations if need be.

@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 from longrun.adapters.base import AdapterResult, describe
 from longrun.adapters.keys import NPS
+from longrun.core.data.outage import MAX_SILENCES, guarded, within
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable
@@ -106,7 +107,7 @@ def per_park(
         if key is None:
             # Peek before refusing (M17): NPS data is US public domain, so a recorded payload
             # may be committed, and a cassette CI could never replay is no cassette at all.
-            recorded = peek(ctx.cache, tool, args, day)
+            recorded = peek(ctx.cache, tool, args, day, any_age=False)
             if recorded is None:
                 return AdapterResult(reason=NPS.missing_reason(), source_url=url, key_missing=True)
             payloads.append(recorded)
@@ -128,22 +129,28 @@ def _pages(
     def produce() -> Any:
         import httpx
 
+        def one(start: int) -> Any:
+            response = httpx.get(
+                url,
+                params={"parkCode": code, "limit": PAGE_SIZE, "start": start, **params},
+                headers={"X-Api-Key": key},
+                timeout=within(HTTP_TIMEOUT_S),
+                follow_redirects=True,
+            )
+            response.raise_for_status()
+            return response.json()
+
         records: list[Any] = []
         total: int | None = None
         for _ in range(MAX_PAGES):
             ctx.budget.spend_api_call()
-            response = httpx.get(
-                url,
-                params={"parkCode": code, "limit": PAGE_SIZE, "start": len(records), **params},
-                headers={"X-Api-Key": key},
-                timeout=HTTP_TIMEOUT_S,
-                follow_redirects=True,
+            page = guarded(
+                ctx.budget, httpx.URL(url).host, lambda: one(len(records)), patience=MAX_SILENCES
             )
-            response.raise_for_status()
-            page = response.json()
             data = page.get("data") if isinstance(page, dict) else None
             if not isinstance(data, list):
-                break
+                # Kept for the day, it would say that the park has no alerts.
+                raise ValueError(f"NPS answered for {code} without a list of records")
             records.extend(data)
             total = int(page.get("total") or 0)
             if not data or len(records) >= total:

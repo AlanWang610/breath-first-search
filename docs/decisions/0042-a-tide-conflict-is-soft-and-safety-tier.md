@@ -35,7 +35,8 @@ inconvenienced. A tidal causeway that floods behind you removes the way back, an
 you are standing on is the hazard. That is what "no amount of everything below buys it back"
 describes.
 
-*The instruction to the runner is a different verb.* A gate is solved by **starting earlier**.
+*The instruction to the runner is a different verb.* A gate is solved by **starting at another
+hour**, most often a later one.
 A high water is solved by **waiting** — at the near edge of the stretch, for the water to fall.
 Those are different numbers with different meanings, which is why this ships
 `tide_wait_to_low_water_min` rather than folding the tide into the existing start shift.
@@ -114,9 +115,9 @@ the tide matters and silence would be indistinguishable from an inland route.
   early returns each called `_summarise`, so a second question asked after any of them would
   have been skipped on exactly the routes that took them — a route with no parks layer is
   precisely a route that could still be on a beach.
-* **`start_time_optimizer` sees a second time-dependent output from this scorer.** It already
-  re-runs `access_hours` across the sweep, so a tide conflict moves with the start like
-  everything else; what it must not do is read `tide_wait_to_low_water_min` as a start shift.
+* **`start_time_optimizer` sees a second time-dependent output from this scorer.** This said that
+  it already re-ran `access_hours` across the sweep. It did not until 2026-12-27 ([ADR 0152](0152-a-start-is-judged-by-what-is-shut-when-the-runner-gets-there.md)).
+  What it must not do is read `tide_wait_to_low_water_min` as a start shift.
 
 ## What would make us revisit
 
@@ -140,3 +141,19 @@ path elevation in the tide's datum costs. VDatum would remove the guess and add 
 weighted sums within a tier, so two candidates differing only by a tide conflict *can* be
 offered as a trade-off. If that reads badly to users — "would you like the route that
 floods?" — the answer is a rule in `arbitrate`, not a tier change.
+
+## Addendum, 2026-12-27: the start is chosen with the tide in view
+
+Until [ADR 0152](0152-a-start-is-judged-by-what-is-shut-when-the-runner-gets-there.md)
+no start was compared by its tide, and a window could be given one that reached a causeway at high water with clear
+ones in it. The sweep now asks this scorer at every start, and `tidal=yes` ground near high water comes after a closure
+that fails the plan and before hard heat. What is said above of an out-and-back stands: where no start clears both
+ways, the reason says that every start meets one. The flag says from when the ground is taken to be clear, which is the end
+of the window about high water and hours before the low.
+
+## Addendum, 2026-12-27: the ground is asked, and not only the way
+
+No way in six regions was tagged as a beach, so the second row of each kind in the table above had never been used. [ADR
+0156](0156-the-tide-is-asked-of-the-ground-the-line-is-on.md) loads beaches by the sea and tidal flats as areas and asks
+where the line is inside one. A beach is the beach of the table and a tidal flat is its `tidal=yes`, for three hours about
+high water and not one and a half.

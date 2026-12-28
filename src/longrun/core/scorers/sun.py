@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from longrun.core.data.forecast import route_forecast
+from longrun.core.geo.heat_balance import cylinder_radiation
 from longrun.core.geo.raycast import is_sunlit
 from longrun.core.geo.solar import (
     ClearSky,
@@ -51,9 +52,10 @@ from longrun.core.scorers._common import ROUTE_SUMMARY_ID
 from longrun.core.scorers.base import unavailable
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Sequence
     from datetime import datetime
 
-    from longrun.core.data.forecast import RouteForecast
+    from longrun.core.data.forecast import HourlyPoint, RouteForecast
     from longrun.core.geo.svf import CorridorHorizons
     from longrun.core.models.context import ScorerContext
     from longrun.core.models.geometry import Route, Segment
@@ -110,24 +112,39 @@ def sun_exposure(
     offset, how = utc_offset_for(lat, lon, etas[0], ctx.utc_offset_hours)
     guessed = how.startswith("derived")
     position = solar_positions(etas, lat, lon, offset)
-    sky = clear_sky(etas, lat, lon, offset)
-
-    forecast = route_forecast(route, ctx, etas[0].date())
-    cloud = np.array(
-        [
-            _point_cloud(forecast, route.points[i].cum_dist_m, etas[i])
-            for i in range(len(route.points))
-        ],
-        dtype=object,
-    )
+    forecast = route_forecast(route, ctx, etas[0].date(), etas=etas)
+    hours = [
+        forecast.at_distance(point.cum_dist_m, when)
+        for point, when in zip(route.points, etas, strict=True)
+    ]
+    cloud = [None if hour is None else hour.cloud_cover_pct for hour in hours]
 
     lit = is_sunlit(horizons.horizons, position.azimuth, position.elevation)
-    direct, diffuse = _irradiance(position, sky, horizons.svf, cloud, lit)
+    sky = clear_sky(etas, lat, lon, offset)
+    direct, diffuse = irradiance(position, sky, horizons.svf, cloud, lit)
 
     result = ScorerResult(name=name)
+    # A stretch nobody cast for has no shade figure, rather than one of open sky: `heat_stress`
+    # then says its own reading there took no account of the sun.
+    segments = [s for s in segments if not horizons.uncast[s.start_idx : s.end_idx + 1].any()]
     _measure_segments(result, segments, etas, direct, diffuse, lit, horizons, forecast)
-    _summarise(result, route, segments, direct, diffuse, lit, horizons, offset, guessed, how)
-    _flag_against_preference(result, segments, ctx, lit, forecast, etas)
+    _measure_person(result, segments, hours, direct, diffuse, position, horizons.svf)
+    _summarise(result, etas, direct, diffuse, lit, horizons, offset, guessed, how)
+    _flag_against_preference(result, segments, ctx, lit, position.elevation > 0.0, forecast, etas)
+    if horizons.uncast.any():
+        missed = [p for p, gone in zip(route.points, horizons.uncast, strict=True) if gone]
+        result.coverage.append(
+            CoverageEntry(
+                source="3dep",
+                kind="surface_model",
+                checked=False,
+                reason=(
+                    f"shade not worked out for {horizons.uncast.mean():.0%} of the route, "
+                    f"between km {missed[0].cum_dist_m / 1000:.1f} and "
+                    f"{missed[-1].cum_dist_m / 1000:.1f}: the plan's time was going"
+                ),
+            )
+        )
 
     for entry in horizons.coverage.entries():
         result.coverage.append(entry)
@@ -170,19 +187,18 @@ def sun_exposure(
     return result
 
 
-def _point_cloud(forecast: RouteForecast, cum_m: float, when: datetime) -> float | None:
-    reading = forecast.at_distance(cum_m, when)
-    return None if reading is None else reading.cloud_cover_pct
-
-
-def _irradiance(
+def irradiance(
     position: SolarPosition,
     sky: ClearSky,
     svf: np.ndarray,
-    cloud: np.ndarray,
+    cloud: Sequence[float | None],
     lit: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Direct and diffuse irradiance on a horizontal surface, W/m^2."""
+    """Direct and diffuse irradiance on a horizontal surface, W/m^2.
+
+    Public because `heat_stress` and the start-time sweep need the same sunshine at other
+    hours, and a second version of it would be a second answer on the same sheet.
+    """
     factors = np.array([_cloud_factors(c) for c in cloud], dtype=float)
     beam_factor, global_factor = factors[:, 0], factors[:, 1]
 
@@ -247,10 +263,49 @@ def _confidence(horizons: CorridorHorizons, support: float, forecast: RouteForec
     return min(max(value, 0.0), 1.0)
 
 
+def _measure_person(
+    result: ScorerResult,
+    segments: list[Segment],
+    hours: Sequence[HourlyPoint | None],
+    direct: np.ndarray,
+    diffuse: np.ndarray,
+    position: SolarPosition,
+    svf: np.ndarray,
+) -> None:
+    """Add what an upright runner receives, where the air is known (scope 7.4, optional).
+
+    Level ground is what a pyranometer measures; a runner is a vertical cylinder, and a low
+    sun that barely warms the road is full on the side of one. Mean radiant temperature is
+    the same exposure in degrees, sky and ground radiation included.
+    """
+    known = [
+        (hour.temp_c, hour.relative_humidity_pct)
+        if hour is not None and hour.temp_c is not None and hour.relative_humidity_pct is not None
+        else (np.nan, np.nan)
+        for hour in hours
+    ]
+    air = np.array(known, dtype=float)
+    person = cylinder_radiation(
+        air[:, 0], air[:, 1], direct, diffuse, np.sin(position.elevation), svf
+    )
+    for index, segment in enumerate(segments):
+        span = slice(segment.start_idx, segment.end_idx + 1)
+        radiant = float(np.mean(person.mean_radiant_c[span]))
+        measured = result.measurements[index]
+        result.measurements[index] = measured.model_copy(
+            update={
+                "values": {
+                    **measured.values,
+                    "vertical_cylinder_w_m2": float(np.mean(person.shortwave_w_m2[span])),
+                    "mean_radiant_temp_c": None if np.isnan(radiant) else radiant,
+                }
+            }
+        )
+
+
 def _summarise(
     result: ScorerResult,
-    route: Route,
-    segments: list[Segment],
+    etas: list[datetime],
     direct: np.ndarray,
     diffuse: np.ndarray,
     lit: np.ndarray,
@@ -259,21 +314,27 @@ def _summarise(
     guessed: bool,
     how: str,
 ) -> None:
+    # Over what was cast. The energy is not: it is a sum along the clock, and ground nobody
+    # cast for is in it as open sky, which is its upper bound.
+    seen = ~horizons.uncast
     total = direct + diffuse
+    elapsed = np.array([(when - etas[0]).total_seconds() for when in etas], dtype=float)
+    energy = float(np.trapezoid(total, elapsed)) if total.size > 1 else 0.0
     result.measurements.append(
         SegmentMeasurement(
             segment_id=ROUTE_SUMMARY_ID,
             values={
-                "shaded_fraction": float(1.0 - np.mean(lit.astype(float))),
-                "mean_sky_view_factor": float(np.mean(horizons.svf)),
+                "shaded_fraction": float(1.0 - np.mean(lit[seen].astype(float))),
+                "mean_sky_view_factor": float(np.mean(horizons.svf[seen])),
                 "peak_irradiance_w_m2": float(np.max(total)) if total.size else 0.0,
+                "energy_j_m2": energy,
                 "surface": horizons.coverage.describe(),
                 "utc_offset_hours": offset,
                 "utc_offset_guessed": guessed,
                 "utc_offset_source": how,
                 "raycast_rung": horizons.settings.rung,
             },
-            confidence=float(horizons.coverage.confidence),
+            confidence=float(horizons.coverage.confidence) * float(np.mean(seen)),
         )
     )
 
@@ -283,6 +344,7 @@ def _flag_against_preference(
     segments: list[Segment],
     ctx: ScorerContext,
     lit: np.ndarray,
+    up: np.ndarray,
     forecast: RouteForecast,
     etas: list[datetime],
 ) -> None:
@@ -292,6 +354,9 @@ def _flag_against_preference(
     below or above the pivot. Both default to zero, so the shipped behaviour is to report
     shade and cost nothing — which is why this is the last thing the scorer does and the
     first thing it skips.
+
+    Only while the sun is up (`up`). After dark there is neither sun nor shade to prefer, and
+    the dark is `lighting`'s to judge.
     """
     if not ctx.profile.scores_sun:
         return
@@ -299,14 +364,22 @@ def _flag_against_preference(
     preference = ctx.profile.sun.value
     for segment in segments:
         lo, hi = segment.start_idx, segment.end_idx
-        exposed = float(np.mean(lit[lo : hi + 1].astype(float)))
+        by_day = up[lo : hi + 1]
+        if not by_day.any():
+            continue
+        exposed = float(np.mean(lit[lo : hi + 1][by_day].astype(float)))
         centre = segment.cum_start_m + segment.length_m / 2.0
         reading = forecast.at_distance(centre, etas[lo])
         temp = None if reading is None else reading.temp_c
-        if temp is None:
+        if temp is None and preference.hot != preference.cool:
+            # Past the end of the forecast: nobody has said it is cool there.
+            unread = result.unread_m.setdefault("cloud_cover", [])
+            unread.append((segment.cum_start_m, segment.cum_end_m))
             continue
 
-        weight = preference.hot if temp > preference.pivot_c else preference.cool
+        # The same when cool and when hot is no question for the thermometer.
+        hot = temp is not None and temp > preference.pivot_c
+        weight = preference.hot if hot else preference.cool
         if weight == 0.0:
             continue
 
@@ -317,6 +390,7 @@ def _flag_against_preference(
         if severity <= 0.0:
             continue
 
+        at = "" if temp is None else f" at {temp:.0f} C"
         result.flags.append(
             Flag(
                 scorer=name,
@@ -328,7 +402,7 @@ def _flag_against_preference(
                 if weight < 0
                 else "shaded_against_preference",
                 detail=(
-                    f"{exposed:.0%} sunlit at {temp:.0f} C, against a stated "
+                    f"{exposed:.0%} sunlit{at}, against a stated "
                     f"{'shade' if weight < 0 else 'sun'} preference"
                 ),
             )
@@ -337,4 +411,11 @@ def _flag_against_preference(
 
 score = sun_exposure
 
-__all__ = ["CLOUD_GLOBAL_COEFFICIENT", "CLOUD_GLOBAL_EXPONENT", "name", "score", "sun_exposure"]
+__all__ = [
+    "CLOUD_GLOBAL_COEFFICIENT",
+    "CLOUD_GLOBAL_EXPONENT",
+    "irradiance",
+    "name",
+    "score",
+    "sun_exposure",
+]

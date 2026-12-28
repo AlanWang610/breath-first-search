@@ -32,8 +32,10 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from longrun.core.data.ddl import EmptyAnswer
+
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
     from pathlib import Path
 
 WGS84 = 4326
@@ -78,6 +80,21 @@ NODE_KINDS: dict[str, frozenset[str]] = {
             # a cattle grid is something you slow for and something you can turn an ankle
             # on. `hazards` reads it; `stop_density` counts it like any other barrier.
             "cattle_grid",
+            # What `_gates` reads beside the gates above (ADR 0150). A closed one on a way a
+            # runner may use is one in sixteen of all that are.
+            "chain",
+            "block",
+            "jersey_barrier",
+            "sliding_gate",
+            "wicket_gate",
+            "hampshire_gate",
+            "sally_port",
+            "turnstile",
+            "full-height_turnstile",
+            "door",
+            "fence",
+            "wall",
+            "yes",
         }
     ),
 }
@@ -96,6 +113,10 @@ AMENITY_KINDS: dict[str, frozenset[str]] = {
             "fast_food",
             "restaurant",
             "marketplace",
+            # Urgent care (scope 7.5, ADR 0078). Kept whole: `services.category_of` reads
+            # `emergency` and `urgent_care` off them, and refuses one that says neither.
+            "hospital",
+            "clinic",
             # Parking is not resupply, and it shares this layer because it shares the
             # question asked of it: a point feature near the route. `crew_points` reads it
             # (scope 7.7); `services.category_of` classifies it as nothing and ignores it.
@@ -222,6 +243,12 @@ def create_statements(schema: str = DEFAULT_SCHEMA) -> list[str]:
     # on it, and without this the corridor rows are all re-read to discard most of them.
     for table in ("nodes", "amenities"):
         statements.append(f"CREATE INDEX IF NOT EXISTS {table}_kind_idx ON {schema}.{table} (kind)")
+    # Where each region's extract was whole and of what day, so that an older one loaded over
+    # its edge does not take out the streets a newer one brought (ADR 0088).
+    statements.append(
+        f"CREATE TABLE IF NOT EXISTS {schema}.loads (region text PRIMARY KEY, "
+        f"vintage text NOT NULL, box geometry(Polygon, {WGS84}) NOT NULL)"
+    )
     return statements
 
 
@@ -245,11 +272,21 @@ class LoadReport:
 
     vintage: str
     counts: dict[str, int] = field(default_factory=dict)
+    #: Rows OSM no longer has, removed from the extract's box.
+    removed: int = 0
     elapsed_s: float = 0.0
 
     @property
     def total(self) -> int:
         return sum(self.counts.values())
+
+
+def _header_reader(path: Path) -> Any:
+    """A reader that is asked for the header and nothing else. A plain one starts on the streets
+    too, and letting go of it waits for them: 2 to 6 s for a region."""
+    import osmium
+
+    return osmium.io.Reader(str(path), osmium.osm.osm_entity_bits.NOTHING)
 
 
 def extract_vintage(path: Path) -> str:
@@ -262,9 +299,7 @@ def extract_vintage(path: Path) -> str:
     """
     from datetime import UTC, datetime
 
-    import osmium
-
-    reader = osmium.io.Reader(str(path))
+    reader = _header_reader(path)
     try:
         header = reader.header()
         for key in ("osmosis_replication_timestamp", "timestamp"):
@@ -275,6 +310,19 @@ def extract_vintage(path: Path) -> str:
         reader.close()
 
     return datetime.fromtimestamp(path.stat().st_mtime, UTC).date().isoformat()
+
+
+def extract_box(path: Path) -> tuple[float, float, float, float] | None:
+    """The west, south, east, north box a clipped extract says it is whole inside."""
+    reader = _header_reader(path)
+    try:
+        box = reader.header().box()
+        if not box.valid():
+            return None
+        low, high = box.bottom_left, box.top_right
+        return (low.lon, low.lat, high.lon, high.lat)
+    finally:
+        reader.close()
 
 
 def read_ways(path: Path) -> Iterator[OsmRow]:
@@ -312,7 +360,7 @@ def read_ways(path: Path) -> Iterator[OsmRow]:
 
 
 def read_points(path: Path) -> Iterator[OsmRow]:
-    """Control nodes and service points, from nodes and from closed ways.
+    """Control nodes and service points, from nodes, closed ways and relations.
 
     Ways matter here and it is not a nicety: a supermarket, a park toilet block and most
     cafes are mapped as building polygons, so a nodes-only load would find the drinking
@@ -326,9 +374,8 @@ def read_points(path: Path) -> Iterator[OsmRow]:
     never built into Python objects. The node pass also drops `with_locations`, which is
     pure overhead when every object already carries its own coordinate.
 
-    Multipolygon *relations* are not handled. A relation-mapped shop is rare enough that
-    the honest move is to say so here rather than to pull in the area assembler and its
-    memory profile for it.
+    A place drawn as a *relation* - a hospital of several buildings, a car park with a hole in
+    it - comes last, from passes of its own (`_read_relations`).
     """
     import osmium
     from osmium.geom import WKBFactory
@@ -336,6 +383,10 @@ def read_points(path: Path) -> Iterator[OsmRow]:
     from shapely.geometry import Polygon
 
     factory = WKBFactory()
+    relations = _relations(path)
+    drawn = {relation.kind for relation in relations}
+    #: What nodes and ways already say of the kinds some relation is of.
+    said: list[OsmRow] = []
 
     nodes = (
         osmium.FileProcessor(str(path))
@@ -350,13 +401,16 @@ def read_points(path: Path) -> Iterator[OsmRow]:
         kind = control or amenity_kind(tags)
         if kind is None:
             continue
-        yield OsmRow(
+        row = OsmRow(
             table="nodes" if control is not None else "amenities",
             osm_id=obj.id,
             kind=kind,
             tags=tags,
             wkb_hex=factory.create_point(obj),
         )
+        if control is None and kind in drawn:
+            said.append(row)
+        yield row
 
     areas = (
         osmium.FileProcessor(str(path))
@@ -382,7 +436,7 @@ def read_points(path: Path) -> Iterator[OsmRow]:
         # tagged as a shop is a mapping error, and its midpoint is the honest guess.
         closed = coords[0] == coords[-1] and len(coords) >= 4
         shape = Polygon(coords).centroid if closed else line.interpolate(0.5, normalized=True)
-        yield OsmRow(
+        row = OsmRow(
             table="amenities",
             # Negated so a way-derived amenity cannot collide with a node-derived one in
             # the same table. The sign is the provenance: recoverable and unique, which a
@@ -392,6 +446,169 @@ def read_points(path: Path) -> Iterator[OsmRow]:
             tags=tags,
             wkb_hex=shape.wkb_hex,
         )
+        if kind in drawn:
+            said.append(row)
+        yield row
+
+    yield from _read_relations(path, relations, said)
+
+
+#: Added to a relation's id before it is negated, so that it cannot be a way's: Overpass's own
+#: number for the same purpose. Way ids are at 1.5 thousand million and relation ids at 24 million.
+RELATION_ID_BASE = 3_600_000_000
+
+#: Relation types that are a place with ground of its own.
+PLACE_RELATIONS = frozenset({"multipolygon", "site"})
+
+#: How far outside a relation's outline its own node may be, in degrees (~20 m): a door's node is
+#: beside the wall as often as on it.
+AT_THE_WALL_DEG = 0.0002
+
+
+@dataclass(frozen=True)
+class _Relation:
+    """A service a relation draws, and the ways and nodes that draw it."""
+
+    osm_id: int
+    kind: str
+    tags: dict[str, Any]
+    ways: tuple[int, ...]
+    nodes: tuple[int, ...]
+
+
+def _relations(path: Path) -> list[_Relation]:
+    import osmium
+
+    found: list[_Relation] = []
+    processor = (
+        osmium.FileProcessor(str(path))
+        .with_filter(osmium.filter.EntityFilter(osmium.osm.RELATION))
+        .with_filter(osmium.filter.KeyFilter(*AREA_KEYS))
+    )
+    for obj in processor:
+        if not isinstance(obj, osmium.osm.Relation):  # pragma: no cover - filtered upstream
+            continue
+        tags = dict(obj.tags)
+        kind = amenity_kind(tags)
+        if kind is None or tags.get("type") not in PLACE_RELATIONS:
+            continue
+        members = [(m.type, m.ref) for m in obj.members if m.role != "inner"]
+        ways, nodes = (tuple(ref for t, ref in members if t == of) for of in ("w", "n"))
+        found.append(_Relation(obj.id, kind, tags, ways, nodes))
+    return found
+
+
+def _read_relations(path: Path, relations: list[_Relation], said: list[OsmRow]) -> Iterator[OsmRow]:
+    """The services drawn as relations, each at a point somebody on foot can come to.
+
+    **Where a runner would go**, because the point is what a distance is measured to and a
+    hospital is 300 m across: its emergency entrance where somebody has mapped one, else its main
+    entrance, else any other, and with none the place on its outline nearest its middle. A
+    relation's centroid can be in a courtyard, or another building.
+
+    **A place already loaded is not loaded again.** A node or a way of the same kind and name in
+    or on the outline, or one of the relation's own ways, is the same place mapped twice. It is
+    only another where the relation says it takes emergencies and that one does not.
+    """
+    import osmium
+    from shapely import from_wkb
+    from shapely.geometry import LineString, MultiPoint, Point
+    from shapely.ops import nearest_points, polygonize, unary_union
+    from shapely.strtree import STRtree
+
+    if not relations:
+        return
+
+    def by_id(entity: Any, ids: set[int]) -> Any:
+        return (
+            osmium.FileProcessor(str(path))
+            .with_filter(osmium.filter.EntityFilter(entity))
+            .with_filter(osmium.filter.IdFilter(ids))
+        )
+
+    # The nodes of a few hundred ways are looked up by id. A location cache would hold all
+    # thirty million of a region's to find them.
+    lines: dict[int, list[int]] = {}
+    for way in by_id(osmium.osm.WAY, {ref for r in relations for ref in r.ways}):
+        lines[way.id] = [node.ref for node in way.nodes]
+    wanted = {ref for refs in lines.values() for ref in refs} | {
+        ref for r in relations for ref in r.nodes
+    }
+    at: dict[int, tuple[float, float]] = {}
+    for node in by_id(osmium.osm.NODE, wanted):
+        if node.location.valid():
+            at[node.id] = (node.location.lon, node.location.lat)
+    doors: list[tuple[int, Any]] = []
+    tagged: Any = (
+        osmium.FileProcessor(str(path))
+        .with_filter(osmium.filter.EntityFilter(osmium.osm.NODE))
+        .with_filter(osmium.filter.KeyFilter("entrance", "emergency"))
+    )
+    for node in tagged:
+        rank = _door(dict(node.tags))
+        if rank is not None and node.location.valid():
+            doors.append((rank, Point(node.location.lon, node.location.lat)))
+    door_tree = STRtree([door for _, door in doors])
+    places = [from_wkb(bytes.fromhex(row.wkb_hex)) for row in said]
+    said_tree = STRtree(places)
+
+    for relation in relations:
+        parts = [
+            LineString(line)
+            for ref in relation.ways
+            if len(line := [at[n] for n in lines.get(ref, ()) if n in at]) > 1
+        ]
+        outline: Any = unary_union(list(polygonize(unary_union(parts))) or parts)
+        if outline.is_empty:
+            outline = MultiPoint([at[n] for n in relation.nodes if n in at])
+        if outline.is_empty:
+            # Not one member is in the extract.
+            continue
+        ground = outline.buffer(AT_THE_WALL_DEG)
+        doubles = (said[int(i)] for i in said_tree.query(ground, predicate="intersects"))
+        if any(_is_said(relation, row) for row in doubles):
+            continue
+        middle = outline.centroid
+        inside = [doors[int(i)] for i in door_tree.query(ground, predicate="intersects")]
+        if inside:
+            point = min(inside, key=lambda door: (door[0], door[1].distance(middle)))[1]
+        else:
+            edge = outline.boundary if outline.area else outline
+            point = nearest_points(edge, middle)[0]
+        yield OsmRow(
+            table="amenities",
+            osm_id=-(RELATION_ID_BASE + relation.osm_id),
+            kind=relation.kind,
+            tags=relation.tags,
+            wkb_hex=point.wkb_hex,
+        )
+
+
+def _door(tags: dict[str, Any]) -> int | None:
+    """How good a way into a building this node is, 0 the best, or None if it is not one."""
+    emergency, entrance = (
+        str(tags.get(key, "")).strip().lower() for key in ("emergency", "entrance")
+    )
+    if emergency == "emergency_ward_entrance" or entrance == "emergency_ward_entrance":
+        return 0
+    if entrance in ("", "no", "exit", "emergency", "service", "staircase", "garage"):
+        return None
+    return 1 if entrance == "main" else 2
+
+
+def _is_said(relation: _Relation, row: OsmRow) -> bool:
+    """Whether a node's or a way's row is this relation's own place."""
+    if row.kind != relation.kind:
+        return False
+    same = -row.osm_id in relation.ways or _name(relation.tags) == _name(row.tags)
+    return same and all(
+        relation.tags.get(key) != "yes" or row.tags.get(key) == "yes"
+        for key in ("emergency", "urgent_care")
+    )
+
+
+def _name(tags: dict[str, Any]) -> str:
+    return str(tags.get("name") or "").strip().casefold()
 
 
 # --- writing ----------------------------------------------------------------
@@ -420,6 +637,7 @@ class _Sink:
         self._staging = f"stage_{table}"
         self._buffer: list[OsmRow] = []
         self.written = 0
+        self.removed = 0
 
         key = TABLE_KEY[table]
         columns = TABLE_COLUMNS[table]
@@ -459,10 +677,31 @@ class _Sink:
         self.written += len(self._buffer)
         self._buffer.clear()
 
-    def commit(self) -> int:
-        """Upsert everything staged into the live table and drop the staging table."""
+    def commit(
+        self, box: tuple[float, float, float, float] | None = None, newer: Sequence[str] = ()
+    ) -> int:
+        """Upsert everything staged into the live table and drop the staging table.
+
+        `box` is where the extract is complete. A row with a vertex inside it that the
+        extract does not carry has been deleted from OSM since the last load, and goes: an
+        upsert alone keeps every demolished street, and a weekly refresh would only ever
+        add. A vertex inside, not merely a line across, because that is the rule the clip
+        keeps ways by.
+
+        `newer` names regions whose own load is of a later day. Where one of their boxes meets
+        this one, theirs is the ground's answer and this extract says nothing about it.
+        """
         self.flush()
+        theirs = (
+            f"EXISTS (SELECT 1 FROM {self._schema}.loads n WHERE n.region = ANY(%s) "
+            "AND {0}.geom && n.box AND ST_Intersects(ST_Points({0}.geom), n.box))"
+        )
         if self.written:
+            if newer:
+                self._cursor.execute(
+                    f"DELETE FROM pg_temp.{self._staging} s WHERE {theirs.format('s')}",
+                    (list(newer),),
+                )
             updates = ", ".join(
                 f"{name} = EXCLUDED.{name}" for name in self._names if name != self._key
             )
@@ -476,6 +715,17 @@ class _Sink:
                 f"ORDER BY {self._key} "
                 f"ON CONFLICT ({self._key}) DO UPDATE SET {updates}"
             )
+            if box is not None:
+                self._cursor.execute(
+                    f"WITH box AS (SELECT ST_MakeEnvelope(%s, %s, %s, %s, {WGS84}) AS g) "
+                    f"DELETE FROM {self._schema}.{self._table} t USING box "
+                    "WHERE t.geom && box.g AND ST_Intersects(ST_Points(t.geom), box.g) "
+                    f"AND NOT EXISTS (SELECT 1 FROM pg_temp.{self._staging} s "
+                    f"WHERE s.{self._key} = t.{self._key})"
+                    + (f" AND NOT {theirs.format('t')}" if newer else ""),
+                    (*box, list(newer)) if newer else box,
+                )
+                self.removed = self._cursor.rowcount
         self._cursor.execute(f"DROP TABLE IF EXISTS pg_temp.{self._staging}")
         return self.written
 
@@ -487,8 +737,12 @@ def load_extract(
     schema: str = DEFAULT_SCHEMA,
     source_url: str | None = None,
     truncate: bool = False,
+    tables: Sequence[str] = TABLES,
 ) -> LoadReport:
-    """Load one `.pbf` into `<schema>.{ways,railways,nodes,amenities}`.
+    """Load one `.pbf` into `<schema>.{ways,railways,nodes,amenities}`, or into some of them.
+
+    `tables` is for what changed in how a table is read and not in what OSM says: the amenities
+    of the extract that is already loaded, with the streets and their levels left as they are.
 
     Three filtered passes over the file rather than one unfiltered one. Each pass carries
     its tag test into osmium's C++ chain, so the objects it does not want are never built
@@ -504,22 +758,46 @@ def load_extract(
     """
     started = time.perf_counter()
     vintage = extract_vintage(path)
+    box = extract_box(path)
     report = LoadReport(vintage=vintage)
 
     with connection.cursor() as cursor:
         for statement in create_statements(schema):
             cursor.execute(statement)
         if truncate:
-            for table in TABLES:
+            for table in tables:
                 cursor.execute(f"TRUNCATE {schema}.{table}")
+        newer: list[str] = []
+        if box is not None:
+            cursor.execute(
+                f"SELECT region FROM {schema}.loads WHERE region <> %s AND vintage > %s "
+                f"AND box && ST_MakeEnvelope(%s, %s, %s, %s, {WGS84})",
+                (region, vintage, *box),
+            )
+            newer = [str(row[0]) for row in cursor.fetchall()]
 
-        for reader in (read_ways, read_points):
-            sinks = {table: _Sink(cursor, schema, table) for table in TABLES}
+        readers = {read_ways: {"ways", "railways"}, read_points: {"nodes", "amenities"}}
+        for reader, fills in readers.items():
+            if not fills & set(tables):
+                continue
+            sinks = {table: _Sink(cursor, schema, table) for table in tables}
             for row in reader(path):
-                sinks[row.table].add(row)
+                if row.table in sinks:
+                    sinks[row.table].add(row)
             for table, sink in sinks.items():
-                report.counts[table] = report.counts.get(table, 0) + sink.commit()
+                report.counts[table] = report.counts.get(table, 0) + sink.commit(box, newer)
+                report.removed += sink.removed
 
+        if "ways" in tables and not report.counts.get("ways"):
+            raise EmptyAnswer(f"{path} has no way in it that anybody could walk")
+        if box is not None:
+            cursor.execute(
+                f"INSERT INTO {schema}.loads (region, vintage, box) "
+                f"VALUES (%s, %s, ST_MakeEnvelope(%s, %s, %s, %s, {WGS84})) "
+                "ON CONFLICT (region) DO UPDATE SET vintage = EXCLUDED.vintage, "
+                "box = EXCLUDED.box",
+                (region, vintage, *box),
+            )
         cursor.execute(
             "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage, source_url) "
             "VALUES (%s, %s, %s, %s, %s) "
@@ -527,6 +805,13 @@ def load_extract(
             "vintage = EXCLUDED.vintage, source_url = EXCLUDED.source_url, loaded_at = now()",
             (schema, "openstreetmap", region, vintage, source_url),
         )
+        if truncate:
+            # Every region's rows went, so each of them has another map now (ADR 0116).
+            cursor.execute(
+                "UPDATE meta.layer_vintage SET vintage = vintage "
+                "WHERE layer_schema = %s AND source = 'openstreetmap' AND region <> %s",
+                (schema, region),
+            )
     connection.commit()
 
     report.elapsed_s = time.perf_counter() - started
@@ -538,12 +823,14 @@ __all__ = [
     "DEFAULT_SCHEMA",
     "NODE_KINDS",
     "RAILWAY_VALUES",
+    "RELATION_ID_BASE",
     "TABLES",
     "WAY_KEYS",
     "LoadReport",
     "OsmRow",
     "amenity_kind",
     "create_statements",
+    "extract_box",
     "extract_vintage",
     "is_railway_line",
     "load_extract",

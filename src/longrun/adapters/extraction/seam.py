@@ -12,10 +12,11 @@ rule - a verification gate that could be tripped by a model reading a page is wo
 gate.
 
 **There is no crawler, by decision.** A page comes from `pages.yaml`, which a person grows
-with `longrun pages discover` / `adopt` / `refuse` (ADR 0062, ADR 0064). ADR 0035 named that
-shape before any of it was built; its argument - a source is not worth building before the
-path that consumes it can be shown to carry what it produces - is why M22 fixed the path
-first.
+with `longrun pages discover` / `adopt` / `refuse` (ADR 0062, ADR 0064). Where nobody has
+decided one, a plan with a key may make one small search and read what it finds, marked
+unverified (ADR 0080). ADR 0035 named that shape before any of it was built; its argument - a
+source is not worth building before the path that consumes it can be shown to carry what it
+produces - is why M22 fixed the path first.
 """
 
 from __future__ import annotations

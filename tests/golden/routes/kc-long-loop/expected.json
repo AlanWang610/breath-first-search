@@ -1,0 +1,1362 @@
+{
+  "budget": {
+    "api_calls_used": 0,
+    "degradation": [
+      "step 8 skipped: no model is available to look at imagery"
+    ],
+    "imagery_tiles_used": 0
+  },
+  "coverage": [
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_tags",
+      "reason": "896 of 896 points matched by the router",
+      "source": "way_matching",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_access_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_gate_tags",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_crossings",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "traffic_signals",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_stops",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_surface",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "elevation",
+      "reason": null,
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "lit_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "lit_tags",
+      "reason": "1.0 km run in darkness on ways with no lit tag: unknown, not unlit",
+      "source": "ways",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "solar_geometry",
+      "reason": "UTC offset -6 h, stated",
+      "source": "pvlib",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_hazard_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "bridge_wind",
+      "reason": "wind at the ETA read on 2 bridge(s) of 100 m or more",
+      "source": "forecast",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "rail_crossings",
+      "reason": null,
+      "source": "railways",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "water_crossings",
+      "reason": null,
+      "source": "flowlines",
+      "tier": null,
+      "vintage": "nhd-hu4@2023-11-25+nhd-hu4@2023-11-25+nhd-hu4@2023-11-25+nhd-hu4@2023-11-25"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "cattle_grids",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "seasonal_snow",
+      "reason": null,
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "warnings",
+      "reason": null,
+      "source": "nws_alerts",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": "Johnson (tiger:county:20091)",
+      "kind": "closures",
+      "reason": "state roads only: its own roads were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.0"
+    },
+    {
+      "checked": true,
+      "jurisdiction": "Jackson (tiger:county:29095)",
+      "kind": "closures",
+      "reason": "state roads only: its own roads were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.1"
+    },
+    {
+      "checked": true,
+      "jurisdiction": "Leawood (tiger:place:2039075)",
+      "kind": "closures",
+      "reason": "state roads only: its own streets were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.0"
+    },
+    {
+      "checked": true,
+      "jurisdiction": "Overland Park (tiger:place:2053775)",
+      "kind": "closures",
+      "reason": "state roads only: its own streets were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.0"
+    },
+    {
+      "checked": true,
+      "jurisdiction": "Kansas City (tiger:place:2938000)",
+      "kind": "closures",
+      "reason": "state roads only: its own streets were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.1"
+    },
+    {
+      "checked": true,
+      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
+      "kind": "closures",
+      "parks": [
+        "Indian Creek Greenway"
+      ],
+      "reason": "state roads only: its own roads and paths were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.1"
+    },
+    {
+      "checked": true,
+      "jurisdiction": "City of Leawood (padus:CITY:20:city-of-leawood)",
+      "kind": "closures",
+      "parks": [
+        "Tomahawk Creek Greenway",
+        "Indian Creek Greenway",
+        "Leawood City"
+      ],
+      "reason": "state roads only: its own roads and paths were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.0"
+    },
+    {
+      "checked": true,
+      "jurisdiction": "City of Overland Park (padus:CITY:20:city-of-overland-park)",
+      "kind": "closures",
+      "parks": [
+        "Foxhill North"
+      ],
+      "reason": "state roads only: its own roads and paths were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.0"
+    },
+    {
+      "checked": false,
+      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
+      "kind": "trail_status",
+      "parks": [
+        "Indian Creek Greenway"
+      ],
+      "reason": "no page in pages.yaml covers padus:CITY:29:city-of-kansas-city where this route crosses it",
+      "source": "trail_status",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": "City of Leawood (padus:CITY:20:city-of-leawood)",
+      "kind": "trail_status",
+      "parks": [
+        "Tomahawk Creek Greenway",
+        "Indian Creek Greenway",
+        "Leawood City"
+      ],
+      "reason": "no page in pages.yaml covers padus:CITY:20:city-of-leawood where this route crosses it",
+      "source": "trail_status",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": "City of Overland Park (padus:CITY:20:city-of-overland-park)",
+      "kind": "trail_status",
+      "parks": [
+        "Foxhill North"
+      ],
+      "reason": "no page in pages.yaml covers padus:CITY:20:city-of-overland-park where this route crosses it",
+      "source": "trail_status",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
+      "kind": "access_hours",
+      "parks": [
+        "Indian Creek Greenway"
+      ],
+      "reason": "no page in pages.yaml covers padus:CITY:29:city-of-kansas-city where this route crosses it",
+      "source": "access_hours",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": "City of Leawood (padus:CITY:20:city-of-leawood)",
+      "kind": "access_hours",
+      "parks": [
+        "Tomahawk Creek Greenway",
+        "Indian Creek Greenway",
+        "Leawood City"
+      ],
+      "reason": "no page in pages.yaml covers padus:CITY:20:city-of-leawood where this route crosses it",
+      "source": "access_hours",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": "City of Overland Park (padus:CITY:20:city-of-overland-park)",
+      "kind": "access_hours",
+      "parks": [
+        "Foxhill North"
+      ],
+      "reason": "no page in pages.yaml covers padus:CITY:20:city-of-overland-park where this route crosses it",
+      "source": "access_hours",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "services",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "park_boundaries",
+      "reason": null,
+      "source": "parks",
+      "tier": null,
+      "vintage": "padus-4.1"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "forecast",
+      "reason": "6 of 6 sites along the route",
+      "source": "nws",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": "no buildings layer in this store",
+      "source": "overture",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": "no canopy raster in this store",
+      "source": "canopy",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": null,
+      "source": "3dep",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "solar_geometry",
+      "reason": "UTC offset -6 h, stated",
+      "source": "pvlib",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "forecast",
+      "reason": "6 of 6 sites along the route",
+      "source": "nws",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "air_quality",
+      "reason": "4 of 4 sites, modelled (CAMS) rather than measured",
+      "source": "open_meteo",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "aqi_forecast",
+      "reason": "forecast for Kansas City, MO: Good; data from Mid-America Regional Council",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "nearest monitor, up to 0.4 ug/m3 at 2026-12-26 02:00 UTC; preliminary, not a forecast",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com); set it as .env.example says",
+      "source": "purpleair",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "opening_hours",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "transit",
+      "reason": "no transit stops layer: getting to and from not established",
+      "source": "transit",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "bailout_transit",
+      "reason": "no transit stops layer: exits measured from roads only",
+      "source": "transit_stops",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "bailout_roads",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "crew_parking",
+      "reason": null,
+      "source": "amenities",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "crew_road_access",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-12-24T21:21:14Z"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "crew_drive_time",
+      "reason": null,
+      "source": "router",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": "no buildings layer in this store",
+      "source": "overture",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": "no canopy raster in this store",
+      "source": "canopy",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": null,
+      "source": "3dep",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "start_time_sweep",
+      "reason": null,
+      "source": "pvlib",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "start_time_transit",
+      "reason": "no transit stops layer: the finish is not compared across start times",
+      "source": "transit_stops",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "solar_geometry",
+      "reason": "UTC offset -6 h, stated",
+      "source": "pvlib",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "cell_coverage",
+      "reason": null,
+      "source": "fcc_lte",
+      "tier": null,
+      "vintage": "fcc-lte-voice-2021-05-15"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "self_report",
+      "reason": "coverage is filed by carriers, not measured; a gap is evidence and coverage is a claim. This is the FCC's LTE voice map of 15 May 2021, so a gap may have closed since, and it stops at the shore, so a long bridge reads as one; the current data is a browser download (deploy/README.md)",
+      "source": "fcc_lte",
+      "tier": null,
+      "vintage": null
+    }
+  ],
+  "elevation": {
+    "gain_m": 260.9,
+    "loss_m": 261.4,
+    "max_m": 302.3,
+    "min_m": 243.4,
+    "samples_missing": 0
+  },
+  "loop": {
+    "locked": [
+      {
+        "end_m": 20848.6,
+        "reason": "round 1: rerouted",
+        "start_m": 16983.2
+      },
+      {
+        "end_m": 5548.8,
+        "reason": "round 2: rerouted",
+        "start_m": 5086.8
+      }
+    ],
+    "pacing_caveats": [
+      "Pacing uses a population grade-adjusted curve (Minetti) with a default fatigue drift; no run history was supplied.",
+      "No recorded effort to compare against 23 km; projected times are a guess.",
+      "ETAs include 4 min standing, from 14 signal(s) and gate(s) on the line, at an assumed 20 s a signal (a 90 s cycle) and 10 s a gate."
+    ],
+    "pacing_provenance": "population",
+    "rounds": 2,
+    "status": "complete",
+    "trade_offs": [
+      {
+        "has_comparison": true,
+        "option_a": "original",
+        "option_b": "alternative 1",
+        "segment_id": "s00176"
+      },
+      {
+        "has_comparison": true,
+        "option_a": "alternative 1",
+        "option_b": "original",
+        "segment_id": "s00091"
+      },
+      {
+        "has_comparison": true,
+        "option_a": "original",
+        "option_b": "alternative 1",
+        "segment_id": "s00130"
+      },
+      {
+        "has_comparison": true,
+        "option_a": "alternative 1",
+        "option_b": "original",
+        "segment_id": "s00069"
+      }
+    ]
+  },
+  "measurements_sha256": "db6c405e83eed415ba0ea0e317292f18812f809a1073b585fdcd2a4c10173fe1",
+  "pacing": {
+    "duration_s": 8745.2,
+    "finish": "2026-12-26T09:25:45"
+  },
+  "residual_flags": [
+    {
+      "kind": "hard",
+      "reason_code": "unsignalized_primary_crossing",
+      "scorer": "crossings",
+      "segment_id": "s00170",
+      "severity": 1.0,
+      "tier": "safety"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "lts_3",
+      "scorer": "segment_hostility",
+      "segment_id": "s00268",
+      "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "unsignalized_secondary_crossing",
+      "scorer": "crossings",
+      "segment_id": "s00214",
+      "severity": 0.5,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "lts_3",
+      "scorer": "segment_hostility",
+      "segment_id": "s00001",
+      "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "lts_3",
+      "scorer": "segment_hostility",
+      "segment_id": "s00002",
+      "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "unsignalized_secondary_crossing",
+      "scorer": "crossings",
+      "segment_id": "s00000",
+      "severity": 0.5,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "unsignalized_secondary_crossing",
+      "scorer": "crossings",
+      "segment_id": "s00062",
+      "severity": 0.5,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "unsignalized_secondary_crossing",
+      "scorer": "crossings",
+      "segment_id": "s00070",
+      "severity": 0.5,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "unsignalized_secondary_crossing",
+      "scorer": "crossings",
+      "segment_id": "s00124",
+      "severity": 0.5,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "possible_water_crossing",
+      "scorer": "hazards",
+      "segment_id": "s00119",
+      "severity": 0.4,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "possible_water_crossing",
+      "scorer": "hazards",
+      "segment_id": "s00275",
+      "severity": 0.4,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "possible_water_crossing",
+      "scorer": "hazards",
+      "segment_id": "s00293",
+      "severity": 0.4,
+      "tier": "comfort"
+    }
+  ],
+  "route": {
+    "length_m": 22621.8,
+    "point_count": 896,
+    "segment_count": 307,
+    "segments_matched_to_a_way": 307
+  },
+  "scorers": {
+    "access_hours": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 308,
+      "summary": {
+        "access_violations": 0,
+        "agencies_answered": 0,
+        "agencies_crossed": 3
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "air_quality": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 0.601,
+      "measured_segments": 308,
+      "summary": {
+        "max_observed_pm2_5_ug_m3": 0.4,
+        "max_us_aqi": 36.0,
+        "mean_us_aqi": 35.189,
+        "observed_at_utc": "2026-12-26T02:00:00",
+        "reporting_area": "Kansas City, MO",
+        "sites": 4,
+        "sites_answered": 4,
+        "source": "Open-Meteo (CAMS model)",
+        "worst_forecast_category": "Good"
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "bailouts": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 0.601,
+      "measured_segments": 308,
+      "summary": {
+        "reach_m": 2000.0,
+        "roads_checked": true,
+        "segments_out_of_reach": 0,
+        "segments_pickup_doubtful": 0,
+        "transit_checked": false,
+        "worst_exit_m": 114.6
+      },
+      "waypoints": {
+        "bailout": 3
+      },
+      "worst": []
+    },
+    "cell_coverage": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 0.5,
+      "measured_segments": 308,
+      "summary": {
+        "carriers": "AT&T, T-Mobile, Verizon",
+        "dark_fraction": 0.0,
+        "gap_threshold_m": 3000.0,
+        "longest_gap_by_carrier": "AT&T 0.0 km; T-Mobile 0.0 km; UScellular 22.6 km; Verizon 0.0 km",
+        "longest_gap_m": 0.0
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "closures": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 308,
+      "summary": {
+        "closures": 0,
+        "jurisdictions_answered": 8,
+        "jurisdictions_crossed": 8,
+        "jurisdictions_unanswered": 0
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "crew_points": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 16,
+      "summary": {
+        "car_parks_in_reach": 111,
+        "largest_gap_m": 3351.5,
+        "meet_points": 15,
+        "reach_m": 400.0,
+        "road_access_checked": true
+      },
+      "waypoints": {
+        "crew": 15
+      },
+      "worst": []
+    },
+    "crossings": {
+      "flags": {
+        "hard": 1,
+        "soft": 5
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 308,
+      "summary": {
+        "crossings": 24,
+        "crossings_per_km": 1.061,
+        "grade_separated": 10,
+        "signals_checked": true,
+        "unsignalized": 6
+      },
+      "waypoints": {
+        "crossing": 2
+      },
+      "worst": [
+        {
+          "kind": "hard",
+          "reason_code": "unsignalized_primary_crossing",
+          "segment_id": "s00170",
+          "severity": 1.0,
+          "tier": "safety"
+        },
+        {
+          "kind": "soft",
+          "reason_code": "unsignalized_secondary_crossing",
+          "segment_id": "s00000",
+          "severity": 0.5,
+          "tier": "comfort"
+        },
+        {
+          "kind": "soft",
+          "reason_code": "unsignalized_secondary_crossing",
+          "segment_id": "s00062",
+          "severity": 0.5,
+          "tier": "comfort"
+        },
+        {
+          "kind": "soft",
+          "reason_code": "unsignalized_secondary_crossing",
+          "segment_id": "s00070",
+          "severity": 0.5,
+          "tier": "comfort"
+        },
+        {
+          "kind": "soft",
+          "reason_code": "unsignalized_secondary_crossing",
+          "segment_id": "s00124",
+          "severity": 0.5,
+          "tier": "comfort"
+        }
+      ]
+    },
+    "grade": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 308,
+      "summary": {
+        "hills": 0.0,
+        "hilly_m": 8140.519,
+        "max_climb_pct": 10.0,
+        "max_descent_pct": 10.0,
+        "sustained_climbs": 0,
+        "sustained_descents": 0
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "hazards": {
+      "flags": {
+        "hard": 0,
+        "soft": 3
+      },
+      "mean_confidence": 0.995,
+      "measured_segments": 308,
+      "summary": {
+        "hazards": 3,
+        "possible_water_crossing": 3,
+        "sources_checked": 7,
+        "sources_missing": 0
+      },
+      "waypoints": {
+        "hazard": 3
+      },
+      "worst": [
+        {
+          "kind": "soft",
+          "reason_code": "possible_water_crossing",
+          "segment_id": "s00119",
+          "severity": 0.4,
+          "tier": "comfort"
+        },
+        {
+          "kind": "soft",
+          "reason_code": "possible_water_crossing",
+          "segment_id": "s00275",
+          "severity": 0.4,
+          "tier": "comfort"
+        },
+        {
+          "kind": "soft",
+          "reason_code": "possible_water_crossing",
+          "segment_id": "s00293",
+          "severity": 0.4,
+          "tier": "comfort"
+        }
+      ]
+    },
+    "heat_stress": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 0.601,
+      "measured_segments": 308,
+      "summary": {
+        "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
+        "hard_floor_c": 30.0,
+        "max_wbgt_c": 4.596,
+        "mean_wbgt_c": 0.746,
+        "segments_above_soft": 0,
+        "soft_threshold_c": 26.0
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "legality": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 308,
+      "summary": {
+        "length_m": 22621.776,
+        "prohibited_m": 0.0,
+        "prohibited_segments": 0,
+        "unknown_m": 0.0
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "lighting": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 0.982,
+      "measured_segments": 308,
+      "summary": {
+        "dark_m": 995.193,
+        "finishes_in_daylight": true,
+        "starts_in_daylight": false,
+        "twilight_threshold_deg": -6.0,
+        "unknown_lit_dark_m": 995.193,
+        "unlit_dark_m": 0.0,
+        "utc_offset_guessed": false,
+        "utc_offset_hours": -6.0,
+        "utc_offset_source": "stated"
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "microclimate": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 0.997,
+      "measured_segments": 308,
+      "summary": {
+        "max_temp_c": 3.469,
+        "min_temp_c": 0.556,
+        "providers": "nws:6",
+        "sites": 6,
+        "sites_answered": 6,
+        "spacing_m": 5000.0,
+        "utc_offset_hours": -6.0,
+        "utc_offset_source": "stated"
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "resupply_schedule": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 308,
+      "summary": {
+        "carry_capacity_ml": 500.0,
+        "food_known_open": 15,
+        "food_places": 42,
+        "food_without_hours": 27,
+        "max_dry_gap_min": 82.695,
+        "max_food_gap_known_open_min": 36.253,
+        "max_food_gap_min": 30.452,
+        "max_toilet_gap_min": 106.368,
+        "refills_needed": null,
+        "services_with_unreadable_hours": 0,
+        "suggested_carry_ml": 826.949,
+        "toilet_places": 2,
+        "toilet_without_hours": 2,
+        "water_hard_threshold_min": 150.0,
+        "water_places": 4,
+        "water_soft_threshold_min": 90.0,
+        "water_without_hours": 4,
+        "wbgt_used_c": 2.941
+      },
+      "waypoints": {
+        "food": 42,
+        "toilet": 2,
+        "water": 4
+      },
+      "worst": []
+    },
+    "scenery": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 308,
+      "summary": {
+        "off_street_fraction": 0.066,
+        "scenery_vs_directness": 0.0
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "segment_hostility": {
+      "flags": {
+        "hard": 0,
+        "soft": 3
+      },
+      "mean_confidence": 0.862,
+      "measured_segments": 308,
+      "summary": {
+        "fraction_lts3_plus": 0.006,
+        "length_m": 22621.776,
+        "lts4_count": 0,
+        "scored_m": 22621.776,
+        "traffic_tolerance": 2
+      },
+      "waypoints": {},
+      "worst": [
+        {
+          "kind": "soft",
+          "reason_code": "lts_3",
+          "segment_id": "s00001",
+          "severity": 0.667,
+          "tier": "comfort"
+        },
+        {
+          "kind": "soft",
+          "reason_code": "lts_3",
+          "segment_id": "s00002",
+          "severity": 0.667,
+          "tier": "comfort"
+        },
+        {
+          "kind": "soft",
+          "reason_code": "lts_3",
+          "segment_id": "s00268",
+          "severity": 0.667,
+          "tier": "comfort"
+        }
+      ]
+    },
+    "services_along": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 308,
+      "summary": {
+        "buffer_m": 200.0,
+        "food_count": 50,
+        "max_food_gap_m": 4536.107,
+        "max_toilet_gap_m": 16477.752,
+        "max_water_gap_m": 13039.658,
+        "medical_count": 2,
+        "nearest_medical_m": 519.7,
+        "parks_checked": true,
+        "parks_with_water_count": 4,
+        "toilet_count": 2,
+        "water_count": 4
+      },
+      "waypoints": {
+        "food": 50,
+        "medical": 2,
+        "toilet": 2,
+        "water": 4
+      },
+      "worst": []
+    },
+    "start_time_optimizer": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 14,
+      "summary": {
+        "candidates": 13,
+        "coolest_start": "05:30",
+        "requested_start": "07:00",
+        "shadiest_start": "04:00",
+        "step_minutes": 30.0,
+        "window_hours": 3.0
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "stop_density": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 308,
+      "summary": {
+        "gates": 1,
+        "signals": 13,
+        "stops": 14,
+        "stops_per_km": 0.619,
+        "stops_tolerance": 3.0
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "sun_exposure": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 0.5,
+      "measured_segments": 308,
+      "summary": {
+        "energy_j_m2": 473323.603,
+        "mean_sky_view_factor": 0.997,
+        "peak_irradiance_w_m2": 186.85,
+        "raycast_rung": "full",
+        "shaded_fraction": 0.291,
+        "surface": "shade measured from dem; buildings and canopy unavailable",
+        "utc_offset_guessed": false,
+        "utc_offset_hours": -6.0,
+        "utc_offset_source": "stated"
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "surface_profile": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 0.575,
+      "measured_segments": 308,
+      "summary": {
+        "paved_fraction": 0.207,
+        "paved_m": 4689.735,
+        "surface_preference": "mixed",
+        "surface_weight": 0.1,
+        "unknown_fraction": 0.793,
+        "unknown_m": 17932.041,
+        "unpaved_fraction": 0.0,
+        "unpaved_m": 0.0
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "trail_status": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 308,
+      "summary": {
+        "agencies_answered": 0,
+        "agencies_crossed": 3,
+        "trail_alerts": 0
+      },
+      "waypoints": {},
+      "worst": []
+    },
+    "transit": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": null,
+      "measured_segments": 0,
+      "summary": null,
+      "waypoints": {},
+      "worst": []
+    }
+  },
+  "verify": [
+    {
+      "name": "valid_gpx",
+      "number": 1,
+      "offenders": 0,
+      "status": "passed"
+    },
+    {
+      "name": "on_network",
+      "number": 2,
+      "offenders": 0,
+      "status": "passed"
+    },
+    {
+      "name": "no_gaps",
+      "number": 3,
+      "offenders": 0,
+      "status": "passed"
+    },
+    {
+      "name": "elevation_sane",
+      "number": 4,
+      "offenders": 0,
+      "status": "passed"
+    },
+    {
+      "name": "no_illegal_ways",
+      "number": 5,
+      "offenders": 0,
+      "status": "passed"
+    },
+    {
+      "name": "no_active_closures",
+      "number": 6,
+      "offenders": 0,
+      "status": "skipped"
+    },
+    {
+      "name": "distance_in_tolerance",
+      "number": 7,
+      "offenders": 0,
+      "status": "passed"
+    },
+    {
+      "name": "no_dangerous_crossings",
+      "number": 8,
+      "offenders": 1,
+      "status": "failed"
+    },
+    {
+      "name": "time_constraints",
+      "number": 9,
+      "offenders": 0,
+      "status": "skipped"
+    },
+    {
+      "name": "locks_intact",
+      "number": 10,
+      "offenders": 0,
+      "status": "passed"
+    },
+    {
+      "name": "no_weather_warning",
+      "number": 12,
+      "offenders": 0,
+      "status": "passed"
+    }
+  ],
+  "waypoints": {
+    "by_kind": {
+      "bailout": 3,
+      "crew": 15,
+      "crossing": 2,
+      "food": 42,
+      "hazard": 3,
+      "medical": 2,
+      "toilet": 2,
+      "water": 4
+    },
+    "by_scorer": {
+      "bailouts": 3,
+      "crew_points": 15,
+      "crossings": 2,
+      "hazards": 3,
+      "resupply_schedule": 48,
+      "services_along": 2
+    },
+    "max_offset_m": 666.0,
+    "total": 73
+  }
+}

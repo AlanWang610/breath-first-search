@@ -28,11 +28,13 @@ not become an ImportError traceback because somebody's third-party adapter is br
 
 from __future__ import annotations
 
-import json
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from math import isfinite
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+from shapely.geometry import shape
 
 from longrun.adapters.base import (
     ENTRY_POINT_GROUP,
@@ -40,16 +42,20 @@ from longrun.adapters.base import (
     AdapterContext,
     AdapterResult,
     LoadFailure,
+    answers_for_own_roads,
+    covers_of,
     describe,
     facet_of,
     is_complete,
     key_of,
+    own_roads_of,
     scope_of,
     valid_jurisdiction_id,
 )
 from longrun.adapters.extraction.model import EXTRACTION_CEILING_REASON
 from longrun.adapters.extraction.seam import ExtractionRequest, Extractor, NullExtractor
 from longrun.core.models.context import DEADLINE_REASON
+from longrun.core.models.jurisdiction import is_class
 
 if TYPE_CHECKING:  # pragma: no cover
     from datetime import date
@@ -67,7 +73,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.jurisdiction import AdapterInfo, Jurisdiction
 
 #: Adapter fetches one plan may make **per kind** (M17; it was 24 shared across kinds).
-#: Named and reportable in the shape of `alerts.MAX_ALERT_SITES`: beyond it, remaining
+#: Named and reportable in the shape of `alerts.MAX_PLACES`: beyond it, remaining
 #: jurisdictions get a reason rather than a silently truncated answer, and the budget gets
 #: a degradation line. Each tier's fetches run most-covering-first, so what a ceiling drops
 #: is the adapter that answers for least.
@@ -87,8 +93,8 @@ MAX_ADAPTER_FETCHES = 16
 EXTRACTION_CONFIDENCE_DP = 3
 
 #: Jurisdictions one plan resolves against adapters. A route crossing more than this many
-#: distinct bodies is a route through a metro area's worth of incorporated places, and
-#: asking about all of them costs more than it tells anyone.
+#: distinct bodies is a route through a metro area's worth of incorporated places and home
+#: owners' associations. One past the cap is asked about where a source is known for it.
 MAX_JURISDICTIONS = 40
 
 
@@ -117,7 +123,9 @@ def discover(group: str = ENTRY_POINT_GROUP) -> tuple[list[Adapter], list[LoadFa
         try:
             candidate = point.load()
         except Exception as exc:  # noqa: BLE001 - a broken adapter is not a broken plan
-            failures.append(LoadFailure(name=point.name, reason=describe(exc)))
+            failures.append(
+                LoadFailure(name=point.name, reason=describe(exc), kind=_kind_named(point.attr))
+            )
             continue
         adapters, rejected = expand(point.name, candidate)
         failures.extend(rejected)
@@ -130,6 +138,7 @@ def discover(group: str = ENTRY_POINT_GROUP) -> tuple[list[Adapter], list[LoadFa
                             f"adapter name {adapter.name!r} is already registered by entry "
                             f"point {owners[adapter.name]!r}"
                         ),
+                        kind=adapter.kind,
                     )
                 )
                 continue
@@ -138,6 +147,20 @@ def discover(group: str = ENTRY_POINT_GROUP) -> tuple[list[Adapter], list[LoadFa
 
     found.sort(key=lambda a: (a.tier, a.name))
     return found, failures
+
+
+def _kind_named(attribute: str | None) -> str | None:
+    """The kind an entry point's own name for its target gives away: `modot:CLOSURES`.
+
+    The convention here, and the one thing to be read of a module that will not import. An
+    attribute that says nothing is an adapter of any kind.
+    """
+    from typing import get_args
+
+    from longrun.core.models.features import FeatureKind
+
+    said = (attribute or "").lower()
+    return said if said in get_args(FeatureKind) else None
 
 
 def expand(point_name: str, loaded: Any) -> tuple[list[Adapter], list[LoadFailure]]:
@@ -153,7 +176,7 @@ def expand(point_name: str, loaded: Any) -> tuple[list[Adapter], list[LoadFailur
     if not isinstance(loaded, (list, tuple)):
         problem = _rejected(loaded)
         if problem is not None:
-            return [], [LoadFailure(name=point_name, reason=problem)]
+            return [], [LoadFailure(name=point_name, reason=problem, kind=_kind_of(loaded))]
         return [loaded], []
     if not loaded:
         return [], [LoadFailure(name=point_name, reason="declares an empty list of adapters")]
@@ -167,10 +190,19 @@ def expand(point_name: str, loaded: Any) -> tuple[list[Adapter], list[LoadFailur
         label = f"{point_name}[{getattr(item, 'name', index)}]"
         problem = _rejected(item)
         if problem is not None:
-            failures.append(LoadFailure(name=label, reason=problem))
+            failures.append(LoadFailure(name=label, reason=problem, kind=_kind_of(item)))
             continue
         found.append(item)
     return found, failures
+
+
+def _kind_of(candidate: Any) -> str | None:
+    from typing import get_args
+
+    from longrun.core.models.features import FeatureKind
+
+    kind = getattr(candidate, "kind", None)
+    return kind if kind in get_args(FeatureKind) else None
 
 
 def _rejected(candidate: Any) -> str | None:
@@ -193,6 +225,9 @@ def _rejected(candidate: Any) -> str | None:
     bad = [i for i in ids if not valid_jurisdiction_id(i)]
     if bad:
         return f"declares malformed jurisdiction id(s): {', '.join(sorted(bad))}"
+    classes = [i for i in ids if is_class(i)]
+    if classes:
+        return f"claims every manager of a kind, not one: {', '.join(sorted(classes))}"
     return None
 
 
@@ -207,6 +242,33 @@ def matches(adapter: Adapter, kind: FeatureKind, jurisdiction: Jurisdiction) -> 
     return adapter.kind == kind and any(i in adapter.jurisdictions for i in jurisdiction.ids)
 
 
+def version_of(adapter: Adapter) -> str:
+    """What tells an adapter from the same one after somebody changed it.
+
+    Nobody numbers these, and the package has one version for all of them. So it is a hash of
+    what it is made of: its own code, and for a row of the catalogue the row, after the day a
+    person last read its source.
+    """
+    import hashlib
+    import sys
+    from pathlib import Path
+
+    digest = hashlib.sha256()
+    for base in type(adapter).__mro__:
+        file = getattr(sys.modules.get(base.__module__), "__file__", None)
+        if base.__module__ in sys.stdlib_module_names or file is None:
+            continue
+        try:
+            digest.update(Path(file).read_text(encoding="utf-8").encode())
+        except OSError:
+            digest.update(base.__qualname__.encode())
+    row = getattr(adapter, "entry", None)
+    if row is None:
+        return digest.hexdigest()[:8]
+    digest.update(row.model_dump_json().encode())
+    return f"{row.survey.read_on}+{digest.hexdigest()[:8]}"
+
+
 class AdapterRegistry:
     """The live `FeatureSource`: entry-point adapters, climbed tier by tier, asked once each."""
 
@@ -217,11 +279,13 @@ class AdapterRegistry:
         *,
         offline: bool = False,
         adapters: Sequence[Adapter] | None = None,
+        failures: Sequence[LoadFailure] = (),
         extractor: Extractor | None = None,
         max_jurisdictions: int | None = MAX_JURISDICTIONS,
         max_fetches: int | None = MAX_ADAPTER_FETCHES,
     ) -> None:
-        """`adapters` injected bypasses discovery, which is how the tests run.
+        """`adapters` injected bypasses discovery, which is how the tests run; `failures`
+        is then what discovery would have said of the rest.
 
         The two ceilings are a *plan's*: a route crossing 40 jurisdictions or spending 16
         live asks on one kind is one this plan cannot afford to finish. A region build is
@@ -240,7 +304,8 @@ class AdapterRegistry:
         if adapters is None:
             self._adapters, self.failures = discover()
         else:
-            self._adapters, self.failures = sorted(adapters, key=lambda a: (a.tier, a.name)), []
+            self._adapters = sorted(adapters, key=lambda a: (a.tier, a.name))
+            self.failures = list(failures)
         # Indexed once by (kind, claimed id), instead of scanning every adapter for every
         # jurisdiction of every fetch - which was fine at 22 adapters and is not at 200.
         self._claims: dict[tuple[str, str], list[Adapter]] = {}
@@ -249,9 +314,13 @@ class AdapterRegistry:
                 self._claims.setdefault((adapter.kind, claimed), []).append(adapter)
         self._max_jurisdictions = max_jurisdictions
         self._max_fetches = max_fetches
-        self._fetches: dict[str, int] = {}
         self._memo: dict[tuple[Any, ...], AdapterResult] = {}
         self._extracted_memo: dict[tuple[str, ...], AdapterResult] = {}
+        self._asked: dict[str, Adapter] = {}
+
+    def versions(self) -> dict[str, str]:
+        """Which version of each adapter this plan asked, for its manifest (scope 6.4)."""
+        return {name: version_of(self._asked[name]) for name in sorted(self._asked)}
 
     # --- FeatureSource -------------------------------------------------------
 
@@ -266,6 +335,7 @@ class AdapterRegistry:
                 kind=a.kind,
                 source=a.source,
                 key_present=(key := key_of(a)) is None or key.value() is not None,
+                own_roads=answers_for_own_roads(a, jurisdiction.id),
             )
             for a in self._adapters
             if matches(a, kind, jurisdiction)
@@ -291,13 +361,23 @@ class AdapterRegistry:
         polygon: Any,
         day: date,
     ) -> FeatureSet:
-        from longrun.core.models.features import FeatureSet, JurisdictionAnswer
+        from longrun.core.models.features import FeatureSet, JurisdictionAnswer, Unloaded
 
         cap = self._max_jurisdictions
-        considered = list(jurisdictions) if cap is None else list(jurisdictions)[:cap]
-        dropped = [] if cap is None else list(jurisdictions)[cap:]
+        ladders = {j.id: self._ladders(kind, j, polygon) for j in jurisdictions}
+        wants = getattr(self._extractor, "wants", None)
 
-        ladders = {j.id: self._ladders(kind, j) for j in considered}
+        def known(j: Jurisdiction) -> bool:
+            """Whether anybody publishes for it, which is what makes it worth a place."""
+            request = ExtractionRequest(jurisdiction=j, kind=kind, polygon=polygon, day=day)
+            return bool(ladders[j.id]) or bool(wants is not None and wants(request))
+
+        # The cap is on places nobody is known to publish for. Past forty of a 50 km run through
+        # Portland came ninety: home owners' associations, and the regional park district.
+        within = {j.id for at, j in enumerate(jurisdictions) if cap is None or at < cap or known(j)}
+        considered = [j for j in jurisdictions if j.id in within]
+        dropped = [j for j in jurisdictions if j.id not in within]
+
         # Clipped here, after the memo, because a feed-scoped answer is shared by every
         # corridor the plan asks about and each corridor is owed only its own records.
         results = {
@@ -308,9 +388,9 @@ class AdapterRegistry:
         }
 
         features: list[Feature] = []
-        for _, result in results.values():
+        for adapter, result in results.values():
             if result.answered:
-                features.extend(result.features)
+                features.extend(_from(adapter.name, result.features))
 
         answers: list[JurisdictionAnswer] = []
         for jurisdiction in considered:
@@ -325,15 +405,33 @@ class AdapterRegistry:
                 jurisdiction=j.id,
                 name=j.name,
                 kind=kind,
-                reason=f"more than {cap} jurisdictions on this route",
+                reason=f"more than {cap} jurisdictions on this route, and no source is known "
+                "for this one",
             )
             for j in dropped
         )
-        return FeatureSet.from_answers(_distinct(features), answers)
+        by_id = {j.id: j for j in jurisdictions}
+        answers = [
+            a.model_copy(
+                update={
+                    "parks": by_id[a.jurisdiction].parks,
+                    "beside": by_id[a.jurisdiction].beside,
+                }
+            )
+            for a in answers
+        ]
+        unloaded = [
+            Unloaded(name=failure.name, reason=failure.reason)
+            for failure in self.failures
+            if failure.kind in (None, kind)
+        ]
+        return FeatureSet.from_answers(_distinct(features), answers, unloaded)
 
     # --- the ladder ----------------------------------------------------------
 
-    def _ladders(self, kind: FeatureKind, jurisdiction: Jurisdiction) -> list[list[Adapter]]:
+    def _ladders(
+        self, kind: FeatureKind, jurisdiction: Jurisdiction, polygon: Any = None
+    ) -> list[list[Adapter]]:
         """Every ladder this jurisdiction has: one per (claimed id, facet), best tier first.
 
         **Per claimant, not per jurisdiction** (ADR 0047). Kansas City's ids are the city,
@@ -343,10 +441,17 @@ class AdapterRegistry:
         would never be asked. Arizona is the case that already exists: `wzdx.azdot` claims
         the state and `wzdx.maricopa` the county, with disjoint data sources, and both are
         asked.
+
+        An adapter that says it does not reach this corridor is not on a ladder at all. A
+        dozen national-forest layers claim `padus:USFS`, each for its own forest, and asking
+        the eleven that are elsewhere would spend this plan's fetches on sentences.
         """
         by_ladder: dict[tuple[str, str], list[Adapter]] = {}
         for claimed in jurisdiction.ids:
             for adapter in self._claims.get((kind, claimed), []):
+                reaches = getattr(adapter, "reaches", None)
+                if reaches is not None and not reaches(polygon):
+                    continue
                 ladder = by_ladder.setdefault((claimed, facet_of(adapter)), [])
                 if all(a.name != adapter.name for a in ladder):
                     ladder.append(adapter)
@@ -426,6 +531,7 @@ class AdapterRegistry:
         key = _memo_key(adapter, polygon, day, covered)
         if key in self._memo:
             return self._memo[key]
+        self._asked[adapter.name] = adapter
 
         ctx = AdapterContext(
             cache=self._cache,
@@ -438,13 +544,13 @@ class AdapterRegistry:
         # asked - but it can only peek, so it spends no slot and meets no ceiling.
         credential = key_of(adapter)
         if credential is None or credential.value() is not None:
-            spent = self._fetches.get(kind, 0)
+            spent = self._budget.fetches_used.get(kind, 0)
             if self._max_fetches is not None and spent >= self._max_fetches:
                 note = f"adapter fetch ceiling ({self._max_fetches} per kind) reached for {kind}"
                 if note not in self._budget.degradation:
                     self._budget.degradation.append(note)
                 return AdapterResult(reason=_ceiling_reason())
-            self._fetches[kind] = spent + 1
+            self._budget.fetches_used[kind] = spent + 1
         try:
             result = adapter.fetch(polygon, day, ctx)
         except Exception as exc:  # noqa: BLE001 - one feed's failure is not the route's
@@ -481,6 +587,7 @@ class AdapterRegistry:
                 adapter=adapter.name,
                 outcome=_outcome(result),
                 reason=result.reason,
+                key=_missing_key(adapter, result),
             )
             for adapter, result in climbed
         )
@@ -503,6 +610,9 @@ class AdapterRegistry:
                 )
             return self._extracted(kind, jurisdiction, day, polygon, attempts)
 
+        reach = _Reach()
+        if kind == "closures":
+            reach = _reach(jurisdiction, answered)
         count = len(
             _distinct(
                 [
@@ -526,12 +636,19 @@ class AdapterRegistry:
                 checked=True,
                 tier=min(int(a.tier) for a, _ in answered),  # type: ignore[arg-type]
                 adapter="; ".join(a.name for a, _ in answered),
+                providers=tuple(dict.fromkeys(a.source for a, _ in answered)),
                 covered_by=through if through != jurisdiction.id else None,
                 count=count,
                 vintage="; ".join(dict.fromkeys(r.vintage for _, r in answered if r.vintage))
                 or None,
-                reason=render_attempts(attempts, checked=True),
+                reason=_noted(
+                    [r for _, r in answered],
+                    render_attempts(attempts, checked=True),
+                    *([reach.caveat] if reach.caveat else []),
+                ),
                 attempts=attempts,
+                own_roads=reach.own,
+                limit=reach.limit,
             ),
             [],
         )
@@ -567,7 +684,13 @@ class AdapterRegistry:
         pages, and the first one's reading must not answer for the second. An extractor's
         `memo_key(request)` names what it would read - its pages' URLs - and joins the key.
         """
-        from longrun.core.models.features import Attempt, JurisdictionAnswer, render_attempts
+        from longrun.core.models.features import (
+            EXTRACTION,
+            Attempt,
+            JurisdictionAnswer,
+            render_attempts,
+            source_name,
+        )
 
         request = ExtractionRequest(jurisdiction=jurisdiction, kind=kind, polygon=polygon, day=day)
         keyed = getattr(self._extractor, "memo_key", None)
@@ -581,12 +704,12 @@ class AdapterRegistry:
             charged = bool(getattr(self._extractor, "live", True)) and (
                 wants is None or bool(wants(request))
             )
-            spent = self._fetches.get(kind, 0)
+            spent = self._budget.fetches_used.get(kind, 0)
             if charged and self._max_fetches is not None and spent >= self._max_fetches:
                 result = AdapterResult(reason=_ceiling_reason())
             else:
                 if charged:
-                    self._fetches[kind] = spent + 1
+                    self._budget.fetches_used[kind] = spent + 1
                 try:
                     result = self._extractor.extract(
                         request,
@@ -603,12 +726,12 @@ class AdapterRegistry:
                 if charged and result.key_missing:
                     # Nothing was tried, so nothing was spent (ADR 0047 §4) - the rule a
                     # keyed adapter with no key already follows in `_ask`.
-                    self._fetches[kind] = spent
+                    self._budget.fetches_used[kind] = spent
                 self._extracted_memo[memo] = result
 
         attempts = (
             *attempts,
-            Attempt(tier=4, adapter="extraction", outcome=_outcome(result), reason=result.reason),
+            Attempt(tier=4, adapter=EXTRACTION, outcome=_outcome(result), reason=result.reason),
         )
         confidences = [float(f.confidence) for f in result.features]
         return (
@@ -618,12 +741,12 @@ class AdapterRegistry:
                 kind=kind,
                 checked=result.answered,
                 tier=4 if result.answered else None,
-                adapter="extraction" if result.answered else None,
+                adapter=EXTRACTION if result.answered else None,
                 count=len(_distinct(list(result.features))),
                 # What a partly readable page lost travels with the answer (M22.1), the way
                 # a ladder's vintage does: "3 records, 1 dropped" is not "3 records".
                 vintage=result.vintage if result.answered else None,
-                reason=render_attempts(attempts, checked=result.answered),
+                reason=_noted([result], render_attempts(attempts, checked=result.answered)),
                 confidence=(
                     round(sum(confidences) / len(confidences), EXTRACTION_CONFIDENCE_DP)
                     if confidences
@@ -631,7 +754,9 @@ class AdapterRegistry:
                 ),
                 attempts=attempts,
             ),
-            list(result.features) if result.answered else [],
+            _from(source_name(EXTRACTION, jurisdiction.id), result.features)
+            if result.answered
+            else [],
         )
 
 
@@ -662,6 +787,59 @@ def build_registry(
     )
 
 
+#: What a body's own ground is called where nobody was asked about it.
+_ROADS = {"state": "roads", "county": "roads", "place": "streets", "park": "roads and paths"}
+
+
+class _Reach(NamedTuple):
+    """Whether a body's own closures were read, and if not, whose were."""
+
+    own: bool | None = None
+    #: Short enough to stand before a list of places, as check 6 has it: `state roads only`.
+    limit: str | None = None
+    #: The same for one place, as its coverage line has it.
+    caveat: str | None = None
+
+
+def _reach(jurisdiction: Jurisdiction, results: list[tuple[Adapter, AdapterResult]]) -> _Reach:
+    """What the closure sources that answered for a body say they cover of it (ADR 0120)."""
+    where = jurisdiction.id
+    old = {a.name: r.stopped for a, r in results if r.stopped and not _leaves_out(a)}
+    since = next((r.lapsed[where] for _, r in results if where in r.lapsed), None) or next(
+        (old[a.name] for a, _ in results if a.name in old and where in own_roads_of(a)), None
+    )
+    if old and len(old) == len(results):
+        limit = "only a feed not known to be current"
+        return _Reach(False, limit, f"{limit}: {next(iter(old.values()))}")
+    results = [(a, r) for a, r in results if a.name not in old]
+    if any(answers_for_own_roads(a, where) and where not in r.lapsed for a, r in results):
+        return _Reach(own=True)
+    answered = [a for a, _ in results]
+    mine = [covers_of(a) for a, r in results if where in own_roads_of(a) and where not in r.lapsed]
+    if partial := [covers.without for covers in mine if covers and covers.without]:
+        limit = f"only some closures ({'; '.join(dict.fromkeys(partial))})"
+        return _Reach(False, limit, limit)
+    if unsaid := [a.name for a in answered if covers_of(a) is None]:
+        limit = f"only {', '.join(unsaid)}, which does not say whose roads it covers,"
+    else:
+        ids = [each for a, r in results for each in own_roads_of(a) if each not in r.lapsed]
+        whose = [w for w in ("state", "county") if any(i.startswith(f"tiger:{w}:") for i in ids)]
+        limit = f"{' and '.join(whose) or 'other'} roads only"
+    return _Reach(
+        False,
+        limit,
+        f"{limit.rstrip(',')}: its own {_ROADS[jurisdiction.level]} "
+        + (f"are not known to be current: {since}" if since else "were not looked up"),
+    )
+
+
+def _leaves_out(adapter: Adapter) -> bool:
+    """Whether a source says of itself that it is not whole. It clears nothing already, and that is
+    the better reason: nobody keeps the date of the parks' own feed, and its records are current."""
+    covers = covers_of(adapter)
+    return covers is not None and covers.without is not None
+
+
 def _clipped(result: AdapterResult, polygon: Any) -> AdapterResult:
     """An answer with only the records whose extent meets the corridor's (M17).
 
@@ -690,7 +868,18 @@ def _clipped(result: AdapterResult, polygon: Any) -> AdapterResult:
 
 
 def _extent(geometry: dict[str, Any]) -> tuple[float, float, float, float] | None:
-    """(west, south, east, north) of a GeoJSON geometry, or `None` if it has no points."""
+    """(west, south, east, north) of a GeoJSON geometry, or `None` if it has no points.
+
+    Asked of shapely first: a state's road closures are sixty thousand coordinates, and
+    walking them here for every scoring pass cost as much as the closures scorer did. The
+    walk is for what shapely will not build, which a feed's geometry sometimes is.
+    """
+    try:
+        bounds = shape(geometry).bounds
+    except Exception:  # noqa: BLE001 - whatever is wrong with it, the walk reads what it can
+        bounds = ()
+    if len(bounds) == 4 and all(isfinite(v) for v in bounds):
+        return bounds
     xs: list[float] = []
     ys: list[float] = []
 
@@ -711,34 +900,50 @@ def _extent(geometry: dict[str, Any]) -> tuple[float, float, float, float] | Non
     return (min(xs), min(ys), max(xs), max(ys)) if xs else None
 
 
+def _from(source: str, features: Iterable[Feature]) -> list[Feature]:
+    """Records marked with who gave them. A copy, because the memo's are every corridor's."""
+    return [feature.model_copy(update={"sources": (source,)}) for feature in features]
+
+
 def _distinct(features: list[Feature]) -> list[Feature]:
     """Each record once, however many peers published it (M17).
 
-    Identity is the content - kind, category, geometry, window and description - rather
-    than `ref`, because two publishers' id spaces are their own: an aggregator republishing
-    a state feed may keep the ids or mint new ones, and two unrelated feeds may both have a
-    `1`. The description is in the key because two notices read off one page can share a
-    jurisdiction-wide geometry and have no window, and are still two notices.
+    Which ones are the same is `Feature.identity`.
+
+    The one kept says who all of them were: a record is gone when each of them has dropped it.
+    It is the copy of whoever is best placed to say it, or which feed was asked first would
+    decide whether a closure may fail a route.
     """
-    seen: set[tuple[Any, ...]] = set()
+    seen: dict[str, int] = {}
     out: list[Feature] = []
     for feature in features:
-        key = (
-            feature.kind,
-            feature.category,
-            json.dumps(feature.geometry, sort_keys=True, default=str),
-            feature.start,
-            feature.end,
-            feature.detail,
-        )
+        key = feature.identity
         if key not in seen:
-            seen.add(key)
+            seen[key] = len(out)
             out.append(feature)
+            continue
+        first = out[seen[key]]
+        best = min(first, feature, key=lambda each: (each.tier, -each.confidence))
+        by = tuple(dict.fromkeys((*first.sources, *feature.sources)))
+        out[seen[key]] = best.model_copy(update={"sources": by})
     return out
+
+
+def _noted(answered: list[AdapterResult], reason: str | None, *caveats: str) -> str | None:
+    """What an answer is short of, what its sources say about themselves, then what did not
+    answer. The sheet prints a coverage entry's `reason` and not its `vintage`, so a caveat
+    goes here."""
+    notes = list(dict.fromkeys([*caveats, *(r.note for r in answered if r.answered and r.note)]))
+    return ". ".join([*notes, *([reason] if reason else [])]) or None
 
 
 def _ceiling_reason() -> str:
     return f"adapter fetch ceiling ({MAX_ADAPTER_FETCHES}) reached"
+
+
+def _missing_key(adapter: Adapter, result: AdapterResult) -> str | None:
+    credential = key_of(adapter)
+    return credential.env_var if result.key_missing and credential is not None else None
 
 
 def _outcome(result: AdapterResult) -> AttemptOutcome:
@@ -787,4 +992,5 @@ __all__ = [
     "discover",
     "expand",
     "matches",
+    "version_of",
 ]

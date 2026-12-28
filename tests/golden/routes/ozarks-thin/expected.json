@@ -9,7 +9,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "osm_tags",
-      "reason": "166 of 292 points matched by the router",
+      "reason": "292 of 292 points matched by the router",
       "source": "way_matching",
       "tier": null,
       "vintage": null
@@ -20,6 +20,15 @@
       "kind": "osm_access_tags",
       "reason": null,
       "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-13"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_gate_tags",
+      "reason": null,
+      "source": "nodes",
       "tier": null,
       "vintage": "2026-09-13"
     },
@@ -67,6 +76,207 @@
       "source": "ways",
       "tier": null,
       "vintage": "2026-09-13"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "elevation",
+      "reason": null,
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-13"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "lit_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-13"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "solar_geometry",
+      "reason": "UTC offset -5 h, stated",
+      "source": "pvlib",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_hazard_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-13"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "bridge_wind",
+      "reason": "wind at the ETA read on 1 bridge(s) of 100 m or more",
+      "source": "forecast",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "rail_crossings",
+      "reason": null,
+      "source": "railways",
+      "tier": null,
+      "vintage": "2026-09-13"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "water_crossings",
+      "reason": null,
+      "source": "flowlines",
+      "tier": null,
+      "vintage": "nhd-hu4"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "cattle_grids",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-09-13"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "seasonal_snow",
+      "reason": null,
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "warnings",
+      "reason": "not in the cassette",
+      "source": "nws_alerts",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": "Shannon (tiger:county:29203)",
+      "kind": "closures",
+      "reason": "state roads only: its own roads were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.1"
+    },
+    {
+      "checked": true,
+      "jurisdiction": "Eminence (tiger:place:2922276)",
+      "kind": "closures",
+      "reason": "state roads only: its own streets were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.1"
+    },
+    {
+      "checked": true,
+      "jurisdiction": "National Park Service (padus:NPS)",
+      "kind": "closures",
+      "parks": [
+        "Ozark National Scenic Riverways",
+        "Ozark National Scenic Riverway"
+      ],
+      "reason": "state roads only: its own roads and paths were not looked up. tier 1 wzdx.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm); set it as .env.example says",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.1"
+    },
+    {
+      "checked": true,
+      "jurisdiction": "another federal agency (padus:OTHF)",
+      "kind": "closures",
+      "parks": [
+        "Ozark National Scenic Riverway"
+      ],
+      "reason": "state roads only: its own roads and paths were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.1"
+    },
+    {
+      "checked": false,
+      "jurisdiction": "National Park Service (padus:NPS)",
+      "kind": "trail_status",
+      "parks": [
+        "Ozark National Scenic Riverways",
+        "Ozark National Scenic Riverway"
+      ],
+      "reason": "tier 3 portal.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm); set it as .env.example says. Then tier 4 extraction: pages.yaml refuses padus:NPS for trail_status: script rendered (the Riverways' alerts and hours are drawn by script from the NPS data API, which portal.nps and portal.nps_hours read at tier 3 with LONGRUN_NPS_API_KEY; the HTML states none of them)",
+      "source": "trail_status",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": "another federal agency (padus:OTHF)",
+      "kind": "trail_status",
+      "parks": [
+        "Ozark National Scenic Riverway"
+      ],
+      "reason": "pages.yaml refuses padus:OTHF for trail_status: script rendered (Riverways land PAD-US files under another federal manager; the Riverways' own pages draw their alerts and hours by script, and their HTML states none of them)",
+      "source": "trail_status",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": "National Park Service (padus:NPS)",
+      "kind": "access_hours",
+      "parks": [
+        "Ozark National Scenic Riverways",
+        "Ozark National Scenic Riverway"
+      ],
+      "reason": "tier 3 portal.nps_hours: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm); set it as .env.example says. Then tier 4 extraction: pages.yaml refuses padus:NPS for access_hours: script rendered (the Riverways' alerts and hours are drawn by script from the NPS data API, which portal.nps and portal.nps_hours read at tier 3 with LONGRUN_NPS_API_KEY; the HTML states none of them)",
+      "source": "access_hours",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": "another federal agency (padus:OTHF)",
+      "kind": "access_hours",
+      "parks": [
+        "Ozark National Scenic Riverway"
+      ],
+      "reason": "pages.yaml refuses padus:OTHF for access_hours: script rendered (Riverways land PAD-US files under another federal manager; the Riverways' own pages draw their alerts and hours by script, and their HTML states none of them)",
+      "source": "access_hours",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "urgent_care",
+      "reason": "no places layer: urgent care near the route not established",
+      "source": "places",
+      "tier": null,
+      "vintage": null
     },
     {
       "checked": true,
@@ -143,27 +353,36 @@
     {
       "checked": true,
       "jurisdiction": null,
-      "kind": "lit_tags",
-      "reason": null,
-      "source": "ways",
-      "tier": null,
-      "vintage": "2026-09-13"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "solar_geometry",
-      "reason": "UTC offset -5 h, stated",
-      "source": "pvlib",
+      "kind": "air_quality",
+      "reason": "3 of 3 sites, modelled (CAMS) rather than measured",
+      "source": "open_meteo",
       "tier": null,
       "vintage": null
     },
     {
-      "checked": true,
+      "checked": false,
       "jurisdiction": null,
-      "kind": "air_quality",
-      "reason": "3 of 3 sites, modelled (CAMS) rather than measured; AirNow needs a key this install does not have",
-      "source": "open_meteo",
+      "kind": "aqi_forecast",
+      "reason": "no reporting area within 50 km has a forecast for this date",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "no PM2.5 monitor within reach of the route",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com); set it as .env.example says",
+      "source": "purpleair",
       "tier": null,
       "vintage": null
     },
@@ -175,159 +394,6 @@
       "source": "nodes",
       "tier": null,
       "vintage": "2026-09-13"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "osm_hazard_tags",
-      "reason": null,
-      "source": "ways",
-      "tier": null,
-      "vintage": "2026-09-13"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "rail_crossings",
-      "reason": null,
-      "source": "railways",
-      "tier": null,
-      "vintage": "2026-09-13"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "water_crossings",
-      "reason": null,
-      "source": "flowlines",
-      "tier": null,
-      "vintage": "nhd-hu4"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "cattle_grids",
-      "reason": null,
-      "source": "nodes",
-      "tier": null,
-      "vintage": "2026-09-13"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "seasonal_snow",
-      "reason": null,
-      "source": "dem",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "warnings",
-      "reason": "LONGRUN_NWS_USER_AGENT is not set; NWS requires a contact string",
-      "source": "nws_alerts",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": "Shannon (tiger:county:29203)",
-      "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.1"
-    },
-    {
-      "checked": true,
-      "jurisdiction": "Eminence (tiger:place:2922276)",
-      "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.1"
-    },
-    {
-      "checked": true,
-      "jurisdiction": "Current River Fee (padus:NGO:29)",
-      "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.1"
-    },
-    {
-      "checked": true,
-      "jurisdiction": "Ozark National Scenic Riverway (padus:NPS)",
-      "kind": "closures",
-      "reason": "tier 1 wzdx.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm)",
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.1"
-    },
-    {
-      "checked": true,
-      "jurisdiction": "Ozark National Scenic Riverway (padus:OTHF)",
-      "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.1"
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Current River Fee (padus:NGO:29)",
-      "kind": "trail_status",
-      "reason": "no page in pages.yaml covers padus:NGO:29 where this route crosses it",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Ozark National Scenic Riverway (padus:NPS)",
-      "kind": "trail_status",
-      "reason": "tier 3 portal.nps: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: pages.yaml refuses padus:NPS for trail_status: script rendered (the Riverways' alerts and hours are drawn by script from the NPS data API, which portal.nps and portal.nps_hours read at tier 3 with LONGRUN_NPS_API_KEY; the HTML states none of them)",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Ozark National Scenic Riverway (padus:OTHF)",
-      "kind": "trail_status",
-      "reason": "pages.yaml refuses padus:OTHF for trail_status: script rendered (Riverways land PAD-US files under another federal manager; the Riverways' own pages draw their alerts and hours by script, and their HTML states none of them)",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Current River Fee (padus:NGO:29)",
-      "kind": "access_hours",
-      "reason": "no page in pages.yaml covers padus:NGO:29 where this route crosses it",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Ozark National Scenic Riverway (padus:NPS)",
-      "kind": "access_hours",
-      "reason": "tier 3 portal.nps_hours: LONGRUN_NPS_API_KEY is not set; the NPS data API needs a free key (https://www.nps.gov/subjects/developer/get-started.htm). Then tier 4 extraction: pages.yaml refuses padus:NPS for access_hours: script rendered (the Riverways' alerts and hours are drawn by script from the NPS data API, which portal.nps and portal.nps_hours read at tier 3 with LONGRUN_NPS_API_KEY; the HTML states none of them)",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Ozark National Scenic Riverway (padus:OTHF)",
-      "kind": "access_hours",
-      "reason": "pages.yaml refuses padus:OTHF for access_hours: script rendered (Riverways land PAD-US files under another federal manager; the Riverways' own pages draw their alerts and hours by script, and their HTML states none of them)",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
     },
     {
       "checked": true,
@@ -378,7 +444,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "crew_drive_time",
-      "reason": "no router in repair mode: distances between meet points are along the route, not driving times",
+      "reason": "no drive between these meet points is recorded, and this plan is offline",
       "source": "router",
       "tier": null,
       "vintage": null
@@ -429,11 +495,20 @@
       "vintage": null
     },
     {
-      "checked": false,
+      "checked": true,
       "jurisdiction": null,
       "kind": "cell_coverage",
-      "reason": "no cell coverage layer: the FCC mobile coverage download is a manual step and no region build has loaded one",
-      "source": "cell_coverage",
+      "reason": null,
+      "source": "fcc_lte",
+      "tier": null,
+      "vintage": "fcc-lte-voice-2021-05-15"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "self_report",
+      "reason": "coverage is filed by carriers, not measured; a gap is evidence and coverage is a claim. This is the FCC's LTE voice map of 15 May 2021, so a gap may have closed since, and it stops at the shore, so a long bridge reads as one; the current data is a browser download (deploy/README.md)",
+      "source": "fcc_lte",
       "tier": null,
       "vintage": null
     }
@@ -449,17 +524,18 @@
     "locked": [],
     "pacing_caveats": [
       "Pacing uses a population grade-adjusted curve (Minetti) with a default fatigue drift; no run history was supplied.",
-      "No recorded effort to compare against 10 km; projected times are a guess."
+      "No recorded effort to compare against 10 km; projected times are a guess.",
+      "ETAs include no time standing: there are no signals or gates on the line."
     ],
     "pacing_provenance": "population",
     "rounds": null,
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "4e044bdd0fe33fb79f5df9cd2d03c182c77e5c15f50468c655d27ebfc4ff4803",
+  "measurements_sha256": "52ff8825efc8ac6abdd609bbc79915b53c9285bcbfc521bd86d42f4461fb00ff",
   "pacing": {
-    "duration_s": 3979.4,
-    "finish": "2026-09-26T08:36:19"
+    "duration_s": 4244.1,
+    "finish": "2026-09-26T08:40:44"
   },
   "residual_flags": [
     {
@@ -474,7 +550,7 @@
       "kind": "soft",
       "reason_code": "lts_3",
       "scorer": "segment_hostility",
-      "segment_id": "s00033",
+      "segment_id": "s00053",
       "severity": 0.667,
       "tier": "comfort"
     },
@@ -482,7 +558,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00005",
+      "segment_id": "s00006",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -490,7 +566,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00007",
+      "segment_id": "s00014",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -498,7 +574,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00016",
+      "segment_id": "s00015",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -506,7 +582,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00017",
+      "segment_id": "s00024",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -514,7 +590,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00027",
+      "segment_id": "s00025",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -522,7 +598,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00028",
+      "segment_id": "s00026",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -538,7 +614,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00035",
+      "segment_id": "s00038",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -546,7 +622,7 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00043",
+      "segment_id": "s00041",
       "severity": 0.4,
       "tier": "comfort"
     },
@@ -562,24 +638,24 @@
       "kind": "soft",
       "reason_code": "possible_water_crossing",
       "scorer": "hazards",
-      "segment_id": "s00048",
+      "segment_id": "s00045",
       "severity": 0.4,
       "tier": "comfort"
     },
     {
       "kind": "soft",
-      "reason_code": "possible_water_crossing",
-      "scorer": "hazards",
-      "segment_id": "s00049",
-      "severity": 0.4,
+      "reason_code": "pickup_doubtful",
+      "scorer": "bailouts",
+      "segment_id": "s00035",
+      "severity": 0.2,
       "tier": "comfort"
     },
     {
       "kind": "soft",
-      "reason_code": "possible_water_crossing",
-      "scorer": "hazards",
-      "segment_id": "s00052",
-      "severity": 0.4,
+      "reason_code": "pickup_doubtful",
+      "scorer": "bailouts",
+      "segment_id": "s00036",
+      "severity": 0.2,
       "tier": "comfort"
     }
   ],
@@ -587,7 +663,7 @@
     "length_m": 10395.3,
     "point_count": 292,
     "segment_count": 54,
-    "segments_matched_to_a_way": 34
+    "segments_matched_to_a_way": 54
   },
   "scorers": {
     "access_hours": {
@@ -600,7 +676,7 @@
       "summary": {
         "access_violations": 0,
         "agencies_answered": 0,
-        "agencies_crossed": 3
+        "agencies_crossed": 2
       },
       "waypoints": {},
       "worst": []
@@ -610,14 +686,18 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 1.0,
+      "mean_confidence": 0.607,
       "measured_segments": 55,
       "summary": {
+        "max_observed_pm2_5_ug_m3": null,
         "max_us_aqi": 30.0,
-        "mean_us_aqi": 29.519,
+        "mean_us_aqi": 29.463,
+        "observed_at_utc": null,
+        "reporting_area": null,
         "sites": 3,
         "sites_answered": 3,
-        "source": "open-meteo (CAMS model)"
+        "source": "Open-Meteo (CAMS model)",
+        "worst_forecast_category": null
       },
       "waypoints": {},
       "worst": []
@@ -625,7 +705,7 @@
     "bailouts": {
       "flags": {
         "hard": 0,
-        "soft": 0
+        "soft": 2
       },
       "mean_confidence": 1.0,
       "measured_segments": 55,
@@ -633,20 +713,44 @@
         "reach_m": 2000.0,
         "roads_checked": true,
         "segments_out_of_reach": 0,
+        "segments_pickup_doubtful": 2,
         "transit_checked": true,
-        "worst_exit_m": 1119.6
+        "worst_exit_m": 1963.4
       },
-      "waypoints": {},
-      "worst": []
+      "waypoints": {
+        "bailout": 6
+      },
+      "worst": [
+        {
+          "kind": "soft",
+          "reason_code": "pickup_doubtful",
+          "segment_id": "s00035",
+          "severity": 0.2,
+          "tier": "comfort"
+        },
+        {
+          "kind": "soft",
+          "reason_code": "pickup_doubtful",
+          "segment_id": "s00036",
+          "severity": 0.2,
+          "tier": "comfort"
+        }
+      ]
     },
     "cell_coverage": {
       "flags": {
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": null,
-      "measured_segments": 0,
-      "summary": null,
+      "mean_confidence": 0.5,
+      "measured_segments": 55,
+      "summary": {
+        "carriers": "AT&T, T-Mobile, UScellular",
+        "dark_fraction": 0.0,
+        "gap_threshold_m": 3000.0,
+        "longest_gap_by_carrier": "AT&T 0.0 km; T-Mobile 8.1 km; UScellular 0.3 km; Verizon 10.4 km",
+        "longest_gap_m": 0.0
+      },
       "waypoints": {},
       "worst": []
     },
@@ -659,8 +763,8 @@
       "measured_segments": 55,
       "summary": {
         "closures": 0,
-        "jurisdictions_answered": 5,
-        "jurisdictions_crossed": 5,
+        "jurisdictions_answered": 4,
+        "jurisdictions_crossed": 4,
         "jurisdictions_unanswered": 0
       },
       "waypoints": {},
@@ -672,15 +776,16 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 16,
+      "measured_segments": 4,
       "summary": {
+        "car_parks_in_reach": 15,
         "largest_gap_m": 9523.8,
-        "meet_points": 15,
+        "meet_points": 3,
         "reach_m": 400.0,
         "road_access_checked": true
       },
       "waypoints": {
-        "crew": 15
+        "crew": 3
       },
       "worst": []
     },
@@ -701,55 +806,73 @@
       "waypoints": {},
       "worst": []
     },
+    "grade": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 55,
+      "summary": {
+        "hills": 0.0,
+        "hilly_m": 6004.187,
+        "max_climb_pct": 10.0,
+        "max_descent_pct": 10.0,
+        "sustained_climbs": 0,
+        "sustained_descents": 0
+      },
+      "waypoints": {},
+      "worst": []
+    },
     "hazards": {
       "flags": {
         "hard": 0,
-        "soft": 13
+        "soft": 11
       },
-      "mean_confidence": 0.882,
+      "mean_confidence": 0.9,
       "measured_segments": 55,
       "summary": {
-        "hazards": 13,
-        "possible_water_crossing": 13,
-        "sources_checked": 5,
+        "hazards": 11,
+        "possible_water_crossing": 11,
+        "sources_checked": 6,
         "sources_missing": 1
       },
       "waypoints": {
-        "hazard": 13
+        "hazard": 11
       },
       "worst": [
         {
           "kind": "soft",
           "reason_code": "possible_water_crossing",
-          "segment_id": "s00005",
+          "segment_id": "s00006",
           "severity": 0.4,
           "tier": "comfort"
         },
         {
           "kind": "soft",
           "reason_code": "possible_water_crossing",
-          "segment_id": "s00007",
+          "segment_id": "s00014",
           "severity": 0.4,
           "tier": "comfort"
         },
         {
           "kind": "soft",
           "reason_code": "possible_water_crossing",
-          "segment_id": "s00016",
+          "segment_id": "s00015",
           "severity": 0.4,
           "tier": "comfort"
         },
         {
           "kind": "soft",
           "reason_code": "possible_water_crossing",
-          "segment_id": "s00017",
+          "segment_id": "s00024",
           "severity": 0.4,
           "tier": "comfort"
         },
         {
           "kind": "soft",
           "reason_code": "possible_water_crossing",
-          "segment_id": "s00027",
+          "segment_id": "s00025",
           "severity": 0.4,
           "tier": "comfort"
         }
@@ -760,13 +883,13 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.651,
+      "mean_confidence": 0.607,
       "measured_segments": 55,
       "summary": {
-        "formula": "ACSM/BoM approximation: temperature and humidity only",
+        "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
         "hard_floor_c": 30.0,
-        "max_wbgt_c": 20.345,
-        "mean_wbgt_c": 19.832,
+        "max_wbgt_c": 16.636,
+        "mean_wbgt_c": 15.777,
         "segments_above_soft": 0,
         "soft_threshold_c": 26.0
       },
@@ -778,13 +901,13 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.745,
+      "mean_confidence": 1.0,
       "measured_segments": 55,
       "summary": {
         "length_m": 10395.294,
         "prohibited_m": 0.0,
         "prohibited_segments": 0,
-        "unknown_m": 4524.907
+        "unknown_m": 0.0
       },
       "waypoints": {},
       "worst": []
@@ -818,7 +941,7 @@
       "mean_confidence": 1.0,
       "measured_segments": 55,
       "summary": {
-        "max_temp_c": 18.342,
+        "max_temp_c": 18.483,
         "min_temp_c": 17.1,
         "providers": "open-meteo:4",
         "sites": 4,
@@ -839,14 +962,23 @@
       "measured_segments": 55,
       "summary": {
         "carry_capacity_ml": 500.0,
-        "max_dry_gap_min": 66.323,
-        "max_food_gap_min": 66.323,
-        "max_toilet_gap_min": 62.726,
+        "food_known_open": 0,
+        "food_places": 2,
+        "food_without_hours": 2,
+        "max_dry_gap_min": 70.736,
+        "max_food_gap_known_open_min": 70.736,
+        "max_food_gap_min": 70.736,
+        "max_toilet_gap_min": 67.025,
+        "refills_needed": null,
         "services_with_unreadable_hours": 0,
-        "suggested_carry_ml": 663.233,
+        "suggested_carry_ml": 707.358,
+        "toilet_places": 3,
+        "toilet_without_hours": 3,
         "water_hard_threshold_min": 150.0,
+        "water_places": 0,
         "water_soft_threshold_min": 90.0,
-        "wbgt_used_c": 20.345
+        "water_without_hours": 0,
+        "wbgt_used_c": 16.636
       },
       "waypoints": {
         "food": 2,
@@ -854,18 +986,32 @@
       },
       "worst": []
     },
+    "scenery": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 55,
+      "summary": {
+        "off_street_fraction": 0.708,
+        "scenery_vs_directness": 0.0
+      },
+      "waypoints": {},
+      "worst": []
+    },
     "segment_hostility": {
       "flags": {
         "hard": 1,
         "soft": 1
       },
-      "mean_confidence": 0.647,
+      "mean_confidence": 0.869,
       "measured_segments": 55,
       "summary": {
-        "fraction_lts3_plus": 0.033,
+        "fraction_lts3_plus": 0.021,
         "length_m": 10395.294,
         "lts4_count": 1,
-        "scored_m": 5870.388,
+        "scored_m": 10395.294,
         "traffic_tolerance": 2
       },
       "waypoints": {},
@@ -880,7 +1026,7 @@
         {
           "kind": "soft",
           "reason_code": "lts_3",
-          "segment_id": "s00033",
+          "segment_id": "s00053",
           "severity": 0.667,
           "tier": "comfort"
         }
@@ -949,13 +1095,14 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.499,
+      "mean_confidence": 0.5,
       "measured_segments": 55,
       "summary": {
-        "mean_sky_view_factor": 0.966,
-        "peak_irradiance_w_m2": 61.089,
+        "energy_j_m2": 147082.344,
+        "mean_sky_view_factor": 0.963,
+        "peak_irradiance_w_m2": 64.833,
         "raycast_rung": "full",
-        "shaded_fraction": 0.092,
+        "shaded_fraction": 0.096,
         "surface": "shade measured from dem; buildings and canopy unavailable",
         "utc_offset_guessed": false,
         "utc_offset_hours": -5.0,
@@ -969,16 +1116,17 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.682,
+      "mean_confidence": 0.935,
       "measured_segments": 55,
       "summary": {
-        "paved_fraction": 0.014,
-        "paved_m": 141.786,
+        "paved_fraction": 0.015,
+        "paved_m": 158.156,
         "surface_preference": "mixed",
-        "unknown_fraction": 0.513,
-        "unknown_m": 5334.945,
-        "unpaved_fraction": 0.473,
-        "unpaved_m": 4918.563
+        "surface_weight": 0.1,
+        "unknown_fraction": 0.098,
+        "unknown_m": 1023.067,
+        "unpaved_fraction": 0.886,
+        "unpaved_m": 9214.072
       },
       "waypoints": {},
       "worst": []
@@ -992,7 +1140,7 @@
       "measured_segments": 55,
       "summary": {
         "agencies_answered": 0,
-        "agencies_crossed": 3,
+        "agencies_crossed": 2,
         "trail_alerts": 0
       },
       "waypoints": {},
@@ -1051,7 +1199,7 @@
       "name": "no_active_closures",
       "number": 6,
       "offenders": 0,
-      "status": "passed"
+      "status": "skipped"
     },
     {
       "name": "distance_in_tolerance",
@@ -1076,22 +1224,29 @@
       "number": 10,
       "offenders": 0,
       "status": "skipped"
+    },
+    {
+      "name": "no_weather_warning",
+      "number": 12,
+      "offenders": 0,
+      "status": "skipped"
     }
   ],
   "waypoints": {
     "by_kind": {
-      "crew": 15,
-      "food": 3,
-      "hazard": 13,
+      "bailout": 6,
+      "crew": 3,
+      "food": 2,
+      "hazard": 11,
       "toilet": 3
     },
     "by_scorer": {
-      "crew_points": 15,
-      "hazards": 13,
-      "resupply_schedule": 5,
-      "services_along": 1
+      "bailouts": 6,
+      "crew_points": 3,
+      "hazards": 11,
+      "resupply_schedule": 5
     },
-    "max_offset_m": 369.8,
-    "total": 34
+    "max_offset_m": 522.9,
+    "total": 25
   }
 }

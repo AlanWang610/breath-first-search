@@ -24,6 +24,7 @@ from longrun.core.models.features import Feature, FeatureSet, JurisdictionAnswer
 from longrun.core.models.geometry import Route
 from longrun.core.models.measurement import FlagKind, Tier
 from longrun.core.models.profile import PreferenceProfile
+from longrun.core.plan.warnings import CLOSED_SAID, closed_first
 from longrun.core.scorers import access_hours as ah
 from longrun.core.scorers import closures as cl
 from longrun.core.scorers import trail_status as ts
@@ -79,7 +80,13 @@ class StubSource:
     def fetch(self, kind: Any, jurisdictions: Any, polygon: Any, day: date) -> FeatureSet:
         answers = self._answers or [
             JurisdictionAnswer(
-                jurisdiction=j.id, name=j.name, kind=kind, checked=True, tier=1, adapter="stub"
+                jurisdiction=j.id,
+                name=j.name,
+                kind=kind,
+                checked=True,
+                tier=1,
+                adapter="stub",
+                own_roads=True,
             )
             for j in jurisdictions
         ]
@@ -179,7 +186,7 @@ def test_a_sidewalk_closure_described_in_prose_is_caught() -> None:
 def test_a_closure_running_along_the_route_is_parallel() -> None:
     route = _route()
     frame = cl.RouteFrame(route)
-    parallel, offset_m, _ = cl.runs_along(_feature(geometry=_along()), frame, route)
+    parallel, offset_m, _ = cl.runs_along(_feature(geometry=_along()), frame)
     assert parallel and offset_m < cl.CLOSURE_BUFFER_M
 
 
@@ -188,7 +195,7 @@ def test_a_cross_street_closure_is_not_parallel() -> None:
     cannot get through four hundred metres of closed sidewalk."""
     route = _route()
     frame = cl.RouteFrame(route)
-    parallel, offset_m, _ = cl.runs_along(_feature(geometry=_across()), frame, route)
+    parallel, offset_m, _ = cl.runs_along(_feature(geometry=_across()), frame)
     assert not parallel
     assert offset_m < cl.CLOSURE_BUFFER_M, "it does touch the route - that is the point"
 
@@ -199,7 +206,7 @@ def test_a_closure_digitised_backwards_is_still_parallel() -> None:
     route = _route()
     frame = cl.RouteFrame(route)
     backwards = _feature(geometry=_along(lon0=-122.392, lon1=-122.395))
-    assert cl.runs_along(backwards, frame, route)[0]
+    assert cl.runs_along(backwards, frame)[0]
 
 
 def test_a_closure_far_from_the_route_is_not_on_it() -> None:
@@ -208,7 +215,7 @@ def test_a_closure_far_from_the_route_is_not_on_it() -> None:
     far = _feature(
         geometry={"type": "LineString", "coordinates": [[-122.395, 37.85], [-122.39, 37.85]]}
     )
-    parallel, offset_m, _ = cl.runs_along(far, frame, route)
+    parallel, offset_m, _ = cl.runs_along(far, frame)
     assert not parallel and offset_m > 1000
 
 
@@ -218,7 +225,7 @@ def test_a_single_point_closure_is_placed_but_never_parallel() -> None:
     route = _route()
     frame = cl.RouteFrame(route)
     point = _feature(geometry={"type": "Point", "coordinates": [-122.395, LAT]})
-    parallel, offset_m, _ = cl.runs_along(point, frame, route)
+    parallel, offset_m, _ = cl.runs_along(point, frame)
     assert not parallel and offset_m < cl.CLOSURE_BUFFER_M
 
 
@@ -230,7 +237,54 @@ def test_geometry_type_does_not_matter() -> None:
     multi = _feature(
         geometry={"type": "MultiLineString", "coordinates": [[[-122.395, LAT], [-122.392, LAT]]]}
     )
-    assert cl.runs_along(multi, frame, route)[0]
+    assert cl.runs_along(multi, frame)[0]
+
+
+def _shut_point(north_m: float, **kwargs: Any) -> Feature:
+    at = [-122.395, LAT + north_m / 111_320.0]
+    return _feature(
+        **{
+            "geometry": {"type": "Point", "coordinates": at},
+            "tier": 2,
+            "confidence": 0.75,
+            "category": "road-closure",
+            "detail": "US 23 total closure",
+            **kwargs,
+        }
+    )
+
+
+def test_a_closure_given_as_a_point_near_the_route_is_told_and_not_overstated(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """Michigan, New Mexico and Oklahoma publish a closed highway as one coordinate. Past the
+    buffer it was dropped, under a coverage line that said the state had been checked."""
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    near = [_shut_point(230), _shut_point(300, detail="M 14 total closure")]
+    etas = [START] * len(route.points)
+    result = cl.closures(route, segments, ctx_factory(near), etas)
+    (flag,) = result.flags
+    assert (flag.reason_code, flag.kind) == ("closure_point_nearby", FlagKind.SOFT)
+    assert flag.severity < cl.SOFT_SEVERITY * 0.75
+    assert "US 23 total closure" in flag.detail and "m from the route" in flag.detail
+    assert "may or may not reach the route" in flag.detail and "1 more" in flag.detail
+
+
+def test_a_point_that_is_far_over_or_only_some_lanes_is_not_told(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    quiet = [
+        _shut_point(cl.POINT_REACH_M + 60),
+        _shut_point(230, category="some-lanes-closed"),
+        _shut_point(230, end=START - timedelta(hours=8)),
+    ]
+    etas = [START] * len(route.points)
+    assert cl.closures(route, segments, ctx_factory(quiet), etas).flags == []
 
 
 # --- ADR 0013 gate 4: standing conditions -----------------------------------
@@ -325,6 +379,69 @@ def test_a_closure_is_read_at_the_runners_arrival_there_not_at_an_earlier_point(
     assert [f.kind for f in result.flags] == [FlagKind.HARD]
 
 
+def test_a_closure_from_a_midnight_to_the_same_one_is_for_that_day(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """Phoenix's two feeds write a one-day closure so, a parade among them. A run that morning
+    began after its end, and was told nothing."""
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    etas = [START + timedelta(minutes=5 * i) for i in range(len(route.points))]
+    midnight = datetime(START.year, START.month, START.day) + timedelta(hours=7)  # in UTC
+
+    def told(at: datetime, **more: Any) -> list[Any]:
+        ctx = ctx_factory([_feature(geometry=_along(), start=at, end=at, **more)])
+        return cl.closures(route, segments, ctx, etas).flags
+
+    (shut,) = told(midnight)
+    assert shut.kind is FlagKind.HARD and f"on {START:%Y-%m-%d} (" in shut.detail
+    (beside,) = told(midnight, category="some-lanes-closed")
+    assert beside.reason_code == "closure_nearby"
+    for days in (-1, 1):
+        assert told(midnight + timedelta(days=days)) == []
+    # At any other hour it is a record that is over as it begins.
+    assert told(midnight + timedelta(hours=3)) == []
+
+
+def test_works_that_are_over_or_begin_after_the_finish_are_not_told_of(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """Phoenix still publishes a sidewalk closed on Mill Avenue in September 2024, in two feeds,
+    and the sheet of a run in December 2026 listed it twice among what is wrong with the line."""
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    etas = [START + timedelta(minutes=10 * i) for i in range(len(route.points))]
+    along = _along(-122.3825, -122.3815)
+    began, done = START + timedelta(hours=7), START + timedelta(hours=7, minutes=390)
+
+    def told(start: datetime | None, end: datetime | None) -> list[Any]:
+        ctx = ctx_factory([_feature(geometry=along, start=start, end=end)])
+        return cl.closures(route, segments, ctx, etas).flags
+
+    def flagged(start: datetime | None, end: datetime | None) -> int:
+        return len(told(start, end))
+
+    hour, minute = timedelta(hours=1), timedelta(minutes=1)
+    assert flagged(began - 90 * 24 * hour, began - 60 * 24 * hour) == 0
+    # Runners are late and works overrun: close by, it is told of, and how close.
+    assert flagged(done + 2 * hour + minute, done + 9 * hour) == 0
+    assert flagged(began - 9 * hour, began - hour - minute) == 0
+    (later,) = told(done + 2 * hour, done + 90 * hour)
+    assert later.kind is FlagKind.SOFT and later.reason_code == "closure_nearby"
+    assert f"begins 120 min after the finish, at {etas[-1] + 2 * hour:%H:%M}" in later.detail
+    (before,) = told(began - 9 * hour, began - 20 * minute)
+    assert before.kind is FlagKind.SOFT
+    assert f"ends 20 min before the start, at {etas[0] - 20 * minute:%H:%M}" in before.detail
+    # Shut for a part of the run is something to know, wherever the runner is by then.
+    assert flagged(began - 9 * hour, began + hour / 2) == 1
+    assert flagged(None, None) == 1
+    # And with no clock to read it by, it cannot be left out.
+    ctx = ctx_factory([_feature(geometry=along, start=began - 9 * hour, end=began - 2 * hour)])
+    assert len(cl.closures(route, segments, ctx).flags) == 1
+
+
 def test_a_closure_about_a_whole_jurisdiction_is_a_note_never_a_failure(
     ctx_factory: Any, tmp_path: Any
 ) -> None:
@@ -333,6 +450,7 @@ def test_a_closure_about_a_whole_jurisdiction_is_a_note_never_a_failure(
     the sheet said nothing (M18). Now it is one soft route-level note - and check 6, which
     reads hard flags, cannot see it at any tier or confidence."""
     _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
     route = _route()
     segments = segment_route(route)
     county_wide = _feature(
@@ -541,6 +659,121 @@ def test_a_park_wide_alert_is_placed_where_the_route_enters_the_park(
     assert "park-wide, entered at" in (result.flags[0].detail or "")
 
 
+def _trail_alert(geometry: dict[str, Any], detail: str = "Order 06-26: trail closed") -> Feature:
+    return Feature(
+        kind="trail_status",
+        category="closure",
+        geometry=geometry,
+        tier=3,
+        confidence=0.7,
+        jurisdiction="padus:NPS",
+        detail=detail,
+    )
+
+
+def test_a_route_wholly_inside_a_closed_area_meets_it(ctx_factory: Any, tmp_path: Any) -> None:
+    """A forest order closes an area, and an area has an inside (ADR 0077). The nearest
+    vertex of this one is 11 km away, which is how far off a route in the middle of it was
+    measured - so the bigger the closure, the surer it was to be dropped."""
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    ring = [[-122.5, LAT - 0.1], [-122.3, LAT - 0.1], [-122.3, LAT + 0.1], [-122.5, LAT + 0.1]]
+    area = {"type": "Polygon", "coordinates": [[*ring, ring[0]]]}
+    result = ts.trail_status(
+        route, segments, ctx_factory([_trail_alert(area)]), [START] * len(segments)
+    )
+    assert [f.segment_id for f in result.flags] == [segments[0].id]
+    assert "(0 m from the route" in (result.flags[0].detail or "")
+
+    closed = _feature(geometry=area, tier=3, confidence=0.7)
+    found = cl.closures(route, segments, ctx_factory([closed]), [START] * len(segments))
+    # And runs in closed ground all the way, by a portal's word.
+    assert [f.reason_code for f in found.flags] == ["closed_on_the_line"]
+    assert all(f.kind is FlagKind.SOFT for f in found.flags)
+
+
+def test_a_closed_area_is_placed_where_the_route_enters_it() -> None:
+    from longrun.core.scorers._common import RouteFrame
+
+    route = _route()
+    ring = [[-122.39, LAT - 0.1], [-122.3, LAT - 0.1], [-122.3, LAT + 0.1], [-122.39, LAT + 0.1]]
+    cum_m, offset_m = RouteFrame(route).locate_geometry(
+        {"type": "Polygon", "coordinates": [[*ring, ring[0]]]}
+    )
+    assert offset_m == 0.0
+    assert cum_m == pytest.approx(route.length_m / 2, rel=0.02)
+
+
+def test_the_gap_between_two_parts_of_a_line_is_not_closed() -> None:
+    """Joining the parts end to end drew a closure across ground between them."""
+    from longrun.core.scorers._common import RouteFrame
+
+    north, south = LAT + 0.01, LAT - 0.01
+    parts = [[[-122.39, north], [-122.389, north]], [[-122.39, south], [-122.389, south]]]
+    _, offset_m = RouteFrame(_route()).locate_geometry(
+        {"type": "MultiLineString", "coordinates": parts}
+    )
+    assert offset_m == pytest.approx(1110, rel=0.02)
+
+
+def test_a_trail_drawn_beside_the_route_is_another_trail(ctx_factory: Any, tmp_path: Any) -> None:
+    """500 m is the reach of a notice about a park. An agency that draws the closed trail
+    has said which one it means."""
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+
+    def flags(geometry: dict[str, Any]) -> int:
+        ctx = ctx_factory([_trail_alert(geometry)])
+        return len(ts.trail_status(route, segments, ctx, [START] * len(segments)).flags)
+
+    def line(lat: float) -> dict[str, Any]:
+        return {"type": "LineString", "coordinates": [[-122.395, lat], [-122.392, lat]]}
+
+    assert flags(line(LAT)) == 1
+    assert flags(line(LAT + 0.002)) == 0  # 220 m
+    assert flags({"type": "Point", "coordinates": [-122.395, LAT + 0.002]}) == 1
+
+
+def test_one_closure_drawn_in_pieces_is_one_notice(ctx_factory: Any, tmp_path: Any) -> None:
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    pieces = [_trail_alert(_along(lon, lon + 0.001)) for lon in (-122.39, -122.395, -122.385)]
+    other = _trail_alert(_along(-122.388, -122.387), detail="Bridge out")
+    result = ts.trail_status(
+        route, segments, ctx_factory([*pieces, other]), [START] * len(segments)
+    )
+    assert len(result.flags) == 2
+    # And about all three, so that an edit round the first of them does not take it off.
+    whole, other_ground = (flag.ground_m for flag in result.flags)
+    assert len(whole) == 3 and len(other_ground) == 1
+    first = next(s for s in segments if s.id == result.flags[0].segment_id)
+    assert first.cum_start_m <= route.length_m * 0.25 <= first.cum_end_m + 50
+
+
+def test_one_page_for_two_agencies_is_about_the_ground_of_both() -> None:
+    from longrun.core.data.jurisdictions import JurisdictionScan
+
+    alert = _feature(
+        kind="trail_status",
+        tier=4,
+        confidence=0.3,
+        jurisdiction="padus:OTHF",
+        sources=("extraction:padus:OTHF", "extraction:padus:NPS"),
+    )
+    assert alert.identity == alert.model_copy(update={"jurisdiction": "padus:NPS"}).identity
+    scan = JurisdictionScan(
+        [], spans={"padus:OTHF": [(100.0, 300.0)], "padus:NPS": [(900.0, 950.0)]}
+    )
+    ground = ts._ground(alert, ts.RouteFrame(_route()), scan, 100.0)
+    assert ground == ((100.0, 300.0), (900.0, 950.0))
+
+
 def test_a_serious_category_outranks_an_advisory() -> None:
     serious = Feature(kind="trail_status", category="closure", geometry={}, tier=1, confidence=1.0)
     notice = Feature(
@@ -735,13 +968,20 @@ def test_check_six_is_neither_failed_nor_cleared_by_a_page_a_model_read() -> Non
 
     def answered(jurisdiction: str, tier: int) -> CoverageEntry:
         return CoverageEntry(
-            source="closures", kind="closures", checked=True, jurisdiction=jurisdiction, tier=tier
+            source="closures",
+            kind="closures",
+            checked=True,
+            jurisdiction=jurisdiction,
+            tier=tier,
+            own_roads=True if tier < 4 else None,
         )
 
     read_only = ScorerResult(name="closures", coverage=[answered("Riverways (padus:NPS)", 4)])
     check = _check6(read_only)
     assert check.status == "skipped"
-    assert "Riverways (padus:NPS) (read only at tier 4)" in (check.detail or "")
+    assert "only a page was read, and by a model, for the parks of Riverways" in (
+        check.detail or ""
+    )
 
     with_a_feed = ScorerResult(
         name="closures",
@@ -753,13 +993,426 @@ def test_check_six_is_neither_failed_nor_cleared_by_a_page_a_model_read() -> Non
     assert _check6(feeds_only).status == "passed"
 
 
+def _covered(place: str, **said: Any) -> Any:
+    from longrun.core.models.coverage import CoverageEntry
+
+    checked = bool(said.get("answered"))
+    tier = 1 if checked else None
+    return CoverageEntry(
+        source="closures",
+        kind="closures",
+        checked=checked,
+        jurisdiction=place,
+        tier=tier,
+        own_roads=checked or None,
+        **said,
+    )
+
+
+def test_check_six_is_not_cleared_by_one_feed_while_another_is_silent() -> None:
+    """The state's feed does not carry what only the city's does, so with the city's down
+    nobody has said the city closed nothing. It is named once, however many places it covers.
+    """
+    from longrun.core.models.measurement import ScorerResult
+
+    everybody = ScorerResult(
+        name="closures", coverage=[_covered("SF", answered=("city.sf", "wzdx.state"))]
+    )
+    assert _check6(everybody).status == "passed"
+
+    one_down = ScorerResult(
+        name="closures",
+        coverage=[
+            _covered("San Francisco", answered=("wzdx.state",), silent=("city.sf",)),
+            _covered("Daly City", answered=("wzdx.state",), silent=("city.sf",)),
+        ],
+    )
+    check = _check6(one_down)
+    assert check.status == "skipped"
+    assert check.detail == "not checked for every closure: no answer from city.sf"
+
+
+def test_check_six_says_which_feed_is_off_for_want_of_a_key_and_where_nobody_answered() -> None:
+    """Three things to put right, and each said once."""
+    from longrun.core.models.measurement import ScorerResult
+
+    off = {"silent": ("state.511", "city.sf"), "keyless": ("state.511",)}
+    result = ScorerResult(
+        name="closures",
+        coverage=[
+            _covered("San Francisco", answered=("wzdx.state",), **off),
+            _covered("Daly City", **off),
+        ],
+    )
+
+    check = _check6(result)
+
+    assert check.status == "skipped"
+    assert check.detail == (
+        "not checked for every closure: no source answered for Daly City; "
+        "no answer from city.sf; switched off, with no key set for it: state.511"
+    )
+
+
+def test_check_six_names_the_place_the_feed_and_the_key_when_nothing_answered() -> None:
+    """ "No closure data available for this route" was true, and told nobody what to do."""
+    from longrun.core.models.measurement import ScorerResult
+
+    off = _covered(
+        "Daly City (tiger:place:0617918)",
+        silent=("city.sf", "state.511"),
+        keyless=("state.511",),
+        needs_key={"state.511": "LONGRUN_511SF_API_KEY"},
+    )
+
+    check = _check6(ScorerResult(name="closures", coverage=[off]))
+
+    assert check.status == "skipped"
+    assert check.detail == (
+        "not checked for any closure: no source answered for Daly City; "
+        "no answer from city.sf; switched off, with no key set for it: "
+        "state.511 (LONGRUN_511SF_API_KEY)"
+    )
+
+
+def test_check_six_does_not_say_a_place_was_read_and_was_not() -> None:
+    """Somebody answered for it, though not well enough to pass a route on."""
+    from longrun.core.models.measurement import ScorerResult
+
+    read = _covered("Daly City", answered=("extraction:tiger:place:0617918",)).model_copy(
+        update={"tier": 4}
+    )
+    detail = _check6(ScorerResult(name="closures", coverage=[read])).detail or ""
+
+    assert "no source answered" not in detail
+    assert detail.count("Daly City") == 1
+
+
+def test_check_six_names_a_park_nobody_can_place_once() -> None:
+    from longrun.core.data.jurisdictions import UNQUALIFIED
+    from longrun.core.models.coverage import CoverageEntry
+    from longrun.core.models.measurement import ScorerResult
+
+    nobody = CoverageEntry(
+        source="closures", kind="closures", checked=False, reason=f"Rosedale: {UNQUALIFIED}"
+    )
+    detail = _check6(
+        ScorerResult(name="closures", coverage=[nobody, _covered("Rosedale (padus:CITY)")])
+    ).detail
+
+    assert detail is not None and detail.count("Rosedale") == 1
+
+
+def test_an_attempt_skipped_for_its_key_is_told_apart_from_one_that_failed() -> None:
+    from longrun.core.models.features import Attempt
+
+    answer = JurisdictionAnswer(
+        jurisdiction="tiger:place:0667000",
+        kind="closures",
+        attempts=(
+            Attempt(tier=1, adapter="wzdx.state", outcome="answered"),
+            Attempt(tier=1, adapter="city.sf", outcome="failed", reason="HTTP 503"),
+            Attempt(tier=2, adapter="state.511", outcome="skipped", reason="no key"),
+        ),
+    )
+
+    entry = answer.coverage("closures")
+
+    assert entry.answered == ("wzdx.state",)
+    assert entry.silent == ("city.sf", "state.511")
+    assert entry.keyless == ("state.511",)
+
+
+def test_a_closure_found_beside_a_silent_feed_still_fails(tmp_path: Any) -> None:
+    from longrun.core.models.features import Attempt
+
+    class OneDown(PartialSource):
+        def fetch(self, kind: Any, jurisdictions: Any, polygon: Any, day: date) -> FeatureSet:
+            said = (
+                Attempt(tier=1, adapter="wzdx.state", outcome="answered"),
+                Attempt(tier=1, adapter="city.sf", outcome="failed", reason="HTTP 503"),
+            )
+            return FeatureSet.from_answers(
+                [f for f in self._features if f.kind == kind],
+                [
+                    JurisdictionAnswer(
+                        jurisdiction=j.id, kind=kind, checked=True, tier=1, attempts=said
+                    )
+                    for j in jurisdictions
+                ],
+            )
+
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+
+    def check(features: list[Feature]) -> Any:
+        ctx = _ctx_with(OneDown(features), tmp_path)
+        return _check6(cl.closures(route, segments, ctx, [START] * len(segments)))
+
+    assert check([]).status == "skipped" and "city.sf" in check([]).detail
+    assert check([_feature(geometry=_along())]).status == "failed"
+
+
 def _check6(result: Any) -> Any:
     from longrun.core.verify import checks
-    from longrun.core.verify.runner import _offenders_from, _unanswered
+    from longrun.core.verify.runner import _offenders_from, _shut, _unanswered
 
     return checks.check_6_no_active_closures(
-        _offenders_from([result], "closures"), _unanswered([result], "closures", "closures")
+        _offenders_from([result], "closures"),
+        _unanswered([result], "closures", "closures"),
+        _shut([result]),
     )
+
+
+def _portal(**more: Any) -> Feature:
+    """A city portal's record of a road shut along the line for five weeks round the run."""
+    said = {
+        "tier": 3,
+        "confidence": 0.7,
+        "geometry": _along(),
+        "category": "full-closure",
+        "detail": "Construction: North 12th Street.",
+        "sources": ["portal_kck"],
+        "start": datetime(2026, 8, 31, 7),
+        "end": datetime(2026, 10, 5, 7),
+    }
+    return _feature(**{**said, **more})
+
+
+def _told(ctx: ScorerContext) -> tuple[Any, list[str], Any]:
+    """Check 6 and the warnings as a plan gets them, and what was measured."""
+    from longrun.core.models.request import PlanRequest
+    from longrun.core.plan.warnings import explicit_warnings
+    from longrun.core.verify.runner import gpx_verify
+
+    route = _route()
+    segments = segment_route(route)
+    result = cl.closures(route, segments, ctx, [START] * len(route.points))
+    report = gpx_verify(route, PlanRequest(mode="repair", date=START.date()), segments, [result])
+    (check,) = [c for c in report.results if c.number == 6]
+    said = explicit_warnings([result], segments, CoverageManifest(entries=result.coverage))
+    return check, [line for line in said if "said to be closed" in line], result
+
+
+@pytest.mark.parametrize(
+    ("other", "dates"),
+    [
+        # It is shut to the end of 4 October, where the run is.
+        ({}, "2026-08-31 to 2026-10-04, shut 15 days by then"),
+        ({"end": None}, "from 2026-08-31 with no end given, shut 15 days by then"),
+        ({"start": None}, "until 2026-10-04"),
+        ({"start": None, "end": None}, "with no dates given"),
+        ({"start": datetime(2025, 9, 15, 7)}, "2025-09-15 to 2026-10-04, shut 365 days by then"),
+        # A state's feed as well: gate 4 keeps it from failing the route, and no more than that.
+        (
+            {"tier": 1, "confidence": 0.95, "start": datetime(2025, 9, 15, 7)},
+            "2025-09-15 to 2026-10-04, shut 365 days by then",
+        ),
+    ],
+    ids=["a portal's", "no end", "no start", "no dates", "a year", "a year, by a state's feed"],
+)
+def test_a_road_shut_along_the_line_that_may_not_fail_it_is_not_passed_over(
+    ctx_factory: Any, tmp_path: Any, other: dict[str, Any], dates: str
+) -> None:
+    """Gates 4 and 5 of ADR 0013 hold: neither a city's dataset nor a standing condition fails a
+    route. Kansas City, Kansas had two roads shut along one, and three of its seven full closures
+    in force had been for more than half a year, and check 6 said there was none on the line."""
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    check, warnings, result = _told(ctx_factory([_portal(**other)]))
+    (flag,) = result.flags
+    assert (flag.kind, flag.tier, flag.reason_code) == (
+        FlagKind.SOFT,
+        Tier.COMFORT,
+        "closed_on_the_line",
+    )
+    at = flag.ground_m[0][0] / 1000
+    said = f"km {at:.1f}, Construction: North 12th Street, {dates}, by portal_kck"
+    assert (check.status, check.undecided, check.offenders) == ("skipped", True, [])
+    assert check.detail == f"closed on this line, by a record that may not fail it: {said}"
+    (warning,) = warnings
+    assert warning.startswith("This line runs along a road said to be closed while you are on it:")
+    assert said in warning
+    # In the words it is put in order by: right after DO NOT RUN, before heat and the checks.
+    others = ["Failed check 7, x.", "HEAT WAS NOT CHECKED: x.", CLOSED_SAID, "Sidewalks."]
+    assert closed_first([*others, warning])[:2] == [CLOSED_SAID, warning]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"geometry": _across()},
+        {"end": START - timedelta(days=1)},
+        {"category": "some-lanes-closed"},
+        {"geometry": _along(-122.38, -122.37)},
+    ],
+    ids=["a cross-street", "over", "one lane", "from where the run ends"],
+)
+def test_what_does_not_shut_the_line_leaves_check_six_as_it_was(
+    ctx_factory: Any, tmp_path: Any, other: dict[str, Any]
+) -> None:
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    check, warnings, result = _told(ctx_factory([_portal(**other)]))
+    assert "closed_on_the_line" not in [f.reason_code for f in result.flags]
+    assert (check.status, warnings) == ("passed", [])
+
+
+def test_one_closure_of_two_sources_is_said_once_and_two_of_one_wording_twice(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    here = _portal(detail="Construction")
+    again = here.model_copy(update={"sources": ("portal_county",)})
+    further = _portal(detail="Construction", geometry=_along(-122.388, -122.384))
+    check, (warning,), result = _told(ctx_factory([here, again, further]))
+    assert len(result.flags) == 3
+    for said in (check.detail or "", warning):
+        assert said.count("Construction") == 2
+        assert "by portal_kck and portal_county; km " in said
+
+
+def test_a_street_run_twice_is_judged_by_the_time_it_is_shut(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """Out before it shuts, and back after."""
+    from longrun.core.geo.gpx import normalize
+
+    _write_boundaries(tmp_path)
+    out = [(LAT, -122.40 + i * 0.0005, None) for i in range(41)]
+    route = Route(id="r", points=normalize([*out, *reversed(out[:-1])]))
+    segments = segment_route(route)
+    n = len(route.points)
+    etas = [START + timedelta(minutes=2 * i) for i in range(n)]
+    shuts = START + timedelta(hours=1, minutes=30) + timedelta(hours=7)
+    shut = _feature(geometry=_along(), start=shuts, end=shuts + timedelta(days=5))
+    result = cl.closures(route, segments, ctx_factory([shut]), etas)
+    (flag,) = result.flags
+    assert flag.kind is FlagKind.HARD
+    placed = next(s for s in segments if s.id == flag.segment_id)
+    assert placed.cum_end_m > route.length_m / 2
+
+
+def test_the_km_said_is_where_it_is_shut_and_not_where_it_was_open(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """The way out is before it shuts. The warning said `km 0.2 ... closed while you are on it`, and
+    it was the return, at km 3.2, that was meant (results/121)."""
+    from longrun.core.geo.gpx import normalize
+
+    _write_boundaries(tmp_path)
+    out = [(LAT, -122.40 + i * 0.0005, None) for i in range(41)]
+    route = Route(id="r", points=normalize([*out, *reversed(out[:-1])]))
+    segments = segment_route(route)
+    etas = [START + timedelta(minutes=2 * i) for i in range(len(route.points))]
+    shuts = START + timedelta(hours=1, minutes=30) + timedelta(hours=7)
+    window = {"start": shuts, "end": shuts + timedelta(days=5)}
+    ctx = ctx_factory([_portal(**window), _feature(geometry=_along(), **window)])
+    result = cl.closures(route, segments, ctx, etas)
+    assert {f.reason_code for f in result.flags} == {"closed_on_the_line", "closed_to_pedestrians"}
+    assert all(a > route.length_m / 2 for f in result.flags for a, _ in f.ground_m)
+    ((ground, _),) = next(f for f in result.flags if f.kind is FlagKind.HARD).ground_m
+    (said,) = cl.closed_on_line([result])
+    assert said.startswith(f"km {ground / 1000:.1f}, ")
+
+
+def test_a_street_that_shuts_and_opens_while_the_runner_is_on_it_is_shut(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """Shut for ten minutes, and the runner on the street for forty. At neither end of the stretch
+    was it shut, and check 6 passed."""
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    etas = [START + timedelta(minutes=i) for i in range(len(route.points))]
+    shuts = START + timedelta(hours=7, minutes=15)
+    shut = _feature(
+        geometry=_along(-122.41, -122.37), start=shuts, end=shuts + timedelta(minutes=10)
+    )
+    result = cl.closures(route, segments, ctx_factory([shut]), etas)
+    (flag,) = result.flags
+    assert flag.kind is FlagKind.HARD
+    ((a, b),) = flag.ground_m
+    minute = route.length_m / (len(route.points) - 1)
+    assert (a, b) == (pytest.approx(15 * minute, abs=3), pytest.approx(25 * minute, abs=3))
+    assert _check6(result).status == "failed"
+    # Shut before the runner is on it and after, which is not the same.
+    for minutes in (-60, 60):
+        moved = {
+            "start": shuts + timedelta(minutes=minutes),
+            "end": shuts + timedelta(minutes=minutes + 10),
+        }
+        later = shut.model_copy(update=moved)
+        (flag,) = cl.closures(route, segments, ctx_factory([later]), etas).flags
+        assert flag.reason_code == "closure_nearby"
+
+
+def test_a_ramp_closed_beside_the_line_is_near_it_with_its_dates(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """The run is on a footway 8 m from an on-ramp. Nobody runs on a ramp."""
+    import json
+
+    _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
+    ramp = LAT + 8 / 111_195.0
+    rows = [
+        {
+            "type": "Feature",
+            "properties": {"way_id": way_id, "highway": highway},
+            "geometry": {"type": "LineString", "coordinates": [[-122.41, lat], [-122.37, lat]]},
+        }
+        for way_id, highway, lat in ((1, "motorway_link", ramp), (2, "footway", LAT))
+    ]
+    layer = {"type": "FeatureCollection", "features": rows}
+    (tmp_path / "ways.geojson").write_text(json.dumps(layer), encoding="utf-8")
+    drawn = {"type": "LineString", "coordinates": [[-122.395, ramp], [-122.392, ramp]]}
+    route = _route()
+    for way_id, code in ((2, "closure_nearby"), (1, "closed_to_pedestrians")):
+        segments = segment_route(route, [way_id] * len(route.points))
+        ctx = ctx_factory([_feature(geometry=drawn, detail="On ramp closed")])
+        result = cl.closures(route, segments, ctx, [START] * len(route.points))
+        (flag,) = result.flags
+        assert flag.reason_code == code
+        assert "On ramp closed, 2026-09-14 to 2026-09-15 (8 m from the route" in (flag.detail or "")
+    # A record that says the footway is shut is not about the ramp.
+    segments = segment_route(route, [2] * len(route.points))
+    ctx = ctx_factory([_feature(geometry=drawn, category="sidewalk-closed")])
+    (flag,) = cl.closures(route, segments, ctx, [START] * len(route.points)).flags
+    assert flag.reason_code == "closed_to_pedestrians"
+
+
+def test_dates_that_are_in_the_feeds_own_words_are_said_once(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    """Arizona's records end with them, and the sheet had them twice."""
+    _write_boundaries(tmp_path)
+    window = {"start": datetime(2026, 9, 1, 7), "end": datetime(2027, 5, 10, 19)}
+    for days, said in (
+        ("9/1/2026 12:00 AM to 5/10/2027 12:00 PM", ""),
+        # One day of works that go on for longer, which is another thing to know.
+        ("4/30/2025 6:00 AM to 1/31/2027 6:00 PM", ", 2026-09-01 to 2027-05-10"),
+        ("19/1/2026 and 15/10/2027", ", 2026-09-01 to 2027-05-10"),
+    ):
+        words = f"I-10 - Roadway closed. {days}"
+        shut = _feature(geometry=_along(), detail=words, **window)
+        route = _route()
+        result = cl.closures(route, segment_route(route), ctx_factory([shut]), None)
+        (flag,) = result.flags
+        assert (flag.detail or "").startswith(f"{words}{said} (")
+
+
+def test_a_first_tier_feeds_closure_beside_a_portals_still_fails(
+    ctx_factory: Any, tmp_path: Any
+) -> None:
+    _write_boundaries(tmp_path)
+    route = _route()
+    segments = segment_route(route)
+    ctx = ctx_factory([_portal(), _feature(geometry=_along())])
+    result = cl.closures(route, segments, ctx, [START] * len(segments))
+    assert _check6(result).status == "failed"
 
 
 class PartialSource:
@@ -805,6 +1458,7 @@ def test_a_feed_read_with_nothing_in_it_clears_the_route(ctx_factory: Any, tmp_p
     """The one case where check 6 may pass: every jurisdiction answered and none had a
     closure. That is evidence, and reporting it as a pass is the honest thing."""
     _write_boundaries(tmp_path)
+    _write_parks(tmp_path)
     route = _route()
     segments = segment_route(route)
     result = cl.closures(route, segments, ctx_factory([]), [START] * len(segments))
@@ -1164,3 +1818,85 @@ def test_the_tide_half_runs_although_the_gate_half_had_no_parks_layer(tmp_path: 
     assert gate_rows and not gate_rows[0].checked and "parks" in (gate_rows[0].reason or "")
     assert _summary(result)["agencies_crossed"] == 0
     assert _summary(result)["tide_conflicts"] == 1
+
+
+def test_a_gate_on_an_out_and_back_is_for_both_ways(ctx_factory: Any, tmp_path: Any) -> None:
+    from longrun.core.geo.gpx import normalize
+
+    _write_boundaries(tmp_path)
+    out = [(LAT, -122.40 + i * 0.0005, None) for i in range(21)]
+    route = Route(id="r", points=normalize(out + out[-2::-1]))
+    _write_parks(tmp_path)
+    gate = _gate("09:00-17:00", geometry={"type": "Point", "coordinates": [-122.395, LAT]})
+    result = ah.score(route, segment_route(route), ctx_factory([gate]), [START] * len(route.points))
+    (flag,) = [f for f in result.flags if f.reason_code.startswith("gate")]
+    assert len(flag.ground_m) == 2 and flag.about
+
+
+def test_two_agencies_saying_the_same_of_all_their_ground_are_two_notices() -> None:
+    said = {"geometry": {}, "detail": "All trails closed", "start": None, "end": None}
+    one, other = (_feature(**said, jurisdiction=place) for place in ("A County", "B County"))
+    assert one.identity != other.identity
+    placed = {**said, "geometry": _along()}
+    one, other = (_feature(**placed, jurisdiction=place) for place in ("A County", "The state"))
+    assert one.identity == other.identity, "one road, published by the county and the state"
+
+
+# --- what is said of a closure: which road, and when ------------------------
+
+
+def _named_ways(directory: Any) -> None:
+    """The street the route is on, and one that crosses it."""
+    import geopandas as gpd
+    from shapely.geometry import shape
+
+    gpd.GeoDataFrame(
+        {"name": ["Kansas Avenue", "Cross Street", None], "highway": ["primary"] * 3},
+        geometry=[shape(_along(-122.40, -122.39)), shape(_across()), shape(_along())],
+        crs="EPSG:4326",
+    ).to_file(directory / "ways.gpkg", driver="GPKG")
+
+
+@pytest.mark.parametrize(
+    ("record", "said"),
+    [
+        (
+            {"start": datetime(2025, 7, 1, 7), "end": None},
+            "Closed, Bridge Construction, on Kansas Avenue by the map, from 2025-07-01 with no "
+            "end given (0 m from the route, tier 1)",
+        ),
+        # Midnight at the end of a day is that day, on the clock of the season it is in.
+        (
+            {"start": datetime(2025, 7, 1, 7), "end": datetime(2026, 12, 1, 8)},
+            "on Kansas Avenue by the map, 2025-07-01 to 2026-11-30 (0 m",
+        ),
+        ({"start": None, "end": None}, "by the map, with no dates given (0 m"),
+        ({"detail": "KANSAS AVE - sign removal"}, "KANSAS AVE - sign removal, 2"),
+        ({"name": "Fairfax Bridge"}, "Bridge Construction, on Fairfax Bridge, 2"),
+        (
+            {"start": None, "end": None, "tier": 4, "confidence": 0.5},
+            "on Kansas Avenue by the map (0 m",
+        ),
+    ],
+)
+def test_a_closure_says_its_road_and_its_dates(
+    tmp_path: Any, ctx_factory: Any, record: dict[str, Any], said: str
+) -> None:
+    """Kansas gave "Closed, Bridge Construction" with no road, and the sheet had no more."""
+    _write_boundaries(tmp_path)
+    _named_ways(tmp_path)
+    works = {"geometry": _along(), "detail": "Closed, Bridge Construction", **record}
+    route = _route()
+    result = cl.closures(route, segment_route(route), ctx_factory([_feature(**works)]))
+    [flag] = result.flags
+    assert said in (flag.detail or "")
+
+
+def test_a_closure_with_no_map_of_the_streets_says_what_it_can(
+    tmp_path: Any, ctx_factory: Any
+) -> None:
+    _write_boundaries(tmp_path)
+    route = _route()
+    works = _feature(geometry=_along(), detail="Closed", end=None)
+    [flag] = cl.closures(route, segment_route(route), ctx_factory([works])).flags
+    assert flag.detail is not None and flag.detail.startswith("Closed, from 20")

@@ -12,14 +12,13 @@ recording system — the production cache *is* the cassette store.
 
     uv run pytest tests/contract/test_forecast_providers.py -m network
 
-NWS is skipped unless `LONGRUN_NWS_USER_AGENT` is set. Its policy requires a real contact
-string, and this suite will not invent one or borrow anybody's.
+NWS is asked as the package asks it: with this project's own address unless
+`LONGRUN_NWS_USER_AGENT` says otherwise (ADR 0075).
 """
 
 from __future__ import annotations
 
-import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,10 +28,10 @@ from longrun.core.data.cache import SqliteCache
 from longrun.core.data.file_store import FileLayerStore, FileRasterStore
 from longrun.core.data.forecast import (
     OPEN_METEO_FIELDS,
-    USER_AGENT_ENV_VAR,
     parse_nws_gridpoint,
     parse_open_meteo,
     route_forecast,
+    user_agent,
 )
 from longrun.core.models.context import Budget, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
@@ -63,8 +62,6 @@ def _route() -> Route:
 
 
 def _ctx(cache: SqliteCache, tmp_path: Path) -> ScorerContext:
-    from datetime import datetime
-
     return ScorerContext(
         layers=FileLayerStore(tmp_path),
         rasters=FileRasterStore(tmp_path),
@@ -146,7 +143,7 @@ def test_a_recorded_open_meteo_run_replays_offline(tmp_path: Path) -> None:
     assert first_offline.temp_c == first_live.temp_c
 
 
-# --- NWS (needs a contact string) -------------------------------------------
+# --- NWS --------------------------------------------------------------------
 
 
 def test_the_nws_gridpoint_payload_still_carries_sky_cover() -> None:
@@ -156,9 +153,8 @@ def test_the_nws_gridpoint_payload_still_carries_sky_cover() -> None:
     does not publish it. If NWS ever moves `skyCover`, the shade figures quietly stop
     being cloud-scaled — so this asserts the field by name.
     """
-    agent = os.environ.get(USER_AGENT_ENV_VAR, "").strip()
-    if not agent:
-        pytest.skip(f"{USER_AGENT_ENV_VAR} is unset; NWS requires a real contact string")
+    agent = user_agent()
+    assert agent is not None
 
     headers = {"User-Agent": agent, "Accept": "application/geo+json"}
     points = _get(f"https://api.weather.gov/points/{LAT},{LON}", {}, headers)
@@ -178,3 +174,15 @@ def test_the_nws_gridpoint_payload_still_carries_sky_cover() -> None:
     assert any(h.temp_c is not None for h in hours)
     # Intervals are the awkward part: a three-hour block must become three hours.
     assert len({h.time for h in hours}) == len(hours)
+
+
+def test_nws_answers_for_tomorrow_end_to_end(tmp_path: Path) -> None:
+    """Scope 7.4's primary, through the path a plan takes, on an install nobody configured."""
+    day = _tomorrow()
+    etas = [datetime(day.year, day.month, day.day, 8), datetime(day.year, day.month, day.day, 11)]
+    with SqliteCache() as cache:
+        forecast = route_forecast(_route(), _ctx(cache, tmp_path), day, etas=etas)
+    if not forecast.providers.get("nws"):  # pragma: no cover - transient
+        pytest.skip(f"NWS did not answer: {forecast.providers}")
+    hours = [forecast.at_distance(0.0, when) for when in etas]
+    assert all(h is not None and h.temp_c is not None and h.wind_speed_ms for h in hours)

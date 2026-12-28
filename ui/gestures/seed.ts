@@ -43,6 +43,7 @@
  * have been `fittedFor.current !== null` and passed everything.
  */
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -134,6 +135,7 @@ export default async function globalSetup(): Promise<void> {
         "run",
         "longrun",
         "repair",
+        "--score-only",
         path.join(directory, "route.gpx"),
         ...pinned,
         "--fixtures",
@@ -144,6 +146,7 @@ export default async function globalSetup(): Promise<void> {
         path.join(directory, "snapshot.json"),
         "--cache",
         path.join(directory, "cache.sqlite"),
+        "--no-standing",
         "--out",
         path.join(SEED_DIR, route),
       ],
@@ -215,4 +218,209 @@ export function seedReviewTasks(count = 2): void {
     ],
     { cwd: REPO_ROOT, stdio: "pipe", shell: process.platform === "win32" },
   );
+}
+
+/** A line past segments 9 to 11, bowed north of the route: what a router would have found. */
+function bowed(points: { lat: number; lon: number; cum_dist_m: number }[], startM: number, endM: number) {
+  const under = points.filter((point) => point.cum_dist_m >= startM && point.cum_dist_m <= endM);
+  return under.map((point, index): [number, number] => [
+    point.lat + 0.0012 * Math.sin((Math.PI * index) / (under.length - 1)),
+    point.lon,
+  ]);
+}
+
+function rewrite(planId: string, change: (plan: any) => void): any {
+  const file = path.join(PLANS_DIR, planId, "plan.json");
+  const plan = JSON.parse(fs.readFileSync(file, "utf-8"));
+  change(plan);
+  fs.writeFileSync(file, JSON.stringify(plan), "utf-8");
+  return plan;
+}
+
+/**
+ * Other ways past a stretch, as `POST /api/plans/{id}/alternatives` would have stored them.
+ *
+ * Finding them needs GraphHopper, which this suite does not run; drawing and using them does
+ * not. The server only hands them out while `line` matches the plan's own line, so the digest
+ * here is `core.plan.alternatives.line_digest` spelled again, and a change to either one shows
+ * as an option that never appears. The same goes for `start_at`, the hour they were scored for.
+ */
+export function seedAlternatives(planId: string): void {
+  const plan = rewrite(planId, () => undefined);
+  const points: { lat: number; lon: number; cum_dist_m: number }[] = plan.route.points;
+  const text = points.map((p) => `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`).join(";");
+  const [startM, endM] = [plan.segments[9].cum_start_m, plan.segments[12].cum_start_m];
+  const directory = path.join(PLANS_DIR, "alternatives");
+  fs.mkdirSync(directory, { recursive: true });
+  const found = {
+    plan_id: planId,
+    line: createHash("sha256").update(text).digest("hex").slice(0, 16),
+    start_m: startM,
+    end_m: endM,
+    start_at: `${plan.request.date}T${plan.etas[0].slice(11)}`,
+    notes: [],
+    options: [
+      {
+        option: "B",
+        start_m: startM,
+        end_m: endM,
+        points: bowed(points, startM, endM),
+        length_delta_m: 84,
+        tiers: [
+          { tier: 0, hard: -1, severity: -0.8 },
+          { tier: 1, hard: 0, severity: 0 },
+          { tier: 2, hard: 0, severity: 0.25 },
+        ],
+        changes: ["segment_hostility: 1 fewer hard flag"],
+        better: true,
+      },
+    ],
+  };
+  fs.writeFileSync(path.join(directory, `${planId}.json`), JSON.stringify(found), "utf-8");
+}
+
+/** A stretch no terrain model covers: segments 9 to 11 with their heights taken off. */
+export function seedElevationGap(planId: string): void {
+  rewrite(planId, (plan) => {
+    const [startM, endM] = [plan.segments[9].cum_start_m, plan.segments[12].cum_start_m];
+    for (const point of plan.route.points) {
+      if (point.cum_dist_m > startM && point.cum_dist_m < endM) point.ele_m = null;
+    }
+  });
+}
+
+/**
+ * One round's passed-over line on the plan, as the loop records it (`Plan.attempts`): the
+ * stretch is the segment that was flagged, and the option leaves the line before it and comes
+ * back after it.
+ */
+export function seedAttempt(planId: string): void {
+  rewrite(planId, (plan) => {
+    const [startM, endM] = [plan.segments[9].cum_start_m, plan.segments[12].cum_start_m];
+    plan.attempts = [
+      {
+        round: 1,
+        segment_id: plan.segments[10].id,
+        start_m: plan.segments[10].cum_start_m,
+        end_m: plan.segments[11].cum_start_m,
+        scorer: "crossings",
+        reason_code: "seeded",
+        outcome: "kept",
+        kept: "A",
+        options: [
+          {
+            option: "C",
+            label: "seeded",
+            points: bowed(plan.route.points, startM, endM),
+            length_delta_m: 120,
+            score_deltas: [{ scorer: "crossings", tier: 0, hard: 1, soft: 0, severity: 0.9 }],
+          },
+        ],
+      },
+    ];
+  });
+}
+
+/** Somebody who has to be done by an hour of the plan's own day, "09:00". */
+export function seedArriveBy(planId: string, clock: string): void {
+  rewrite(planId, (plan) => {
+    plan.request.time_constraints.arrive_by = `${plan.request.date}T${clock}:00`;
+  });
+}
+
+/** A run that starts before dawn: all four kinds of dark and light along one line. */
+export function seedNight(planId: string): void {
+  const kinds = [
+    { dark_fraction: 1, sun_elevation_deg: -20, lit: true },
+    { dark_fraction: 1, sun_elevation_deg: -20, lit: false },
+    { dark_fraction: 1, sun_elevation_deg: -20, lit: null },
+    { dark_fraction: 0, sun_elevation_deg: -3, lit: null },
+    { dark_fraction: 0, sun_elevation_deg: 10, lit: null },
+  ];
+  rewrite(planId, (plan) => {
+    const lighting = plan.results.find((result: any) => result.name === "lighting");
+    lighting.measurements = plan.segments.map((segment: any, index: number) => ({
+      segment_id: segment.id,
+      values: kinds[Math.floor((index * kinds.length) / plan.segments.length)],
+    }));
+  });
+}
+
+/**
+ * A plan scored again where some of it could not be: one of segment 9's two flags is an earlier
+ * start's, and so is a flood warning for the whole line.
+ */
+export function seedKept(planId: string): void {
+  rewrite(planId, (plan) => {
+    const flag = {
+      scorer: "closures",
+      segment_id: plan.segments[9].id,
+      kind: 1,
+      tier: 0,
+      severity: 1,
+      reason_code: "closed_to_pedestrians",
+      detail: "seen this time",
+    };
+    const was = { measured_for: "2026-09-01T07:00:00", severity: 0.9 };
+    const of = (name: string) => plan.results.find((result: any) => result.name === name);
+    of("closures").flags = [flag, { ...flag, ...was, detail: "seen before" }];
+    of("hazards").flags.push({
+      ...flag,
+      ...was,
+      scorer: "hazards",
+      segment_id: "route",
+      reason_code: "flood_warning",
+      detail: "Flood Warning: the creek",
+    });
+  });
+}
+
+/** The segment `seedLong` makes a dangerous crossing of a few metres. */
+export const SHORT_CROSSING = 10;
+
+/**
+ * The seeded run stretched to 55 km and turned north, with a few hundred places along it, which
+ * is what a long run through cities has. The flags are the seed's own; what is different is how
+ * much the map has to show at once, in a box that is wider than it is tall.
+ */
+export function seedLong(planId: string, times = 14, places = 400): void {
+  rewrite(planId, (plan) => {
+    const { points } = plan.route;
+    const west = points[0].lon;
+    const narrow = Math.cos((points[0].lat * Math.PI) / 180);
+    const base = points[0].lat;
+    for (const point of points) {
+      point.lat = base + (point.lon - west) * narrow * times;
+      point.lon = west;
+      point.cum_dist_m *= times;
+    }
+    for (const segment of plan.segments) {
+      segment.cum_start_m *= times;
+      segment.length_m *= times;
+    }
+    const { id, start_idx, end_idx } = plan.segments[SHORT_CROSSING];
+    for (let index = start_idx + 1; index <= end_idx; index += 1) {
+      points[index].lat = points[start_idx].lat + ((index - start_idx) * 0.00005) / (end_idx - start_idx);
+    }
+    for (const result of plan.results) {
+      result.flags = result.flags.filter((flag: any) => flag.segment_id !== id);
+    }
+    plan.results
+      .find((result: any) => result.name === "crossings")
+      .flags.push({ scorer: "crossings", segment_id: id, kind: 1, tier: 0, severity: 1, reason_code: "seeded" });
+    const kinds = ["water", "bailout", "crew", "hazard", "toilet"];
+    plan.waypoints = Array.from({ length: places }, (_, index) => {
+      const at = points[Math.floor((index * points.length) / places)];
+      return {
+        kind: kinds[index % kinds.length],
+        label: `place ${index}`,
+        scorer: "services_along",
+        position: { lat: at.lat, lon: at.lon },
+        cum_dist_m: at.cum_dist_m,
+        offset_m: 0,
+        eta: null,
+        detail: null,
+      };
+    });
+  });
 }

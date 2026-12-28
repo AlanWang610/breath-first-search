@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from longrun.adapters.base import LoadFailure, local_to_utc, valid_jurisdiction_id
+from longrun.adapters.base import Covers, LoadFailure, local_to_utc, valid_jurisdiction_id
 from longrun.core.models.features import FeatureKind
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -57,6 +57,7 @@ DEFAULT_CONFIDENCE: dict[str, float] = {
     "trail_status": 0.7,
     "access_hours": 0.7,
     "speed_survey": 0.85,
+    "park_facility": 0.7,
 }
 
 #: Why a place was not adopted for a kind. Closed, so the refusals can be counted and a
@@ -80,6 +81,8 @@ RefusalReason = Literal[
     "platform_unbuilt",
     # Published behind a login or a token: a dataset nobody can ask without an account.
     "not_public",
+    # The publisher's site turns an automated reader away, which is its answer.
+    "refused_us",
     # A better tier already answers for this place from the same publisher.
     "covered",
 ]
@@ -182,6 +185,8 @@ _SLOTS: dict[str, tuple[str, ...]] = {
     "geometry": ("field", "point"),
     "start": ("field",),
     "end": ("field",),
+    "season": ("field",),
+    "until": ("field",),
     "category": ("const", "map", "field"),
     "detail": ("template", "field"),
     "ref": ("field", "template"),
@@ -233,6 +238,9 @@ class CatalogEntry(BaseModel):
     #: `portal.<platform>.<slug>`: the adapter name and cache scope, so stable forever.
     name: str
     jurisdiction: str
+    #: Other ids of the same body: PAD-US writes one parks department's name several ways, and
+    #: each is an id of its own (ADR 0121). Only a park manager has them.
+    also: tuple[str, ...] = ()
     kind: FeatureKind
     platform: Platform
     #: The portal's host.
@@ -247,6 +255,13 @@ class CatalogEntry(BaseModel):
     category: Mapping
     start: FieldMapping | None = None
     end: FieldMapping | None = None
+    #: A column naming a yearly season in words, `December 1 - April 30`, instead of dates.
+    #: Read as the season the plan's day is in, or the next one. Words that are not a season
+    #: leave the record undated.
+    season: FieldMapping | None = None
+    #: A column whose prose may say `until July 29, 2026`, for a dataset with no end column.
+    #: The order is over after that day. Prose with no such date leaves the record undated.
+    until: FieldMapping | None = None
     detail: Mapping | None = None
     ref: Mapping | None = None
     #: What the record calls its street or gate (`Feature.name`).
@@ -261,16 +276,32 @@ class CatalogEntry(BaseModel):
     window_filter: bool = True
     #: Socrata only: a legacy `location` column takes `within_box`, not `intersects`.
     spatial: Literal["intersects", "within_box"] = "intersects"
-    #: ArcGIS only: a column whose newest value says when the table last changed, for a
-    #: map service that publishes no `editingInfo`. Without one such a layer cannot say
-    #: whether anybody still maintains it, and is refused like any dataset that cannot.
-    freshness_field: str | None = None
+    #: ArcGIS only: the end date of a layer that drops each record once it is over, for a map
+    #: service that publishes no `editingInfo`. The oldest end still listed says when anybody
+    #: last tidied it. Without one such a layer cannot say whether it is still maintained, and
+    #: is refused like any dataset that cannot. Never a start date: those are planned ahead.
+    drops_ended: str | None = None
+    #: What an answer's age is counted from. `survey` is for a layer that never says when it
+    #: was edited and holds standing yearly rules: it is trusted for `max_staleness_days` from
+    #: the day a person read it, and then somebody has to read it again.
+    dated_by: Literal["publisher", "survey"] = "publisher"
+    #: Each closure is one coordinate, however long the road it shuts. Said on the sheet.
+    points_only: bool = False
     #: `feed` reads the whole dataset once a day (a survey); `polygon` asks per corridor.
     scope: Literal["feed", "polygon"] = "polygon"
     complete: bool = True
+    #: The box (west, south, east, north) the dataset covers, where that is less than the
+    #: jurisdiction it claims (ADR 0077). `padus:USFS` is every national forest and a
+    #: Forest Service region publishes its own. Outside it the row says so and asks
+    #: nothing, because "no closures" from a dataset about elsewhere is a false all-clear.
+    extent: tuple[float, float, float, float] | None = None
     facet: str | None = None
     confidence: float | None = Field(default=None, gt=0.5, le=1.0)
+    #: Whose streets these closures are on, in the publisher's words (ADR 0120). Closures only.
+    covers: Covers | None = None
     licence: Licence
+    #: Whether an answer may be kept between runs. Not where the row says it is read live only.
+    kept: bool = True
     survey: Survey
     note: str | None = None
 
@@ -279,6 +310,7 @@ class CatalogEntry(BaseModel):
         from zoneinfo import ZoneInfo
 
         from longrun.core.models.features import SPEED_85
+        from longrun.core.models.jurisdiction import is_class
 
         if not _SLUG.match(self.name):
             raise ValueError(f"name {self.name!r} is not portal.<platform>.<slug>")
@@ -286,6 +318,13 @@ class CatalogEntry(BaseModel):
             raise ValueError(f"name {self.name!r} does not name its platform {self.platform}")
         if not valid_jurisdiction_id(self.jurisdiction):
             raise ValueError(f"malformed jurisdiction id {self.jurisdiction!r}")
+        for claimed in (self.jurisdiction, *self.also):
+            if is_class(claimed):
+                raise ValueError(f"{claimed} is every manager of its kind, not one")
+        if bad := [
+            i for i in self.also if not i.startswith("padus:") or not valid_jurisdiction_id(i)
+        ]:
+            raise ValueError(f"also lists other names of a park manager, not {', '.join(bad)}")
         if not _SOURCE.match(self.source):
             raise ValueError(f"source {self.source!r} is not portal_<publisher>")
         if self.platform == "socrata" and not _SOCRATA_ID.match(self.dataset):
@@ -296,10 +335,20 @@ class CatalogEntry(BaseModel):
             ZoneInfo(self.zone)
         except Exception as exc:  # noqa: BLE001 - any failure is the same complaint
             raise ValueError(f"unknown zone {self.zone!r}") from exc
+        if self.extent is not None:
+            west, south, east, north = self.extent
+            if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
+                raise ValueError(f"extent {self.extent} is not a west, south, east, north box")
         for slot, allowed in _SLOTS.items():
             mapping = getattr(self, slot)
             if mapping is not None and mapping.kind not in allowed:
                 raise ValueError(f"{slot} takes {'/'.join(allowed)}, not {mapping.kind}")
+        if self.season is not None and (self.start or self.end):
+            raise ValueError("a dataset gives dates or a season, not both")
+        if self.until is not None and (self.end or self.season):
+            raise ValueError("a dataset gives an end date, a season or an until, not two of them")
+        if self.dated_by == "survey" and self.season is None:
+            raise ValueError("only a dataset of yearly seasons may be dated by its survey")
         for slot in ("start", "end", "observed_on"):
             mapping = getattr(self, slot)
             if mapping is not None and mapping.format is None:
@@ -312,8 +361,12 @@ class CatalogEntry(BaseModel):
                 raise ValueError("every measure states its unit")
         elif self.measures:
             raise ValueError(f"only a speed survey maps measures, not {self.kind}")
-        if (self.kind == "access_hours") != (self.hours is not None):
-            raise ValueError("an access_hours dataset, and only one, maps hours")
+        if (self.covers is not None) != (self.kind == "closures"):
+            raise ValueError("a closures dataset, and no other, says whose roads it covers")
+        if self.kind == "access_hours" and self.hours is None:
+            raise ValueError("an access_hours dataset maps hours")
+        if self.hours is not None and self.kind not in ("access_hours", "park_facility"):
+            raise ValueError(f"a {self.kind} dataset maps no hours")
         return self
 
     @property
@@ -446,12 +499,22 @@ class CatalogAdapter:
         self.entry = entry
         self.name = entry.name
         self.kind = entry.kind
-        self.jurisdictions = (entry.jurisdiction,)
+        # And any other body whose own roads are in it: Nashville is Davidson County, and a route
+        # there crosses both.
+        others = entry.covers.places if entry.covers else ()
+        self.jurisdictions = tuple(dict.fromkeys((entry.jurisdiction, *entry.also, *others)))
         self.source = entry.source
         self.scope = entry.scope
         self.complete = entry.complete
         self.facet = entry.facet
+        self.covers = entry.covers
         self.vintage: str | None = None
+
+    def reaches(self, polygon: Any) -> bool:
+        """Whether this corridor meets the ground the row says it covers."""
+        from longrun.adapters.portals.client import outside_reason
+
+        return outside_reason(self.entry, polygon) is None
 
     def fetch(self, polygon: Any, day: date, ctx: AdapterContext) -> AdapterResult:
         from longrun.adapters.portals.client import fetch_portal
@@ -476,14 +539,17 @@ class Mapped:
     first_problem: str | None = None
 
 
-def to_features(entry: CatalogEntry, records: list[dict[str, Any]]) -> Mapped:
-    """Records, flattened to one dict each, as `Feature`s. Never raises."""
+def to_features(
+    entry: CatalogEntry, records: list[dict[str, Any]], day: date | None = None
+) -> Mapped:
+    """Records, flattened to one dict each, as `Feature`s. Never raises. `day` is the plan's,
+    and only a row with a `season` needs it."""
     from longrun.core.models.features import Feature
 
     out = Mapped()
     for record in records:
         try:
-            values = _values(entry, record)
+            values = _values(entry, record, day)
             out.features.append(Feature(**values))
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             out.dropped += 1
@@ -493,7 +559,7 @@ def to_features(entry: CatalogEntry, records: list[dict[str, Any]]) -> Mapped:
     return out
 
 
-def _values(entry: CatalogEntry, record: dict[str, Any]) -> dict[str, Any]:
+def _values(entry: CatalogEntry, record: dict[str, Any], day: date | None) -> dict[str, Any]:
     geometry = _geometry(entry.geometry, record)
     if geometry is None:
         raise ValueError("no geometry")
@@ -513,6 +579,15 @@ def _values(entry: CatalogEntry, record: dict[str, Any]) -> dict[str, Any]:
         values["start"] = _instant(entry.start, record, entry.zone, end=False)
     if entry.end is not None:
         values["end"] = _instant(entry.end, record, entry.zone, end=True)
+    if entry.season is not None and day is not None:
+        season = season_on(_text(entry.season, record), day)
+        if season is not None:
+            values["start"] = _whole_day(season[0], entry.zone, end=False)
+            values["end"] = _whole_day(season[1], entry.zone, end=True)
+    if entry.until is not None:
+        last = until_date(_text(entry.until, record))
+        if last is not None:
+            values["end"] = _whole_day(last, entry.zone, end=True)
     for slot, target in (("detail", "detail"), ("ref", "ref"), ("label", "name")):
         mapping = getattr(entry, slot)
         if mapping is not None:
@@ -623,6 +698,51 @@ def _instant(
     return moment
 
 
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_SEASON = re.compile(
+    r"\s*([a-z]{3,9})\.? +(\d{1,2}) *(?:-|\u2013|to) *([a-z]{3,9})\.? +(\d{1,2})\s*"
+)
+
+
+def season_on(words: str | None, day: date) -> tuple[date, date] | None:
+    """The first and last day of the yearly season `day` is in, or of the next one.
+
+    `December 1 - April 30` on 2027-01-04 began last year. `None` for words that are not a
+    season this can read, which is not the same as a season that is over.
+    """
+    found = _SEASON.fullmatch((words or "").lower())
+    if found is None:
+        return None
+    try:
+        first = (_MONTHS.index(found.group(1)[:3]) + 1, int(found.group(2)))
+        last = (_MONTHS.index(found.group(3)[:3]) + 1, int(found.group(4)))
+        for year in (day.year - 1, day.year, day.year + 1):
+            ends = date(year + (last < first), *last)
+            if ends >= day:
+                return date(year, *first), ends
+    except ValueError:  # not a month, or not a day in it
+        return None
+    return None
+
+
+_UNTIL = re.compile(r"\buntil ([a-z]{3,9})\.? +(\d{1,2}),+ *(\d{4})\b")
+
+
+def until_date(words: str | None) -> date | None:
+    """The last day an order's own words give it: `in effect until July 29, 2026`.
+
+    The latest one named, because an extension is written after what it extends. `None` when
+    there is none to read: "Effective until terminated" is still in force.
+    """
+    days = []
+    for month, day, year in _UNTIL.findall((words or "").lower()):
+        try:
+            days.append(date(int(year), _MONTHS.index(month[:3]) + 1, int(day)))
+        except ValueError:  # not a month, or not a day in it
+            continue
+    return max(days, default=None)
+
+
 def _whole_day(day: date, zone: str, *, end: bool) -> datetime:
     """A calendar date as the instant it starts or, for an end, the last second it lasts."""
     clock = time(23, 59, 59) if end else time(0)
@@ -649,5 +769,7 @@ __all__ = [
     "decisions",
     "load",
     "read",
+    "season_on",
     "to_features",
+    "until_date",
 ]

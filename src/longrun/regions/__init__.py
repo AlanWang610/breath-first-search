@@ -11,5 +11,7 @@ Six steps for scope 13's five. The offline LTS score is the middle clause of §1
 runs between steps 2 and 3, because it reads `osm.ways` and step 2 is what loads it — the
 scope's own ordering puts a PostGIS computation before the PostGIS load. See ADR 0025.
 
+`status.py` reads that manifest back: what loaded, at what resolution, and who can be asked.
+
 Steps are idempotent and recorded in a manifest, so a partial build resumes.
 """

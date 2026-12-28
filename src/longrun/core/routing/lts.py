@@ -68,7 +68,7 @@ UNKNOWN_HIGHWAY_PENALTY = 0.5
 #: *input* and says nothing about the rules applied to it. The composite vintage
 #: `<extract>+lts<version>` is what makes a stale graph visible, and it is the graph identity
 #: the route cache keys on.
-LTS_VERSION = 1
+LTS_VERSION = 3
 
 #: The column the plan-time `ways` layer carries a conflated volume in (`osm.way_aadt`,
 #: M18): the build's `way_lts` pass prefers that table to OSM's own tag, so the scorer has
@@ -88,6 +88,12 @@ AADT_COLUMNS = (AADT_CONFLATED_COLUMN, "aadt", "AADT", "aadt_veh_day")
 SURVEY_SPEED_COLUMN = "survey_speed_85_kph"
 SURVEY_SOURCE_COLUMN = "survey_speed_source"
 
+#: The posted limit HPMS publishes for the section a way was matched to, in km/h (scope 5,
+#: ADR 0088). Read only where OSM carries no `maxspeed`: a mapper's sign on this way outranks
+#: a state's record of a section it was matched to by geometry. Named once here because the
+#: plan-time `ways` layer and the build's scoring pass must read it from the same place.
+HPMS_SPEED_COLUMN = "hpms_speed_limit_kph"
+
 
 class LTSResult(BaseModel):
     """A level, how confident we are in it, and why it came out that way."""
@@ -99,6 +105,9 @@ class LTSResult(BaseModel):
     @property
     def is_separated(self) -> bool:
         return "separated_path" in self.reasons
+
+
+KPH_PER_MPH = 1.609344
 
 
 def parse_maxspeed(value: Any) -> float | None:
@@ -117,7 +126,7 @@ def parse_maxspeed(value: Any) -> float | None:
     if text.endswith("mph"):
         number = text[:-3].strip()
         try:
-            return float(number) * 1.609344
+            return float(number) * KPH_PER_MPH
         except ValueError:
             return None
     try:
@@ -156,8 +165,13 @@ def has_sidewalk(tags: dict[str, Any]) -> bool | None:
             # Says something about a junction, not about walking the length of the way.
             return None
         return True
-    if tags.get("sidewalk:left") or tags.get("sidewalk:right"):
+    sides = [str(tags.get(f"sidewalk:{side}") or "").lower() for side in ("left", "right")]
+    if any(side not in {"", "no", "none", "separate"} for side in sides):
         return True
+    if "separate" in sides or all(sides):
+        # As for `sidewalk`, above. "No" on the left and "separate" on the right is how half of a
+        # divided road is tagged, 3,800 km of these six regions, and it was read as a sidewalk.
+        return False
     if str(tags.get("foot", "")).lower() == "designated":
         return True
     return None
@@ -183,6 +197,21 @@ def survey_speed_of(tags: dict[str, Any]) -> float | None:
     """
     try:
         value = float(tags[SURVEY_SPEED_COLUMN])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) and value > 0 else None
+
+
+def hpms_speed_of(tags: dict[str, Any]) -> float | None:
+    """The posted limit HPMS publishes for this way, or `None`; a frame's NaN is `None` too.
+
+    `None` for a slip road whatever is there. It is given the speed of the road beside it: where
+    one has a sign, up to a third of what HPMS says is 15 mph or more out (ADR 0088).
+    """
+    if str(tags.get("highway", "")).lower().endswith("_link"):
+        return None
+    try:
+        value = float(tags[HPMS_SPEED_COLUMN])
     except (KeyError, TypeError, ValueError):
         return None
     return value if math.isfinite(value) and value > 0 else None
@@ -214,13 +243,18 @@ def lts_from_tags(
     of it and the posted limit - a 40 km/h street where traffic does 60 is a 60 km/h street
     to someone beside it, and a survey that came in under the limit is no reason to believe
     a sign less. A survey is a measured speed, so it also lifts the missing-speed penalty.
+
+    The posted limit is OSM's `maxspeed`, and HPMS's where OSM has none (`HPMS_SPEED_COLUMN`).
     """
     reasons: list[str] = []
     confidence = 1.0
 
     highway = str(tags.get("highway", "")).lower()
     posted = parse_maxspeed(tags.get("maxspeed"))
-    speed, label = posted, "maxspeed"
+    label = "maxspeed"
+    if posted is None:
+        posted, label = hpms_speed_of(tags), "hpms_limit"
+    speed = posted
     if operating_speed_kph is not None and (posted is None or operating_speed_kph > posted):
         speed, label = operating_speed_kph, "speed85"
     lanes = parse_lanes(tags.get("lanes"))

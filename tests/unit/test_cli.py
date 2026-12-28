@@ -7,6 +7,7 @@ runner for speed, plus one subprocess check that the installed entry point reall
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -191,9 +192,9 @@ def test_repair_is_deterministic_apart_from_the_plan_id(route_file: Path, tmp_pa
     this failed on CI's slower Windows runner and not on this machine, where both runs
     happened to round to the same tenth of a second.
     """
-    import re
-
-    timings = re.compile(r"[\d.]+ s( total)?")
+    # The slowest tools are named in stopwatch order, so on a busy machine the names move too.
+    timings = re.compile(r"Slowest: .*|[\d.]+ s( total)?")
+    plan_id = re.compile(r"plan `[^`]+`")
     sheets = []
     for i in range(2):
         out = tmp_path / f"out{i}"
@@ -211,7 +212,9 @@ def test_repair_is_deterministic_apart_from_the_plan_id(route_file: Path, tmp_pa
             ],
         )
         text = (out / "sheet.md").read_text(encoding="utf-8")
-        sheets.append(timings.sub("<elapsed>", text.split("\n", 1)[1]))
+        text, ids = plan_id.subn("plan <id>", text)
+        assert ids == 1, "the plan id is on the sheet once"
+        sheets.append(timings.sub("<elapsed>", text))
     assert sheets[0] == sheets[1]
 
 
@@ -251,20 +254,19 @@ def test_the_offline_env_var_reaches_the_command(
     Golden and contract runs rely on the environment variable alone, so a flag-only
     implementation would leave them quietly able to reach the network.
 
-    Spies on `longrun.runtime` rather than on the command: since M5.1 the composition root
-    opens the cache, because the agent loop scores several candidates against one of them.
-    The command still resolves the flag against the environment, which is what this asserts.
+    The command resolves the flag against the environment, and the one cache its plan uses (M34)
+    is opened with that, which is what this asserts.
     """
-    from longrun import runtime as runtime_mod
+    from longrun import runtime
 
     seen: list[bool] = []
-    real = runtime_mod.SqliteCache
+    real = runtime.runners_cache
 
     def spy(*args: object, offline: bool = False, **kwargs: object) -> object:
         seen.append(offline)
         return real(*args, offline=offline, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(runtime_mod, "SqliteCache", spy)
+    monkeypatch.setattr(runtime, "runners_cache", spy)
     monkeypatch.setenv("LONGRUN_OFFLINE", "1")
     runner.invoke(app, ["repair", str(route_file), "--date", "2026-03-15", "--start", "07:30"])
     assert seen == [True]
@@ -375,7 +377,14 @@ def test_export_writes_a_self_contained_html_sheet(route_file: Path, tmp_path: P
     assert result.exit_code == 0, result.stdout
     text = sheet.read_text(encoding="utf-8")
     assert text.startswith("<!doctype html>")
-    assert "href=" not in text and "src=" not in text
+    # The map library is in the file, and its source holds both words, so what is checked is
+    # the document around the scripts. `ui/gestures/sheet.spec.ts` watches what a browser
+    # asks for. `found` and not `text` in the assertion: pytest takes minutes to explain a
+    # failure on a string of a megabyte.
+    document = re.sub(r"(<(script|style)\b[^>]*>).*?</\2>", r"\1", text, flags=re.S)
+    assert "<script" in document
+    found = re.findall(r"\b(?:href|src)=.{0,60}", document)
+    assert found == []
 
 
 def test_export_refuses_two_formats_at_once(route_file: Path, tmp_path: Path) -> None:
@@ -541,6 +550,62 @@ def test_refresh_dry_run_says_what_it_would_do_and_writes_nothing(tmp_path: Path
     assert plan_path.stat().st_mtime_ns == stamp, "--dry-run wrote to the plan"
 
 
+def test_refresh_as_the_scope_writes_it_keeps_the_plans_own_day_and_hour(tmp_path: Path) -> None:
+    """`longrun refresh plan.json` was refused for want of a date, and an 08:30 start given a
+    date and no hour was quietly moved to 07:00."""
+    directory = Path("tests/golden/routes/synthetic-hazards")
+    out = tmp_path / "out"
+    files = ["--fixtures", str(directory / "fixtures"), "--cache", str(directory / "cache.sqlite")]
+    offline = {"LONGRUN_OFFLINE": "1"}
+    args = ["repair", str(directory / "route.gpx"), "--date", "2026-03-15", "--start", "08:30"]
+    runner.invoke(app, [*args, *files, "--out", str(out)], env=offline)
+    plan_path = out / "plan.json"
+
+    result = runner.invoke(app, ["refresh", str(plan_path), *files], env=offline)
+    assert result.exit_code == 0, result.output
+    after = Plan.model_validate_json(plan_path.read_text(encoding="utf-8"))
+    assert after.etas[0].isoformat() == "2026-03-15T08:30:00"
+
+    runner.invoke(app, ["refresh", str(plan_path), "--date", "2026-03-20", *files], env=offline)
+    after = Plan.model_validate_json(plan_path.read_text(encoding="utf-8"))
+    assert after.etas[0].isoformat() == "2026-03-20T08:30:00"
+    assert "2026-03-20" in (out / "sheet.md").read_text(encoding="utf-8"), "the old sheet stayed"
+
+
+def test_a_refresh_writes_a_sheet_beside_a_plan_json_and_no_other(tmp_path: Path) -> None:
+    """`--out p/plan_tue.json` left `p/plan.json` on its own day and put Tuesday's sheet beside it.
+    So did a refresh of `p/plan_tue.json` itself."""
+    directory = Path("tests/golden/routes/synthetic-hazards")
+    out = tmp_path / "out"
+    files = ["--fixtures", str(directory / "fixtures"), "--cache", str(directory / "cache.sqlite")]
+    offline = {"LONGRUN_OFFLINE": "1"}
+    args = ["repair", str(directory / "route.gpx"), "--date", "2026-03-15", *files]
+    runner.invoke(app, [*args, "--out", str(out)], env=offline)
+    plan, sheet, other = out / "plan.json", out / "sheet.md", out / "plan_fri.json"
+    was, stored = sheet.read_bytes(), plan.read_bytes()
+
+    for args in (
+        ["refresh", str(plan), "--date", "2026-03-20", "--out", str(other)],
+        ["refresh", str(other), "--date", "2026-03-21"],
+    ):
+        result = runner.invoke(app, [*args, *files], env=offline)
+        assert result.exit_code == 0, result.output
+        assert sheet.read_bytes() == was and plan.read_bytes() == stored
+    assert Plan.model_validate_json(other.read_text("utf-8")).request.date.isoformat() == (
+        "2026-03-21"
+    )
+
+    # A folder is where a plan.json goes, as `plan` and `repair` have it, and a sheet with it.
+    friday = tmp_path / "friday"
+    friday.mkdir()
+    args = ["refresh", str(plan), "--date", "2026-03-20", "--out", str(friday)]
+    result = runner.invoke(app, [*args, *files], env=offline)
+    assert result.exit_code == 0, result.output
+    assert "2026-03-20" in (friday / "sheet.md").read_text(encoding="utf-8")
+    assert "2026-03-20" in (friday / "plan.json").read_text(encoding="utf-8")
+    assert sheet.read_bytes() == was and plan.read_bytes() == stored
+
+
 def test_refresh_refuses_a_file_that_is_not_a_plan(tmp_path: Path) -> None:
     bad = tmp_path / "not-a-plan.json"
     bad.write_text("{}", encoding="utf-8")
@@ -620,9 +685,9 @@ def test_plan_takes_the_same_two_must_avoids_the_api_does() -> None:
 def test_an_avoid_polygon_is_rounded_before_anything_is_routed(tmp_path: Path) -> None:
     """M5.13: an avoid area travels inside `custom_model` and `CachedRouter` hashes that
     into its key, so this happens before the router is opened rather than after."""
-    from longrun.cli.plan import _avoid_areas
+    from longrun.cli.repair import avoid_areas
 
-    areas = _avoid_areas([_square(tmp_path / "small.json", 0.002)])
+    areas = avoid_areas([_square(tmp_path / "small.json", 0.002)])
 
     assert len(areas) == 1
     ring = areas[0]["geometry"]["coordinates"][0]
@@ -632,7 +697,7 @@ def test_an_avoid_polygon_is_rounded_before_anything_is_routed(tmp_path: Path) -
 def test_an_over_cap_avoid_polygon_stops_the_plan_by_name_with_its_size(tmp_path: Path) -> None:
     """A polygon is a shape the runner drew: there is nothing to be uncertain about, so it
     stops the plan rather than becoming a note. A name that will not geocode is a note,
-    because prose is ambiguous - that asymmetry is deliberate and `_avoid_areas` says so.
+    because prose is ambiguous - that asymmetry is deliberate and `avoid_areas` says so.
 
     It also exits before the router is reached, which is what makes this testable at all
     in a suite that must not open a socket."""
@@ -713,6 +778,7 @@ def test_a_saved_fit_is_the_model_a_plan_asks_the_router_for(
     )
     from longrun.core.preferences.store import save_profile
     from longrun.core.routing.custom_model import CustomModelParams, to_custom_model
+    from longrun.core.routing.graphhopper import NO_FERRY
 
     fitted = CustomModelParams(lts3=0.25, path_bonus=0.5)
     profile = PreferenceProfile(
@@ -738,9 +804,33 @@ def test_a_saved_fit_is_the_model_a_plan_asks_the_router_for(
     neutral_run = runner.invoke(app, [*args, "--neutral"])
 
     assert (fitted_run.exit_code, neutral_run.exit_code) == (4, 4)
-    assert sent == [to_custom_model(fitted, profile), None]
+    # More than one request each: a refused route is asked about again, pair by pair, to say
+    # where the gap is. Every one of them carries the vector the run was asked for.
+    asked_fitted = {"priority": [*to_custom_model(fitted, profile)["priority"], NO_FERRY]}
+    neutral = {"priority": [NO_FERRY]}
+    assert sent[0] == asked_fitted and sent[-1] == neutral
+    assert all(model in (asked_fitted, neutral) for model in sent)
     assert "drawn with fitted for runner-1 from 50 pairs" in fitted_run.output
     assert "was not used" in neutral_run.output
+
+
+@pytest.mark.parametrize("flags", [[], ["--neutral"], ["--avoid-high-stress"]])
+def test_a_plan_says_the_scenery_it_was_drawn_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str]
+) -> None:
+    """The router was sent a model and the line said "neutral" (ADR 0133)."""
+    sent = _record_and_refuse(monkeypatch)
+    args = ["plan", *_ENDS, "--router", "http://router.invalid", *flags]
+    args += ["--cache", str(tmp_path / "c.sqlite"), "--profile", str(tmp_path / "none.yaml")]
+
+    done = runner.invoke(app, [*args, "--set", "scenery_vs_directness=0.8"])
+
+    assert done.exit_code == 4, done.output
+    paths = {"if": "!(road_class == PATH || road_class == FOOTWAY)", "multiply_by": "0.5556"}
+    assert paths in sent[0]["priority"]
+    (said,) = [line for line in done.output.splitlines() if line.startswith("drawn with ")]
+    assert said.endswith("from your profile: paths and footways preferred 1.8 to 1 for scenery")
+    assert not said.startswith("drawn with neutral")
 
 
 # --- whose start time a plan is scored at ----------------------------------------------
@@ -769,28 +859,19 @@ def test_a_start_time_somebody_gave_is_never_mistaken_for_the_default(
     scored: str,
 ) -> None:
     """The flag, then the request file, then the sentence, then 07:00."""
-    from types import SimpleNamespace
-
     from longrun.cli import plan as plan_module
+    from longrun.planning import BadRequest
 
     ends = {"from": "37.7955,-122.3937", "to": "37.7715,-122.4686"}
     times: list[str] = []
 
-    class _Router:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            pass
+    def heard(asked: Any, *args: Any, **kwargs: Any) -> Any:
+        times.append(f"{asked.start_at:%H:%M}")
+        raise BadRequest("far enough")
 
-        def route(self, *args: Any, **kwargs: Any) -> Any:
-            return SimpleNamespace(length_m=1000.0, points=[])
-
-    monkeypatch.setattr(plan_module, "CachedRouter", _Router)
+    monkeypatch.setattr(plan_module, "run_plan", heard)
     monkeypatch.setattr(
-        plan_module,
-        "score_route",
-        lambda *a, start_at, **k: times.append(f"{start_at:%H:%M}"),
-    )
-    monkeypatch.setattr(
-        plan_module, "_read_say", lambda *a, **k: {**ends, **({"start": said} if said else {})}
+        plan_module, "read_say", lambda *a, **k: {**ends, **({"start": said} if said else {})}
     )
 
     request = {"date": "2026-09-15"}
@@ -806,5 +887,25 @@ def test_a_start_time_somebody_gave_is_never_mistaken_for_the_default(
     args += ["--cache", str(tmp_path / "cache.sqlite")]
     result = runner.invoke(app, [*args, *(["--start", flag] if flag else [])])
 
-    assert result.exit_code == 0, result.output
+    assert "far enough" in result.output, result.output
     assert times == [scored]
+
+
+def test_every_door_says_what_a_failed_check_gets_with_no_rounds() -> None:
+    """`plan --rounds 0` said "scores the route once", and scope 8.1 step 9 goes back whatever the
+    rounds were. A repair of 0 rounds asks no router. Read from the options themselves, for the
+    reason given above."""
+    import typer.main
+
+    from longrun.agent.loop import CHECKS_BUT_WITH_0, CHECKS_TOO
+    from longrun.tools.base import ToolSettings
+    from longrun.tools.server import build_server
+
+    commands = typer.main.get_command(app).commands  # type: ignore[attr-defined]
+    said = {"plan": CHECKS_TOO, "repair": CHECKS_BUT_WITH_0}
+    for name, words in said.items():
+        [rounds] = [p for p in commands[name].params if p.name == "rounds"]
+        assert words in rounds.help
+    for tool in build_server(ToolSettings())._tool_manager.list_tools():
+        if tool.name in said:
+            assert said[tool.name] in tool.description

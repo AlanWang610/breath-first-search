@@ -1,0 +1,34 @@
+# A case nobody has rated. It holds a question and no answer: no `would_run`, no `by`.
+#
+# To rate it (a person, never an agent - ADR 0022, 0048):
+#   longrun label show --golden kc-long-loop
+#   longrun label verdict --golden kc-long-loop --would-run yes|no|unsure --reason "..."
+#   longrun label publish
+# `publish` writes `label.yaml` beside this file, and the case counts as rated from then on.
+#
+# `bounds` is what the route measures today with a little room. It holds the numbers still
+# until somebody rates it; it does not say they are good.
+
+golden: kc-long-loop
+question: >-
+  Would you run this 23 km loop from Leawood, Kansas, at 07:00 on 26 December as your long run?
+
+weigh:
+  - >-
+    A crossing of a 35 mph primary road with no signal, at 12.2 km. The planner looked for a way
+    round it and found none better.
+  - >-
+    83 minutes without open water, from 39 minutes in; places selling food are at most 36
+    minutes apart.
+  - >-
+    995 m at the start are in the dark, and nothing says whether they are lit.
+  - >-
+    Whether the shape is a loop you would choose: this is the only case about a long run.
+
+bounds:
+  fraction_lts3_plus_max: 0.04
+  lts4_count_max: 0
+  hard_flags_max: 2
+  max_dry_gap_min_max: 100
+  length_m_max: 25000
+  length_m_min: 22000

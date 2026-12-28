@@ -36,6 +36,9 @@ if TYPE_CHECKING:  # pragma: no cover
 #: ordinary GPS drift; narrow enough not to snap across a divided highway's carriageways.
 DEFAULT_TOLERANCE_M = 25.0
 
+#: Two ways a stretch follows to within this of each other are followed equally well.
+SAME_M = 0.25
+
 
 class WayMatch(BaseModel):
     """Per-point way assignment plus how well it went."""
@@ -71,6 +74,13 @@ def assign_way_ids(
     """Snap each route point to the nearest way within `tolerance_m`.
 
     Distances are computed in the route's local metric CRS, never in degrees.
+
+    A point is on the way that the stretch *leaving* it follows, as a router says it. The way
+    nearest the point alone is no answer at a junction, where every way that meets there is
+    equally near: read so, a third of a line drawn through Boston was on a street it only
+    crossed, one of them private. Of two ways a stretch follows equally well it keeps the one
+    the runner is already on, and failing that the lowest id, so that the answer does not
+    depend on how much of the city was read around the route.
     """
     if ways is None or len(ways) == 0 or id_column not in ways.columns:
         return WayMatch(
@@ -79,31 +89,47 @@ def assign_way_ids(
             tolerance_m=tolerance_m,
         )
 
-    from shapely.geometry import Point
+    import numpy as np
+    import shapely
     from shapely.strtree import STRtree
 
     crs = local_crs(route)
     to_local = transformer_to(crs)
 
     projected = ways.to_crs(crs.to_epsg())
-    geometries = list(projected.geometry)
-    identifiers = list(projected[id_column])
-    tree = STRtree(geometries)
+    identifiers = [_as_int(value) for value in projected[id_column]]
+    lines = projected.geometry.to_numpy()
+    tree = STRtree(lines)
 
-    way_ids: list[int | None] = []
-    distances: list[float] = []
+    xs, ys = to_local.transform([p.lon for p in route.points], [p.lat for p in route.points])
+    here = np.column_stack([xs, ys])
+    distances = [float("inf")] * len(route.points)
+    (at, _), away = tree.query_nearest(shapely.points(here), return_distance=True)
+    for point, distance in zip(at.tolist(), away.tolist(), strict=True):
+        distances[point] = distance
 
-    for point in route.points:
-        x, y = to_local.transform(point.lon, point.lat)
-        here = Point(x, y)
-        index = tree.nearest(here)
-        if index is None:
-            way_ids.append(None)
-            distances.append(float("inf"))
-            continue
-        distance = float(geometries[int(index)].distance(here))
-        distances.append(distance)
-        way_ids.append(_as_int(identifiers[int(index)]) if distance <= tolerance_m else None)
+    # The last point has no stretch leaving it, and is on the way that reached it.
+    ahead = np.vstack([here[1:], here[-1:]])
+    at, near = tree.query(shapely.points(here), predicate="dwithin", distance=tolerance_m)
+    off = np.mean(
+        [
+            shapely.distance(shapely.points(where[at]), lines[near])
+            for where in (here, (here + ahead) / 2.0, ahead)
+        ],
+        axis=0,
+    )
+    followed: dict[int, list[tuple[float, int]]] = {}
+    for point, way, metres in zip(at.tolist(), near.tolist(), off.tolist(), strict=True):
+        found = identifiers[way]
+        if found is not None:
+            followed.setdefault(point, []).append((metres, found))
+
+    way_ids: list[int | None] = [None] * len(route.points)
+    for index, candidates in sorted(followed.items()):
+        best = min(metres for metres, _ in candidates) + SAME_M
+        equal = {found for metres, found in candidates if metres <= best}
+        before = way_ids[index - 1] if index else None
+        way_ids[index] = before if before in equal else min(equal)
 
     return WayMatch(way_ids=way_ids, distances_m=distances, tolerance_m=tolerance_m)
 

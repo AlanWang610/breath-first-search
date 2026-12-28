@@ -33,6 +33,14 @@ class LatLon(BaseModel):
     lon: Longitude
 
 
+class Pin(LatLon):
+    """A place cut from a line there already is, and not one somebody gave.
+
+    It is on that line by construction, so on the bridge or in the tunnel if the line is. The
+    router is told by the type, because what it may do with the two differs (ADR 0139).
+    """
+
+
 class RoutePoint(BaseModel):
     """One point on a route, carrying its distance from the start.
 
@@ -46,6 +54,10 @@ class RoutePoint(BaseModel):
     lon: Longitude
     ele_m: float | None = None
     cum_dist_m: Meters = 0.0
+    #: The OSM way the router drew this point along, where a router drew it (ADR 0090). On the
+    #: point rather than beside the route, so a line that is cut, joined or given elevations
+    #: keeps it. Never written to a plan: `Segment.way_id` is what a plan says about ways.
+    way_id: int | None = Field(default=None, exclude=True, repr=False)
 
 
 class Route(BaseModel):
@@ -128,6 +140,12 @@ class Corridor(BaseModel):
 
     Held as route id + buffer + bbox rather than a materialized polygon so the model
     stays serializable; `core.geo` builds the shapely geometry when a store needs it.
+
+    `line` is the route the corridor follows, as (lon, lat) pairs. With it the query window
+    is a strip along the run; without it - a window that is a box to begin with, such as one
+    surface tile - the box itself. Until M34 every window was the box, and a 90 km loop's
+    box is most of a metro area: every scorer read the whole city to answer about its line.
+    Left out of a dump because it repeats the route.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -135,3 +153,4 @@ class Corridor(BaseModel):
     route_id: str
     buffer_m: Meters
     bbox: BBox
+    line: tuple[tuple[float, float], ...] | None = Field(default=None, exclude=True, repr=False)

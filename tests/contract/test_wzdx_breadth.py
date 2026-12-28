@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.contract.test_wzdx import reads
 
 from longrun.adapters.base import AdapterContext, valid_jurisdiction_id
 from longrun.adapters.wzdx import (
@@ -88,6 +89,9 @@ UNCOMMITTABLE = [
     ("ncdot", ncdot.CLOSURES),
     ("wsdot", wsdot.CLOSURES),
 ]
+
+#: Open when adopted, and closed to anyone without a key when read on 2026-12-25.
+WANTS_A_KEY = {"nysdot", "ncdot"}
 
 ADOPTED = [(s, a) for s, _, _, a in COMMITTABLE] + UNCOMMITTABLE
 
@@ -262,7 +266,9 @@ def test_one_statewide_fetch_answers_for_every_place_inside_the_state() -> None:
     with SqliteCache(offline=True) as cache:
         registry = AdapterRegistry(cache, Budget(), adapters=[wisdot.CLOSURES])
         found = registry.fetch("closures", crossed, None, date(2026, 9, 23))
-    assert registry._fetches == {"closures": 1}, "one feed, one fetch, twelve jurisdictions"
+    assert registry._budget.fetches_used == {"closures": 1}, (
+        "one feed, one fetch, twelve jurisdictions"
+    )
     assert all(
         [a.adapter for a in answer.attempts if a.tier == 1] == ["wzdx.wisdot"]
         for answer in found.answers
@@ -399,18 +405,26 @@ def test_the_live_feed_still_answers_and_still_parses(short: str, adapter: Any) 
     """What a cassette cannot tell you, and what six of these sixteen have instead of one.
 
     `massdot.py:28`: a feed that answers and parses to nothing would look exactly like a
-    state with no work zones. So a 200 is not the assertion - parsed features are.
+    state with no work zones. So a 200 is not the assertion: what the feed lists has to parse.
+    A feed that lists nothing today is a state with no work zones, and passes.
     """
     import httpx
 
     try:
         response = httpx.get(URLS[short], timeout=30.0, follow_redirects=True)
-        response.raise_for_status()
-        payload = response.json()
-    except Exception as exc:  # noqa: BLE001 - an unreachable feed is a skip, not a failure
+    except httpx.TransportError as exc:
         pytest.skip(f"{short} unreachable: {exc}")
+    if response.is_server_error:
+        pytest.skip(f"{short} is down: HTTP {response.status_code}")
+    if short in WANTS_A_KEY:
+        opened = response.is_success and response.text.lstrip().startswith("{")
+        assert not opened, f"{short} answers without a key again: say so in its module"
+        return
 
-    assert parse_wzdx(payload), f"{short} answered and parsed to nothing"
+    # An answer that is no feed is not an outage: two states' feeds had closed, and a skip hid it.
+    assert response.is_success, f"{short} refuses: HTTP {response.status_code}"
+    payload = response.json()
+    assert reads(payload), f"{short} answered and parsed to nothing"
     assert feed_version(payload), f"{short} carries no WZDx envelope"
 
 

@@ -204,6 +204,15 @@ class TuningResult:
         """
         return sum(count for source, count in self.pairs_by_source.items() if source != "synthetic")
 
+    @property
+    def answered_pairs(self) -> int:
+        """Pairs a person decided: `real_pairs` less what a history only suggests.
+
+        ADR 0051's gates count these. Evidence from the accepted-road set moves a fit, and
+        no amount of it stands in for somebody having compared two routes (ADR 0073).
+        """
+        return self.real_pairs - self.pairs_by_source.get("history", 0)
+
     def __str__(self) -> str:
         from longrun.core.routing.custom_model import describe
 
@@ -364,8 +373,12 @@ def holdout_agreement(
     profile: PreferenceProfile | None = None,
     grid: Sequence[float] = DEFAULT_GRID,
     penalty_weight: float = DETOUR_PENALTY_WEIGHT,
+    evidence: Sequence[PreferencePair] = (),
 ) -> Holdout:
     """K-fold agreement: fit on all but one fold, score the fold, pool the folds.
+
+    `evidence` trains every fold and is never scored: what a held-out figure claims is that
+    the fit reproduces the runner's own answers.
 
     Folds are fixed by the pairs' own names (candidate ids, random at seed time), sorted, so
     the same evidence splits the same way on every run - a measurement that moved between
@@ -384,7 +397,7 @@ def holdout_agreement(
         if not held or not train:
             continue
         fitted, _ = search(
-            train,
+            [*train, *evidence],
             profile=profile,
             grid=grid,
             tolerance_pct=tolerance,

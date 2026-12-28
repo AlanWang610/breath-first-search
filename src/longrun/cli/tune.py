@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import typer
 
+from longrun.core.data.where import data_dir
 from longrun.core.labels.pairs_io import dump_pairs, read_pairs
 from longrun.core.routing.custom_model import describe
 from longrun.core.routing.tuning import fit
@@ -87,7 +88,7 @@ def tune(
         "--edit",
         help="Record a pair from a route you edited: ORIGINAL.gpx EDITED.gpx.",
     ),
-    fixtures: Path = typer.Option(Path("data"), "--fixtures", help="Layer store root, for --edit."),
+    fixtures: Path | None = typer.Option(None, "--fixtures", help="Layer store root, for --edit."),
     snapshot_path: Path | None = typer.Option(None, "--snapshot", help="Snapshot pins."),
     labeler: str | None = typer.Option(
         None, "--labeler", help="Fit one runner's pairs only (ADR 0021: never globally)."
@@ -106,7 +107,15 @@ def tune(
         help="Re-draw each pair once with the fit and report (ADR 0020's check); --save runs it.",
     ),
     router_url: str | None = typer.Option(
-        None, "--router", help="GraphHopper URL for the re-route check; default by region."
+        None,
+        "--router",
+        help="GraphHopper URL for the re-route check (default by region) and --history.",
+    ),
+    history: Path | None = typer.Option(
+        None,
+        "--history",
+        help="Run history (as ingest-history takes it), as evidence beside the pairs. Needs "
+        "--router. Used for this fit and stored nowhere.",
     ),
     as_json: bool = typer.Option(False, "--json", help="Print the result as JSON."),
 ) -> None:
@@ -120,6 +129,7 @@ def tune(
     no detours, and the router re-drawing each pair lands on your choice more often than
     not - and it is yours to run: adopting a fit is a decision about your routes.
     """
+    from longrun.core.geo.gpx import GpxError
     from longrun.core.labels.adopt import fitted_entry, refusals
     from longrun.core.preferences.store import ProfileError, load_profile, save_entry
     from longrun.core.routing.preferences import pairs_from_edit
@@ -131,10 +141,16 @@ def tune(
             if not candidate.is_file():
                 typer.echo(f"error: no such GPX: {candidate}", err=True)
                 raise typer.Exit(code=2)
-        recorded = pairs_from_edit(
-            _summarise_gpx(original, original.stem, fixtures, snapshot_path),
-            _summarise_gpx(edited, edited.stem, fixtures, snapshot_path),
-        )
+        summaries = []
+        for candidate in (original, edited):
+            try:
+                summaries.append(
+                    _summarise_gpx(candidate, candidate.stem, data_dir(fixtures), snapshot_path)
+                )
+            except GpxError as exc:
+                typer.echo(f"error: {candidate}: {exc}", err=True)
+                raise typer.Exit(code=2) from exc
+        recorded = pairs_from_edit(*summaries)
         if not recorded:
             typer.echo("the two routes use the same ways; nothing was preferred, so no pair")
             raise typer.Exit(code=0)
@@ -149,13 +165,14 @@ def tune(
         # "for the runner it was fitted for" (ADR 0021) cannot use it.
         pairs = [pair for pair in pairs if pair.labeler == labeler]
     profile = load_profile(profile_path)
-    result = fit(pairs, profile=profile)
-    real = [pair for pair in pairs if pair.source != "synthetic"]
-    evidence = evidence_by_parameter(real)
+    ran = _history_evidence(history, router_url, quiet=as_json) if history is not None else []
+    result = fit([*pairs, *ran], profile=profile)
+    real = [pair for pair in pairs if pair.source not in ("synthetic", "history")]
+    evidence = evidence_by_parameter([*real, *ran])
     # `--save` needs the held-out line whether or not `--holdout` asked for it: gate 5.
     folds = holdout if holdout > 0 else (5 if save else 0)
     held = (
-        holdout_agreement(real, folds=folds, profile=profile)
+        holdout_agreement(real, folds=folds, profile=profile, evidence=ran)
         if folds > 0 and len(real) >= 2
         else None
     )
@@ -235,7 +252,7 @@ def tune(
         typer.echo(str(result))
         for caveat in result.caveats:
             typer.echo(f"  {caveat}")
-        if real:
+        if real or ran:
             # A parameter no pair ever separated two lines on has a fitted value that is the
             # grid's tie-break talking, not the runner.
             typer.echo(
@@ -263,6 +280,28 @@ def tune(
         raise typer.Exit(code=1)
 
 
+def _history_evidence(source: Path, router_url: str | None, *, quiet: bool) -> list[Any]:
+    """The accepted-road set as pairs held in memory for this one fit (ADR 0073)."""
+    from longrun.cli.history import read_source
+    from longrun.core.pacing.history import is_running, match_runs, ways_run
+    from longrun.core.routing.graphhopper import GraphHopperRouter
+    from longrun.core.routing.history_evidence import history_pairs
+
+    if router_url is None or not source.exists():
+        missing = "--router" if router_url is None else f"{source}, which does not exist"
+        typer.echo(f"error: --history needs {missing}", err=True)
+        raise typer.Exit(code=2)
+    activities, _ = read_source(source, quiet=quiet)
+    router = GraphHopperRouter(router_url)
+    runs, problems = match_runs([a for a in activities if is_running(a) and not a.is_race], router)
+    pairs, notes = history_pairs(runs, frozenset(ways_run(runs)), router)
+    if not quiet:
+        for note in [*problems, *notes]:
+            typer.echo(f"  history: {note}")
+        typer.echo("  history: evidence for this fit only; none of it is stored as a preference")
+    return pairs
+
+
 def _reroute(pairs: list[Any], params: Any, profile: Any, router_url: str | None) -> RerouteReport:
     """Gate 6: each pair's ends from the ledger, routed once with the fitted vector.
 
@@ -275,7 +314,7 @@ def _reroute(pairs: list[Any], params: Any, profile: Any, router_url: str | None
     from longrun.core.labels.reroute import reroute
     from longrun.core.models.geometry import LatLon
     from longrun.core.routing.base import RouterUnavailable
-    from longrun.core.routing.custom_model import to_custom_model
+    from longrun.core.routing.custom_model import DrawnWith
     from longrun.core.routing.graphhopper import GraphHopperRouter
     from longrun.regions.routers import resolve
 
@@ -290,7 +329,7 @@ def _reroute(pairs: list[Any], params: Any, profile: Any, router_url: str | None
             except httpx.HTTPError as exc:
                 raise RouterUnavailable(
                     f"no router answering at {resolved.url} ({exc}); start it with "
-                    f"`longrun router-serve {resolved.region or 'bayarea'}`"
+                    f"`longrun router-serve {resolved.region or '<region>'}`"
                 ) from None
             routers[resolved.url] = GraphHopperRouter(resolved.url)
         return routers[resolved.url]
@@ -300,8 +339,8 @@ def _reroute(pairs: list[Any], params: Any, profile: Any, router_url: str | None
             pairs,
             Ledger(labels_dir_from_env()).tasks(),
             router_for,
-            to_custom_model(params, profile) or None,
-            tolerance_pct=float(profile.detour_tolerance_pct.value),
+            DrawnWith(params=params, source="fitted"),
+            profile,
         )
     except RouterUnavailable as exc:
         typer.echo(f"error: the re-route check needs the router: {exc}", err=True)

@@ -13,6 +13,7 @@ own while the composition puts the shadow on the wrong side of the street.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -435,3 +436,72 @@ def test_two_fully_covered_tiles_average_to_one_rather_than_overflowing() -> Non
         cell_m=1.0,
     )
     assert coverage.layers[DEM_LAYER].valid_fraction == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    ("resolutions", "cell"),
+    [
+        ({"lidar": 2.0, "canopy": 2.4, "dem": 10.0}, 2.0),
+        ({"lidar": 1.8, "dem": 10.0}, 2.0),
+        ({"lidar": 0.9, "canopy": 2.4}, 1.0),
+        ({"dem": 10.0}, 2.0),
+        # A store that cannot say how fine it is has not said it is coarse.
+        ({"dem": None}, 1.0),
+        ({}, 1.0),
+    ],
+)
+def test_the_grid_is_no_finer_than_the_finest_raster(
+    ctx: Any, resolutions: dict[str, float | None], cell: float
+) -> None:
+    from longrun.core.geo.dsm import LIDAR_LAYER, cell_for
+
+    names = {"lidar": LIDAR_LAYER, "canopy": CANOPY_LAYER, "dem": DEM_LAYER}
+    held = {names[key]: value for key, value in resolutions.items()}
+
+    class Rasters:
+        def has_layer(self, layer: str) -> bool:
+            return layer in held
+
+        def resolution_m(self, layer: str) -> float | None:
+            return held[layer]
+
+    ctx.rasters = Rasters()
+    assert cell_for(ctx) == cell
+
+
+def test_the_footprints_of_every_tile_are_asked_for_together_and_drawn_as_plain_corners(
+    tmp_path: Path, ctx: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tile at a time was a question to the database each, and a shapely shape is walked in
+    Python a corner at a time by whoever draws it (ADR 0125)."""
+    import rasterio.features
+
+    from longrun.core.geo.svf import corridor_horizons
+
+    _write_dem(tmp_path)
+    route = _route()
+    far = route.points[-1]
+    _write_buildings(tmp_path, [{"height": 20.0, "geometry": _square(LAT, far.lon, 0.0001)}])
+    asked: list[tuple[str, int]] = []
+
+    class _Fetching(FileLayerStore):
+        def hold(self, layer: str, boxes: Any) -> None:
+            asked.append((layer, len(boxes)))
+
+    handed: list[Any] = []
+    rasterize = rasterio.features.rasterize
+
+    def drawing(shapes: Any, **how: Any) -> Any:
+        pairs = list(shapes)
+        handed.extend(shape for shape, _ in pairs)
+        return rasterize(pairs, **how)
+
+    monkeypatch.setattr(rasterio.features, "rasterize", drawing)
+    plain = corridor_horizons(route, ctx)
+    # Another raster store, because what is cast is remembered by it.
+    fetching = replace(ctx, layers=_Fetching(tmp_path), rasters=FileRasterStore(tmp_path))
+    held = corridor_horizons(route, fetching)
+
+    assert asked == [("buildings", len(tile_specs(route)))]
+    assert handed and all(isinstance(shape, dict) for shape in handed)
+    assert np.array_equal(plain.horizons, held.horizons)

@@ -18,6 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
+        # The suite is some 6,600 tests, over twice what it was, and may not end in the 30 minutes
+        # below on one runner. The recorded plans are a part, and the other files are dealt out in turn.
+        part: [golden, "1", "2", "3", "4"]
     runs-on: ${{ matrix.os }}
     # Raised from 15 on 2026-09-13, after M5's push hit it: the Windows job was cancelled
     # mid-`pytest` at 14m17s of testing, having grown from 11m5s before the fifth golden.
@@ -53,18 +56,33 @@ jobs:
         run: uv sync --frozen --extra dev --extra tools --extra agent --extra history --extra api
 
       - name: Lint
+        if: matrix.part == 'golden'
         run: uv run ruff check .
 
       - name: Format check
+        if: matrix.part == 'golden'
         run: uv run ruff format --check .
 
       - name: Type check
+        if: matrix.part == 'golden'
         run: uv run mypy
 
       # `network` needs live services; `slow` holds budget assertions (scope 6.4).
       # The `postgis` subset of `network` runs in the `contract` job below.
       - name: Test
-        run: uv run pytest -m "not network and not slow" --cov=longrun --cov-report=term-missing
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          if [ "$PART" = golden ]; then
+            files=(tests/golden)
+          else
+            mapfile -t files < <(git ls-files 'tests/*test_*.py' ':!tests/golden' \
+              | awk -v part="$PART" 'NR % 4 == part - 1' | tr -d '\r')
+          fi
+          echo "${#files[@]} files or folders"
+          [ "${#files[@]}" -gt 0 ]  # with none named, pytest runs them all
+          uv run pytest -m "not network and not slow" --cov=longrun --cov-report=term-missing "${files[@]}"
 
   # M12.8. `ui/` had no automated verification of any kind: `package.json` carried
   # `typecheck` and no test runner, and this workflow never entered the directory - so the

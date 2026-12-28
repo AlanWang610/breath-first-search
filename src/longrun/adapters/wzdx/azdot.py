@@ -24,17 +24,22 @@ between some and none.
 
 The two feeds draw on disjoint `data_sources` (AZDOT's are ERS, Tucson and RADS; MCDOT's is
 its own), so they are complementary rather than redundant, and the registry consults both.
+
+**The source called Tucson is not the city's streets.** It had 14 records on 2026-12-25, of 13
+works, and 8 of those begin outside the city, in Marana, Vail, Corona de Tucson and the county.
+They are the region's larger projects and traffic notices. Nothing says every closure in Tucson is
+sent, and its date is only the feed's own. So this feed is declared as the state's roads.
 """
 
 from __future__ import annotations
 
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
+from longrun.adapters.base import Covers
 from longrun.adapters.wzdx.client import fetch_feed
 
 if TYPE_CHECKING:  # pragma: no cover
-    from datetime import date
-
     from longrun.adapters.base import AdapterContext, AdapterResult
 
 #: Confirmed keyless 2026-09-11. The bare host, not `www` - `www.az511.com/api/wzdx` is a
@@ -53,6 +58,15 @@ class AzDotClosures:
     tier = 1
     scope = "feed"
     jurisdictions = ("tiger:state:04",)
+    covers = Covers(
+        roads="state",
+        said=(
+            "the feed names three sources of its records: ERS and RADS, which are the "
+            "state's, and Tucson, whose 14 records are projects in and round that city"
+        ),
+        at=URL,
+        read_on=date(2026, 12, 25),
+    )
     source = "wzdx_azdot"
     vintage: str | None = None
 

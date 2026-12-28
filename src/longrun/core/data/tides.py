@@ -54,7 +54,8 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, fetch
+from longrun.core.data.cache import COORD_PRECISION, STATIC_DAY, CacheMiss, fetch, said_of_miss
+from longrun.core.data.outage import MAX_SILENCES, ask, within
 from longrun.core.models.context import BudgetExceeded
 from longrun.core.models.coverage import CoverageEntry
 
@@ -159,6 +160,11 @@ class StationTides(BaseModel):
     def answered(self) -> bool:
         return bool(self.extremes)
 
+    @property
+    def gauge(self) -> str | None:
+        """The station as a source: one gauge's tide is not an answer for another's beach."""
+        return None if self.station is None else f"{SOURCE}:{self.station.id}"
+
     def high_water_conflict(
         self, when: datetime, window_min: float = HIGH_WATER_WINDOW_MIN
     ) -> TideExtreme | None:
@@ -181,7 +187,7 @@ class StationTides(BaseModel):
         """Minutes until the next predicted low water after `when`.
 
         What a runner does with a tide conflict, and the tide's answer to the gate scorer's
-        `earliest_feasible_start_shift_min`: not "start earlier" but "wait". `None` when the
+        `earliest_feasible_start_shift_min`: not "start later" but "wait". `None` when the
         series does not reach a low water after this arrival, which is a real answer — two
         days of predictions end somewhere.
         """
@@ -210,12 +216,14 @@ class StationTides(BaseModel):
                     f"{prefix}{self.station.name} ({self.station.id}){distance}: "
                     f"{len(self.extremes)} predicted high and low waters"
                 ),
+                answered=(self.gauge,) if self.gauge else (),
             )
         return CoverageEntry(
             source=SOURCE,
             kind=kind,
             checked=False,
             reason=f"{prefix}{self.reason or 'no tide prediction for this stretch'}",
+            silent=(self.gauge,) if self.gauge else (),
         )
 
 
@@ -325,7 +333,7 @@ def _get_json(url: str, params: dict[str, Any]) -> Any:
         url,
         params=params,
         headers={"Accept": "application/json"},
-        timeout=HTTP_TIMEOUT_S,
+        timeout=within(HTTP_TIMEOUT_S),
         follow_redirects=True,
     )
     response.raise_for_status()
@@ -340,8 +348,7 @@ def _producer(ctx: ScorerContext, call: Callable[[], Any]) -> Callable[[], Any]:
     """
 
     def run() -> Any:
-        ctx.budget.spend_api_call()
-        return call()
+        return ask(ctx, SOURCE, call, patience=MAX_SILENCES)
 
     return run
 
@@ -349,7 +356,7 @@ def _producer(ctx: ScorerContext, call: Callable[[], Any]) -> Callable[[], Any]:
 def _describe(exc: Exception) -> str:
     """A short cause for a coverage line. No cache key: see `forecast._describe`."""
     if isinstance(exc, CacheMiss):
-        return "not in the cassette"
+        return said_of_miss(exc)
     if isinstance(exc, BudgetExceeded):
         return "external API budget exhausted for this plan"
     return f"{type(exc).__name__}: {exc}"

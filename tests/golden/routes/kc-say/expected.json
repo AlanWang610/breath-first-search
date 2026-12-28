@@ -2,7 +2,8 @@
   "budget": {
     "api_calls_used": 0,
     "degradation": [
-      "step 8 skipped: no vision call site looks at imagery"
+      "avoid 'Ward Parkway': closed to running along it, not to crossing it: Ward Parkway (31 pieces)",
+      "step 8 skipped: no model is available to look at imagery"
     ],
     "imagery_tiles_used": 0
   },
@@ -11,7 +12,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "osm_tags",
-      "reason": "145 of 192 points matched by the router",
+      "reason": "174 of 174 points matched by the router",
       "source": "way_matching",
       "tier": null,
       "vintage": null
@@ -22,6 +23,15 @@
       "kind": "osm_access_tags",
       "reason": null,
       "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-11"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_gate_tags",
+      "reason": null,
+      "source": "nodes",
       "tier": null,
       "vintage": "2026-09-11"
     },
@@ -73,83 +83,20 @@
     {
       "checked": true,
       "jurisdiction": null,
-      "kind": "services",
+      "kind": "elevation",
       "reason": null,
-      "source": "nodes",
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_tags",
+      "reason": null,
+      "source": "ways",
       "tier": null,
       "vintage": "2026-09-11"
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "park_boundaries",
-      "reason": null,
-      "source": "parks",
-      "tier": null,
-      "vintage": "padus-4.1"
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "forecast",
-      "reason": "2 of 2 sites had no forecast: LONGRUN_NWS_USER_AGENT is not set; NWS requires a contact string; not in the cassette",
-      "source": "forecast",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "surface_model",
-      "reason": "no buildings layer in this store",
-      "source": "overture",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "surface_model",
-      "reason": "no canopy raster in this store",
-      "source": "canopy",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "surface_model",
-      "reason": null,
-      "source": "3dep",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "solar_geometry",
-      "reason": "UTC offset -6 h, stated",
-      "source": "pvlib",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "cloud_cover",
-      "reason": "no forecast: irradiance reported as clear-sky, an upper bound",
-      "source": "forecast",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "forecast",
-      "reason": "no forecast: WBGT needs temperature and humidity, and neither may be assumed",
-      "source": "heat_stress",
-      "tier": null,
-      "vintage": null
     },
     {
       "checked": true,
@@ -168,24 +115,6 @@
       "source": "pvlib",
       "tier": null,
       "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "air_quality",
-      "reason": "2 of 2 sites, modelled (CAMS) rather than measured; AirNow needs a key this install does not have",
-      "source": "open_meteo",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "opening_hours",
-      "reason": null,
-      "source": "nodes",
-      "tier": null,
-      "vintage": "2026-09-11"
     },
     {
       "checked": true,
@@ -236,7 +165,7 @@
       "checked": false,
       "jurisdiction": null,
       "kind": "warnings",
-      "reason": "LONGRUN_NWS_USER_AGENT is not set; NWS requires a contact string",
+      "reason": "not in the cassette",
       "source": "nws_alerts",
       "tier": null,
       "vintage": null
@@ -245,16 +174,7 @@
       "checked": true,
       "jurisdiction": "Johnson (tiger:county:20091)",
       "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.0"
-    },
-    {
-      "checked": true,
-      "jurisdiction": "Wyandotte (tiger:county:20209)",
-      "kind": "closures",
-      "reason": null,
+      "reason": "state roads only: its own roads were not looked up",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.0"
@@ -263,25 +183,16 @@
       "checked": true,
       "jurisdiction": "Jackson (tiger:county:29095)",
       "kind": "closures",
-      "reason": null,
+      "reason": "state roads only: its own roads were not looked up",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.1"
     },
     {
       "checked": true,
-      "jurisdiction": "Kansas City (tiger:place:2036000)",
-      "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.0"
-    },
-    {
-      "checked": true,
       "jurisdiction": "Westwood (tiger:place:2077500)",
       "kind": "closures",
-      "reason": null,
+      "reason": "state roads only: its own streets were not looked up",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.0"
@@ -290,123 +201,102 @@
       "checked": true,
       "jurisdiction": "Kansas City (tiger:place:2938000)",
       "kind": "closures",
-      "reason": null,
+      "reason": "state roads only: its own streets were not looked up",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.1"
     },
     {
       "checked": true,
-      "jurisdiction": "Joe D. Dennis (padus:CITY:20)",
+      "jurisdiction": "Nelson Gallery Foundation (padus:NGO:29:nelson-gallery-foundation)",
       "kind": "closures",
-      "reason": null,
+      "parks": [
+        "The Nelson-Atkins Museum Of Art"
+      ],
+      "reason": "state roads only: its own roads and paths were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.1"
+    },
+    {
+      "checked": true,
+      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
+      "kind": "closures",
+      "parks": [
+        "Mill Creek Park"
+      ],
+      "reason": "state roads only: its own roads and paths were not looked up",
+      "source": "closures",
+      "tier": 1,
+      "vintage": "wzdx-4.1"
+    },
+    {
+      "checked": true,
+      "jurisdiction": "City of Westwood (padus:CITY:20:city-of-westwood)",
+      "kind": "closures",
+      "reason": "state roads only: its own roads and paths were not looked up",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.0"
     },
     {
       "checked": true,
-      "jurisdiction": "Neighborhood 407 (padus:CITY:29)",
+      "jurisdiction": "Ewing Marion Kauffman (padus:PVT:29:ewing-marion-kauffman)",
       "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.1"
-    },
-    {
-      "checked": true,
-      "jurisdiction": "The Nelson-Atkins Museum Of Art (padus:NGO:29)",
-      "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.1"
-    },
-    {
-      "checked": true,
-      "jurisdiction": "Shawnee Indian Mission (padus:OTHS:20)",
-      "kind": "closures",
-      "reason": null,
-      "source": "closures",
-      "tier": 1,
-      "vintage": "wzdx-4.0"
-    },
-    {
-      "checked": true,
-      "jurisdiction": "Legacy (padus:PVT:29)",
-      "kind": "closures",
-      "reason": null,
+      "reason": "state roads only: its own roads and paths were not looked up",
       "source": "closures",
       "tier": 1,
       "vintage": "wzdx-4.1"
     },
     {
       "checked": false,
-      "jurisdiction": "Joe D. Dennis (padus:CITY:20)",
+      "jurisdiction": "Nelson Gallery Foundation (padus:NGO:29:nelson-gallery-foundation)",
       "kind": "trail_status",
-      "reason": "pages.yaml refuses padus:CITY:20 for trail_status: no page (the City of Roeland Park's own page for Granada Park lists its address and amenities and states no hours, alerts or closures; no other official page appeared in the search)",
+      "parks": [
+        "The Nelson-Atkins Museum Of Art"
+      ],
+      "reason": "pages.yaml refuses padus:NGO:29:nelson-gallery-foundation for trail_status: no page (a museum and its sculpture park post no trail alerts)",
       "source": "trail_status",
       "tier": null,
       "vintage": null
     },
     {
       "checked": false,
-      "jurisdiction": "Neighborhood 407 (padus:CITY:29)",
+      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
       "kind": "trail_status",
-      "reason": "pages.yaml refuses padus:CITY:29 for trail_status: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
+      "parks": [
+        "Mill Creek Park"
+      ],
+      "reason": "pages.yaml refuses padus:CITY:29:city-of-kansas-city for trail_status: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
       "source": "trail_status",
       "tier": null,
       "vintage": null
     },
     {
       "checked": false,
-      "jurisdiction": "The Nelson-Atkins Museum Of Art (padus:NGO:29)",
+      "jurisdiction": "City of Westwood (padus:CITY:20:city-of-westwood)",
       "kind": "trail_status",
-      "reason": "pages.yaml refuses padus:NGO:29 for trail_status: no page (a museum and its sculpture park post no trail alerts)",
+      "reason": "no page in pages.yaml covers padus:CITY:20:city-of-westwood where this route crosses it",
       "source": "trail_status",
       "tier": null,
       "vintage": null
     },
     {
       "checked": false,
-      "jurisdiction": "Shawnee Indian Mission (padus:OTHS:20)",
+      "jurisdiction": "Ewing Marion Kauffman (padus:PVT:29:ewing-marion-kauffman)",
       "kind": "trail_status",
-      "reason": "no page in pages.yaml covers padus:OTHS:20 where this route crosses it",
+      "reason": "pages.yaml refuses padus:PVT:29:ewing-marion-kauffman for trail_status: private land (a private landowner, which publishes nothing a plan may read)",
       "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Legacy (padus:PVT:29)",
-      "kind": "trail_status",
-      "reason": "pages.yaml refuses padus:PVT:29 for trail_status: private land (a private landowner, which publishes nothing a plan may read)",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Joe D. Dennis (padus:CITY:20)",
-      "kind": "access_hours",
-      "reason": "pages.yaml refuses padus:CITY:20 for access_hours: no page (the City of Roeland Park's own page for Granada Park lists its address and amenities and states no hours, alerts or closures; no other official page appeared in the search)",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": "Neighborhood 407 (padus:CITY:29)",
-      "kind": "access_hours",
-      "reason": "pages.yaml refuses padus:CITY:29 for access_hours: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
-      "source": "access_hours",
       "tier": null,
       "vintage": null
     },
     {
       "checked": true,
-      "jurisdiction": "The Nelson-Atkins Museum Of Art (padus:NGO:29)",
+      "jurisdiction": "Nelson Gallery Foundation (padus:NGO:29:nelson-gallery-foundation)",
       "kind": "access_hours",
+      "parks": [
+        "The Nelson-Atkins Museum Of Art"
+      ],
       "reason": null,
       "source": "access_hours",
       "tier": 4,
@@ -414,21 +304,159 @@
     },
     {
       "checked": false,
-      "jurisdiction": "Shawnee Indian Mission (padus:OTHS:20)",
+      "jurisdiction": "City of Kansas City (padus:CITY:29:city-of-kansas-city)",
       "kind": "access_hours",
-      "reason": "no page in pages.yaml covers padus:OTHS:20 where this route crosses it",
+      "parks": [
+        "Mill Creek Park"
+      ],
+      "reason": "pages.yaml refuses padus:CITY:29:city-of-kansas-city for access_hours: blocks readers (Kansas City Parks and Recreation's site answers every non-browser request with a 403, so no plan could read it)",
       "source": "access_hours",
       "tier": null,
       "vintage": null
     },
     {
       "checked": false,
-      "jurisdiction": "Legacy (padus:PVT:29)",
+      "jurisdiction": "City of Westwood (padus:CITY:20:city-of-westwood)",
       "kind": "access_hours",
-      "reason": "pages.yaml refuses padus:PVT:29 for access_hours: private land (a private landowner, which publishes nothing a plan may read)",
+      "reason": "no page in pages.yaml covers padus:CITY:20:city-of-westwood where this route crosses it",
       "source": "access_hours",
       "tier": null,
       "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": "Ewing Marion Kauffman (padus:PVT:29:ewing-marion-kauffman)",
+      "kind": "access_hours",
+      "reason": "pages.yaml refuses padus:PVT:29:ewing-marion-kauffman for access_hours: private land (a private landowner, which publishes nothing a plan may read)",
+      "source": "access_hours",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "urgent_care",
+      "reason": "no places layer: urgent care near the route not established",
+      "source": "places",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "services",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-09-11"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "park_boundaries",
+      "reason": null,
+      "source": "parks",
+      "tier": null,
+      "vintage": "padus-4.1"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "forecast",
+      "reason": "2 of 2 sites along the route",
+      "source": "nws",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": "no buildings layer in this store",
+      "source": "overture",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": "no canopy raster in this store",
+      "source": "canopy",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "surface_model",
+      "reason": null,
+      "source": "3dep",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "solar_geometry",
+      "reason": "UTC offset -6 h, stated",
+      "source": "pvlib",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "forecast",
+      "reason": "2 of 2 sites along the route",
+      "source": "nws",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "air_quality",
+      "reason": "2 of 2 sites, modelled (CAMS) rather than measured",
+      "source": "open_meteo",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "aqi_forecast",
+      "reason": "forecast for Kansas City, MO: Good; data from Mid-America Regional Council",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "nearest monitor, up to 5.4 ug/m3 at 2026-12-20 03:00 UTC; preliminary, not a forecast",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com); set it as .env.example says",
+      "source": "purpleair",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "opening_hours",
+      "reason": null,
+      "source": "nodes",
+      "tier": null,
+      "vintage": "2026-09-11"
     },
     {
       "checked": true,
@@ -476,10 +504,10 @@
       "vintage": "2026-09-11"
     },
     {
-      "checked": false,
+      "checked": true,
       "jurisdiction": null,
       "kind": "crew_drive_time",
-      "reason": "no router in repair mode: distances between meet points are along the route, not driving times",
+      "reason": null,
       "source": "router",
       "tier": null,
       "vintage": null
@@ -521,15 +549,6 @@
       "vintage": null
     },
     {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "start_time_heat",
-      "reason": "no forecast: the sweep compares sun and daylight only",
-      "source": "forecast",
-      "tier": null,
-      "vintage": null
-    },
-    {
       "checked": true,
       "jurisdiction": null,
       "kind": "solar_geometry",
@@ -539,18 +558,36 @@
       "vintage": null
     },
     {
-      "checked": false,
+      "checked": true,
       "jurisdiction": null,
       "kind": "cell_coverage",
-      "reason": "no cell coverage layer: the FCC mobile coverage download is a manual step and no region build has loaded one",
-      "source": "cell_coverage",
+      "reason": null,
+      "source": "fcc_lte",
+      "tier": null,
+      "vintage": "fcc-lte-voice-2021-05-15"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "self_report",
+      "reason": "coverage is filed by carriers, not measured; a gap is evidence and coverage is a claim. This is the FCC's LTE voice map of 15 May 2021, so a gap may have closed since, and it stops at the shore, so a long bridge reads as one; the current data is a browser download (deploy/README.md)",
+      "source": "fcc_lte",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "geocode",
+      "reason": "'Westwood, Kansas' is Westwood, Johnson County, Kansas, United States; 'Nelson-Atkins Museum' is Nelson-Atkins Museum of Art, 4525, Oak Street, Southmoreland, Westport, Kansas City, Jackson County, Missouri, 64111, United States",
+      "source": "nominatim",
       "tier": null,
       "vintage": null
     }
   ],
   "elevation": {
-    "gain_m": 56.9,
-    "loss_m": 69.6,
+    "gain_m": 56.8,
+    "loss_m": 69.4,
     "max_m": 299.0,
     "min_m": 254.1,
     "samples_missing": 0
@@ -558,386 +595,27 @@
   "loop": {
     "locked": [
       {
-        "end_m": 735.9,
+        "end_m": 1032.3,
         "reason": "round 1: rerouted",
-        "start_m": 504.1
+        "start_m": 187.8
       }
     ],
     "pacing_caveats": [
       "Pacing uses a population grade-adjusted curve (Minetti) with a default fatigue drift; no run history was supplied.",
-      "No recorded effort to compare against 4 km; projected times are a guess."
+      "No recorded effort to compare against 4 km; projected times are a guess.",
+      "ETAs include 3 min standing, from 9 signal(s) and gate(s) on the line, at an assumed 20 s a signal (a 90 s cycle) and 10 s a gate."
     ],
     "pacing_provenance": "population",
     "rounds": 1,
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "766d6560edab2aedeb0a8899b5b17bcd5cbd69127557ebcfcaa83b4b1188eaed",
+  "measurements_sha256": "073a49ff2f475d3876329e688cdff5ec186992eeebf7fa0cf8976ff576d0a6bf",
   "pacing": {
-    "duration_s": 1547.0,
-    "finish": "2026-12-19T08:25:47"
+    "duration_s": 1611.2,
+    "finish": "2026-12-19T08:26:51"
   },
   "residual_flags": [
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00102",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00101",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00100",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00099",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00098",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00097",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00096",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00095",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00094",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00093",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00092",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00091",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00090",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00089",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00088",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00087",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00086",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00085",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00084",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00083",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00082",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00081",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00080",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00079",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00078",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00077",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00076",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00075",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00074",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00073",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00072",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00071",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00070",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00069",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00068",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00067",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00066",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00065",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00064",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00063",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00062",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00061",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00060",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00059",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00058",
-      "severity": 1.0,
-      "tier": "comfort"
-    },
     {
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
@@ -982,8 +660,96 @@
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
+      "segment_id": "s00072",
+      "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00071",
+      "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00066",
+      "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00065",
+      "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00064",
+      "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00063",
+      "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00062",
+      "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00061",
+      "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00060",
+      "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00059",
+      "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00058",
+      "severity": 0.667,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
       "segment_id": "s00052",
-      "severity": 1.0,
+      "severity": 0.667,
       "tier": "comfort"
     },
     {
@@ -991,7 +757,7 @@
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
       "segment_id": "s00051",
-      "severity": 1.0,
+      "severity": 0.667,
       "tier": "comfort"
     },
     {
@@ -1006,7 +772,7 @@
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00000",
+      "segment_id": "s00049",
       "severity": 0.667,
       "tier": "comfort"
     },
@@ -1014,7 +780,7 @@
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00001",
+      "segment_id": "s00048",
       "severity": 0.667,
       "tier": "comfort"
     },
@@ -1022,7 +788,7 @@
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00002",
+      "segment_id": "s00047",
       "severity": 0.667,
       "tier": "comfort"
     },
@@ -1030,7 +796,7 @@
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00003",
+      "segment_id": "s00046",
       "severity": 0.667,
       "tier": "comfort"
     },
@@ -1038,7 +804,7 @@
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00004",
+      "segment_id": "s00045",
       "severity": 0.667,
       "tier": "comfort"
     },
@@ -1046,7 +812,7 @@
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00005",
+      "segment_id": "s00044",
       "severity": 0.667,
       "tier": "comfort"
     },
@@ -1054,200 +820,168 @@
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00006",
-      "severity": 0.667,
+      "segment_id": "s00079",
+      "severity": 0.333,
       "tier": "comfort"
     },
     {
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00007",
-      "severity": 0.667,
+      "segment_id": "s00078",
+      "severity": 0.333,
       "tier": "comfort"
     },
     {
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00008",
-      "severity": 0.667,
+      "segment_id": "s00077",
+      "severity": 0.333,
       "tier": "comfort"
     },
     {
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00009",
-      "severity": 0.667,
+      "segment_id": "s00076",
+      "severity": 0.333,
       "tier": "comfort"
     },
     {
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00010",
-      "severity": 0.667,
+      "segment_id": "s00075",
+      "severity": 0.333,
       "tier": "comfort"
     },
     {
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00011",
-      "severity": 0.667,
+      "segment_id": "s00074",
+      "severity": 0.333,
       "tier": "comfort"
     },
     {
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00012",
-      "severity": 0.667,
+      "segment_id": "s00073",
+      "severity": 0.333,
       "tier": "comfort"
     },
     {
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00013",
-      "severity": 0.667,
+      "segment_id": "s00070",
+      "severity": 0.333,
       "tier": "comfort"
     },
     {
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00014",
-      "severity": 0.667,
+      "segment_id": "s00069",
+      "severity": 0.333,
       "tier": "comfort"
     },
     {
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00015",
-      "severity": 0.667,
+      "segment_id": "s00068",
+      "severity": 0.333,
       "tier": "comfort"
     },
     {
       "kind": "soft",
       "reason_code": "stops_per_km_above_tolerance",
       "scorer": "stop_density",
-      "segment_id": "s00016",
-      "severity": 0.667,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00017",
-      "severity": 0.667,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00018",
-      "severity": 0.667,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00019",
-      "severity": 0.667,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00020",
-      "severity": 0.667,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00021",
-      "severity": 0.667,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00022",
-      "severity": 0.667,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00023",
-      "severity": 0.667,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00024",
-      "severity": 0.667,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00025",
-      "severity": 0.667,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00026",
-      "severity": 0.667,
-      "tier": "comfort"
-    },
-    {
-      "kind": "soft",
-      "reason_code": "stops_per_km_above_tolerance",
-      "scorer": "stop_density",
-      "segment_id": "s00027",
-      "severity": 0.667,
+      "segment_id": "s00067",
+      "severity": 0.333,
       "tier": "comfort"
     },
     {
       "kind": "soft",
       "reason_code": "rail_at_grade",
       "scorer": "hazards",
-      "segment_id": "s00099",
+      "segment_id": "s00079",
       "severity": 0.5,
       "tier": "comfort"
     },
     {
       "kind": "soft",
-      "reason_code": "rail_at_grade",
-      "scorer": "hazards",
-      "segment_id": "s00099",
-      "severity": 0.5,
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00043",
+      "severity": 0.333,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00042",
+      "severity": 0.333,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00041",
+      "severity": 0.333,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00040",
+      "severity": 0.333,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00039",
+      "severity": 0.333,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00038",
+      "severity": 0.333,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00037",
+      "severity": 0.333,
+      "tier": "comfort"
+    },
+    {
+      "kind": "soft",
+      "reason_code": "stops_per_km_above_tolerance",
+      "scorer": "stop_density",
+      "segment_id": "s00036",
+      "severity": 0.333,
       "tier": "comfort"
     }
   ],
   "route": {
-    "length_m": 4208.7,
-    "point_count": 192,
-    "segment_count": 103,
-    "segments_matched_to_a_way": 99
+    "length_m": 3856.8,
+    "point_count": 174,
+    "segment_count": 94,
+    "segments_matched_to_a_way": 94
   },
   "scorers": {
     "access_hours": {
@@ -1256,11 +990,11 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 104,
+      "measured_segments": 95,
       "summary": {
         "access_violations": 0,
         "agencies_answered": 1,
-        "agencies_crossed": 5
+        "agencies_crossed": 4
       },
       "waypoints": {},
       "worst": []
@@ -1270,14 +1004,18 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 1.0,
-      "measured_segments": 104,
+      "mean_confidence": 0.604,
+      "measured_segments": 95,
       "summary": {
+        "max_observed_pm2_5_ug_m3": 5.4,
         "max_us_aqi": 41.0,
-        "mean_us_aqi": 40.466,
+        "mean_us_aqi": 40.638,
+        "observed_at_utc": "2026-12-20T03:00:00",
+        "reporting_area": "Kansas City, MO",
         "sites": 2,
         "sites_answered": 2,
-        "source": "open-meteo (CAMS model)"
+        "source": "Open-Meteo (CAMS model)",
+        "worst_forecast_category": "Good"
       },
       "waypoints": {},
       "worst": []
@@ -1288,13 +1026,14 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 104,
+      "measured_segments": 95,
       "summary": {
         "reach_m": 2000.0,
         "roads_checked": true,
         "segments_out_of_reach": 0,
+        "segments_pickup_doubtful": 0,
         "transit_checked": true,
-        "worst_exit_m": 48.0
+        "worst_exit_m": 90.2
       },
       "waypoints": {},
       "worst": []
@@ -1304,9 +1043,15 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": null,
-      "measured_segments": 0,
-      "summary": null,
+      "mean_confidence": 0.5,
+      "measured_segments": 95,
+      "summary": {
+        "carriers": "AT&T, T-Mobile, Verizon",
+        "dark_fraction": 0.0,
+        "gap_threshold_m": 3000.0,
+        "longest_gap_by_carrier": "AT&T 0.0 km; T-Mobile 0.0 km; UScellular 3.9 km; Verizon 0.0 km",
+        "longest_gap_m": 0.0
+      },
       "waypoints": {},
       "worst": []
     },
@@ -1316,11 +1061,11 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 104,
+      "measured_segments": 95,
       "summary": {
         "closures": 0,
-        "jurisdictions_answered": 11,
-        "jurisdictions_crossed": 11,
+        "jurisdictions_answered": 8,
+        "jurisdictions_crossed": 8,
         "jurisdictions_unanswered": 0
       },
       "waypoints": {},
@@ -1332,15 +1077,16 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 109,
+      "measured_segments": 11,
       "summary": {
-        "largest_gap_m": 1274.5,
-        "meet_points": 108,
+        "car_parks_in_reach": 107,
+        "largest_gap_m": 1112.7,
+        "meet_points": 10,
         "reach_m": 400.0,
         "road_access_checked": true
       },
       "waypoints": {
-        "crew": 108
+        "crew": 10
       },
       "worst": []
     },
@@ -1350,10 +1096,10 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 104,
+      "measured_segments": 95,
       "summary": {
-        "crossings": 8,
-        "crossings_per_km": 1.901,
+        "crossings": 7,
+        "crossings_per_km": 1.815,
         "grade_separated": 0,
         "signals_checked": true,
         "unsignalized": 0
@@ -1361,34 +1107,45 @@
       "waypoints": {},
       "worst": []
     },
+    "grade": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 95,
+      "summary": {
+        "hills": 0.0,
+        "hilly_m": 1485.422,
+        "max_climb_pct": 10.0,
+        "max_descent_pct": 10.0,
+        "sustained_climbs": 0,
+        "sustained_descents": 0
+      },
+      "waypoints": {},
+      "worst": []
+    },
     "hazards": {
       "flags": {
         "hard": 0,
-        "soft": 2
+        "soft": 1
       },
       "mean_confidence": 1.0,
-      "measured_segments": 104,
+      "measured_segments": 95,
       "summary": {
-        "hazards": 2,
-        "rail_at_grade": 2,
+        "hazards": 1,
+        "rail_at_grade": 1,
         "sources_checked": 5,
         "sources_missing": 1
       },
       "waypoints": {
-        "hazard": 2
+        "hazard": 1
       },
       "worst": [
         {
           "kind": "soft",
           "reason_code": "rail_at_grade",
-          "segment_id": "s00099",
-          "severity": 0.5,
-          "tier": "comfort"
-        },
-        {
-          "kind": "soft",
-          "reason_code": "rail_at_grade",
-          "segment_id": "s00099",
+          "segment_id": "s00079",
           "severity": 0.5,
           "tier": "comfort"
         }
@@ -1399,9 +1156,16 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": null,
-      "measured_segments": 0,
-      "summary": null,
+      "mean_confidence": 0.604,
+      "measured_segments": 95,
+      "summary": {
+        "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
+        "hard_floor_c": 30.0,
+        "max_wbgt_c": 1.005,
+        "mean_wbgt_c": 0.134,
+        "segments_above_soft": 0,
+        "soft_threshold_c": 26.0
+      },
       "waypoints": {},
       "worst": []
     },
@@ -1410,13 +1174,13 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.973,
-      "measured_segments": 104,
+      "mean_confidence": 1.0,
+      "measured_segments": 95,
       "summary": {
-        "length_m": 4208.724,
+        "length_m": 3856.807,
         "prohibited_m": 0.0,
         "prohibited_segments": 0,
-        "unknown_m": 903.542
+        "unknown_m": 0.0
       },
       "waypoints": {},
       "worst": []
@@ -1427,7 +1191,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 104,
+      "measured_segments": 95,
       "summary": {
         "dark_m": 0.0,
         "finishes_in_daylight": true,
@@ -1447,14 +1211,14 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.0,
-      "measured_segments": 104,
+      "mean_confidence": 1.0,
+      "measured_segments": 95,
       "summary": {
-        "max_temp_c": null,
-        "min_temp_c": null,
-        "providers": "none:2",
+        "max_temp_c": 0.436,
+        "min_temp_c": -0.556,
+        "providers": "nws:2",
         "sites": 2,
-        "sites_answered": 0,
+        "sites_answered": 2,
         "spacing_m": 5000.0,
         "utc_offset_hours": -6.0,
         "utc_offset_source": "stated"
@@ -1468,22 +1232,45 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 104,
+      "measured_segments": 95,
       "summary": {
         "carry_capacity_ml": 500.0,
-        "max_dry_gap_min": 10.936,
-        "max_food_gap_min": 8.499,
-        "max_toilet_gap_min": 25.783,
+        "food_known_open": 3,
+        "food_places": 27,
+        "food_without_hours": 24,
+        "max_dry_gap_min": 17.514,
+        "max_food_gap_known_open_min": 11.847,
+        "max_food_gap_min": 5.73,
+        "max_toilet_gap_min": 26.854,
+        "refills_needed": 0,
         "services_with_unreadable_hours": 0,
-        "suggested_carry_ml": 109.361,
+        "suggested_carry_ml": 175.14,
+        "toilet_places": 0,
+        "toilet_without_hours": 0,
         "water_hard_threshold_min": 150.0,
+        "water_places": 1,
         "water_soft_threshold_min": 90.0,
-        "wbgt_used_c": null
+        "water_without_hours": 1,
+        "wbgt_used_c": 1.005
       },
       "waypoints": {
         "food": 27,
-        "water": 15
+        "water": 1
       },
+      "worst": []
+    },
+    "scenery": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 95,
+      "summary": {
+        "off_street_fraction": 0.036,
+        "scenery_vs_directness": 0.0
+      },
+      "waypoints": {},
       "worst": []
     },
     "segment_hostility": {
@@ -1491,13 +1278,13 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.927,
-      "measured_segments": 104,
+      "mean_confidence": 0.962,
+      "measured_segments": 95,
       "summary": {
         "fraction_lts3_plus": 0.0,
-        "length_m": 4208.724,
+        "length_m": 3856.807,
         "lts4_count": 0,
-        "scored_m": 3305.182,
+        "scored_m": 3856.807,
         "traffic_tolerance": 2
       },
       "waypoints": {},
@@ -1509,20 +1296,21 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 104,
+      "measured_segments": 95,
       "summary": {
         "buffer_m": 200.0,
         "food_count": 34,
-        "max_food_gap_m": 1346.734,
-        "max_toilet_gap_m": 4208.724,
-        "max_water_gap_m": 1793.987,
+        "max_food_gap_m": 924.474,
+        "max_toilet_gap_m": 3856.807,
+        "max_water_gap_m": 2414.549,
         "parks_checked": true,
+        "parks_with_water_count": 3,
         "toilet_count": 0,
-        "water_count": 15
+        "water_count": 1
       },
       "waypoints": {
         "food": 34,
-        "water": 15
+        "water": 1
       },
       "worst": []
     },
@@ -1535,7 +1323,7 @@
       "measured_segments": 14,
       "summary": {
         "candidates": 13,
-        "coolest_start": null,
+        "coolest_start": "06:30",
         "requested_start": "08:00",
         "shadiest_start": "05:00",
         "step_minutes": 30.0,
@@ -1547,33 +1335,19 @@
     "stop_density": {
       "flags": {
         "hard": 0,
-        "soft": 81
+        "soft": 44
       },
       "mean_confidence": 1.0,
-      "measured_segments": 104,
+      "measured_segments": 95,
       "summary": {
-        "gates": 1,
-        "signals": 39,
-        "stops": 40,
-        "stops_per_km": 9.504,
+        "gates": 0,
+        "signals": 9,
+        "stops": 9,
+        "stops_per_km": 2.334,
         "stops_tolerance": 3.0
       },
       "waypoints": {},
       "worst": [
-        {
-          "kind": "soft",
-          "reason_code": "stops_per_km_above_tolerance",
-          "segment_id": "s00051",
-          "severity": 1.0,
-          "tier": "comfort"
-        },
-        {
-          "kind": "soft",
-          "reason_code": "stops_per_km_above_tolerance",
-          "segment_id": "s00052",
-          "severity": 1.0,
-          "tier": "comfort"
-        },
         {
           "kind": "soft",
           "reason_code": "stops_per_km_above_tolerance",
@@ -1594,6 +1368,20 @@
           "segment_id": "s00055",
           "severity": 1.0,
           "tier": "comfort"
+        },
+        {
+          "kind": "soft",
+          "reason_code": "stops_per_km_above_tolerance",
+          "segment_id": "s00056",
+          "severity": 1.0,
+          "tier": "comfort"
+        },
+        {
+          "kind": "soft",
+          "reason_code": "stops_per_km_above_tolerance",
+          "segment_id": "s00057",
+          "severity": 1.0,
+          "tier": "comfort"
         }
       ]
     },
@@ -1602,13 +1390,14 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.231,
-      "measured_segments": 104,
+      "mean_confidence": 0.473,
+      "measured_segments": 95,
       "summary": {
+        "energy_j_m2": 81312.363,
         "mean_sky_view_factor": 0.996,
-        "peak_irradiance_w_m2": 79.855,
+        "peak_irradiance_w_m2": 82.58,
         "raycast_rung": "full",
-        "shaded_fraction": 0.005,
+        "shaded_fraction": 0.0,
         "surface": "shade measured from dem; buildings and canopy unavailable",
         "utc_offset_guessed": false,
         "utc_offset_hours": -6.0,
@@ -1622,14 +1411,15 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.673,
-      "measured_segments": 104,
+      "mean_confidence": 0.679,
+      "measured_segments": 95,
       "summary": {
-        "paved_fraction": 0.325,
-        "paved_m": 1366.392,
+        "paved_fraction": 0.497,
+        "paved_m": 1918.575,
         "surface_preference": "mixed",
-        "unknown_fraction": 0.675,
-        "unknown_m": 2842.332,
+        "surface_weight": 0.1,
+        "unknown_fraction": 0.503,
+        "unknown_m": 1938.232,
         "unpaved_fraction": 0.0,
         "unpaved_m": 0.0
       },
@@ -1642,10 +1432,10 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 104,
+      "measured_segments": 95,
       "summary": {
         "agencies_answered": 0,
-        "agencies_crossed": 5,
+        "agencies_crossed": 4,
         "trail_alerts": 0
       },
       "waypoints": {},
@@ -1704,7 +1494,7 @@
       "name": "no_active_closures",
       "number": 6,
       "offenders": 0,
-      "status": "passed"
+      "status": "skipped"
     },
     {
       "name": "distance_in_tolerance",
@@ -1729,22 +1519,33 @@
       "number": 10,
       "offenders": 0,
       "status": "passed"
+    },
+    {
+      "name": "no_weather_warning",
+      "number": 12,
+      "offenders": 0,
+      "status": "skipped"
+    },
+    {
+      "name": "off_avoided_ground",
+      "number": 13,
+      "offenders": 0,
+      "status": "passed"
     }
   ],
   "waypoints": {
     "by_kind": {
-      "crew": 108,
-      "food": 34,
-      "hazard": 2,
-      "water": 15
+      "crew": 10,
+      "food": 27,
+      "hazard": 1,
+      "water": 1
     },
     "by_scorer": {
-      "crew_points": 108,
-      "hazards": 2,
-      "resupply_schedule": 42,
-      "services_along": 7
+      "crew_points": 10,
+      "hazards": 1,
+      "resupply_schedule": 28
     },
-    "max_offset_m": 384.3,
-    "total": 159
+    "max_offset_m": 298.0,
+    "total": 39
   }
 }

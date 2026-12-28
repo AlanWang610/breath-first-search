@@ -12,17 +12,25 @@ polygon: bayarea.geojson
 
 # Clipped from Geofabrik norcal by deploy/graphhopper/scripts/clip_pbf.py (M0.4).
 osm_extract: ../../data/osm/bayarea.osm.pbf
+osm_sources:
+  - https://download.geofabrik.de/north-america/us/california/norcal-latest.osm.pbf
+# Wider than the polygon, so a route along its edge has streets on both sides.
+osm_bbox: [-123.2, 36.9, -121.5, 38.5]
 
-# San Francisco Bay. Declared rather than derived: deriving it needs the Watershed
-# Boundary Dataset, which is one more national download to answer a question the person
-# writing this file already knows.
+# From the Watershed Boundary Dataset, every four-digit basin the box meets. Only 1805 was
+# named until 2026-12-24, which left the coast south of San Francisco, the Delta and the
+# Napa side of the box with no water crossings at all.
 huc4:
-  - "1805"
+  - "1802"  # Sacramento
+  - "1804"  # San Joaquin
+  - "1805"  # San Francisco Bay
+  - "1806"  # Central California Coastal
 
-# BART and Caltrain. Muni, AC Transit and SamTrans also serve this region and are not here:
-# 511.org needs a key, and their direct agency URLs are not all stable. `transit` and
-# `bailouts` therefore make a statement about the loaded feeds, not about the Bay Area,
-# and the coverage report is where that distinction has to survive. Caltrain joined in
+# Every operator with a keyless feed that runs inside the box, from the Mobility Database
+# catalog (2026-12-24). **Four are missing and need a key**: AC Transit (its own API token) and
+# SamTrans, SMART and ACE (511.org's), so `transit` and `bailouts` still make a statement about
+# the loaded feeds, not about the whole Bay Area, and are thin in Oakland and Berkeley outside
+# BART. Until 2026-12-24 this was BART and Caltrain alone. Caltrain joined in
 # M26.14: its developer page links a stable Trillium-hosted zip, and the file that sat in
 # data/gtfs/caltrain.zip until then was that page's HTML.
 gtfs:
@@ -37,6 +45,10 @@ gtfs:
     # grant "non-exclusive, limited and revocable rights to use, reproduce, and redistribute
     # BART Data"; ADR 0066 quotes them and records the grant this line stands for.
     redistribution: the licence grants use, reproduction and redistribution (ADR 0066)
+    # Keyless GTFS-realtime (ADR 0079), asked only for a run in the next two hours, and for
+    # alerts up to two weeks ahead.
+    realtime_trips: https://api.bart.gov/gtfsrt/tripupdate.aspx
+    realtime_alerts: https://api.bart.gov/gtfsrt/alerts.aspx
   caltrain:
     path: ../../data/gtfs/caltrain.zip
     url: https://data.trilliumtransit.com/gtfs/caltrain-ca-us/caltrain-ca-us.zip
@@ -46,3 +58,228 @@ gtfs:
     # and revocable rights to use, reproduce, and redistribute PCJPB Data"; its marks and the
     # Caltrain logo may not be used with it. ADR 0066.
     redistribution: the licence grants use, reproduction and redistribution (ADR 0066)
+  sfmta:  # San Francisco Muni
+    path: ../../data/gtfs/bayarea/sfmta.zip
+    url: https://muni-gtfs.apps.sfmta.com/data/muni_gtfs-current.zip
+    # "non-exclusive, limited and revocable right to use, reproduce, and redistribute" (read
+    # 2026-12-26; the zip carries the same text). A derivative version "shall bear" the notice
+    # below; no SFMTA mark goes with it.
+    licence: SFMTA Transit Data License Agreement
+    licence_url: https://www.sfmta.com/reports/gtfs-transit-data
+    attribution: >-
+      Reproduced with permission granted by the City and County of San Francisco. The
+      information has been provided by means of a nonexclusive, limited, and revocable license
+      granted by the City and County of San Francisco. The City and County of San Francisco
+      does not guarantee the accuracy, adequacy, completeness or usefulness of any
+      information. The City and County of San Francisco provides this information "as is,"
+      without warranty of any kind, express or implied, including but not limited to
+      warranties of merchantability or fitness for a particular purpose, and assumes no
+      responsibility for anyone's use of the information.
+  vta:  # Santa Clara VTA
+    path: ../../data/gtfs/bayarea/vta.zip
+    url: https://gtfs.vta.org/gtfs_vta.zip
+    # Read 2026-12-26: gtfs.vta.org states none, and the portal at data.vta.org that lists the file
+    # has these. They grant use, and the data may not be made "available to any third parties". They
+    # ask for no credit.
+    licence: VTA Open Data Portal Terms of Use
+    licence_url: >-
+      https://s3-us-west-2.amazonaws.com/gis-open-data-portal/VTA+OPEN+DATA+PORTAL+TERMS+OF+USE.pdf
+  golden-gate-transit:  # Golden Gate Transit
+    path: ../../data/gtfs/bayarea/golden-gate-transit.zip
+    url: https://realtime.goldengate.org/gtfsstatic/GTFSTransitData.zip
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at goldengate.org and in the
+      Mobility Database (mdb-67)
+  marin-transit:  # Marin Transit
+    path: ../../data/gtfs/bayarea/marin-transit.zip
+    url: https://marintransit.gov/data/google_transit.zip
+    # "This GTFS is made available under the Open Data Commons Attribution License" (read
+    # 2026-12-26).
+    licence: Open Data Commons Attribution License (ODC-BY) 1.0
+    licence_url: https://marintransit.gov/developers
+    attribution: >-
+      Contains information from Marin Transit's GTFS (https://marintransit.gov/developers),
+      which is made available under the ODC Attribution License
+      (https://opendatacommons.org/licenses/by/1-0/)
+  sf-bay-ferry:  # San Francisco Bay Ferry
+    path: ../../data/gtfs/bayarea/sf-bay-ferry.zip
+    url: https://gtfs.sanfranciscobayferry.com/gtfs.zip
+    # The zip's own licenses.txt says ODC-By-1.0 (read 2026-12-26). The developer page says the
+    # same, read in the Internet Archive's copy of 2026-08-08 because the live one answers a program
+    # with nothing.
+    licence: Open Data Commons Attribution License (ODC-BY) 1.0
+    licence_url: https://sanfranciscobayferry.com/developers
+    attribution: >-
+      Contains information from San Francisco Bay Ferry's GTFS
+      (https://sanfranciscobayferry.com/developers), which is made available under the ODC
+      Attribution License (https://opendatacommons.org/licenses/by/1-0/)
+  county-connection:  # County Connection (CCCTA)
+    path: ../../data/gtfs/bayarea/county-connection.zip
+    url: https://countyconnection.com/GTFS/google_transit.zip
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at
+      https://countyconnection.com/developers/, which gives the file, and in the Mobility
+      Database (mdb-2421)
+  tri-delta-transit:  # Tri Delta Transit
+    path: ../../data/gtfs/bayarea/tri-delta-transit.zip
+    url: https://rta.trideltatransit.com/rtt/public/resource/gtfs.zip
+    # 511.org's agreement, which the Database names for mdb-1974, is for 511.org's copy and not this
+    # file.
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at trideltatransit.com and in
+      the Mobility Database (ntd-90162)
+  westcat:  # WestCAT
+    path: ../../data/gtfs/bayarea/westcat.zip
+    url: https://data.trilliumtransit.com/gtfs/westcat-ca-us/westcat-ca-us.zip
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at
+      https://www.westcat.org/Home/BusDataRequest, which gives the file, and in the Mobility
+      Database (mdb-78)
+  soltrans:  # SolTrans
+    path: ../../data/gtfs/bayarea/soltrans.zip
+    url: https://soltrans.connexionz.net/rtt/public/resource/gtfs.zip
+    # Read 2026-12-26: agreed to "by downloading and using" the data. As is, title stays with
+    # SolTrans, no logo or mark. They say nothing of passing the data on and ask for no credit.
+    licence: SolTrans GTFS terms and conditions
+    licence_url: https://www.soltrans.org/resources/developer-resources
+  vine-transit:  # Napa VINE
+    path: ../../data/gtfs/bayarea/vine-transit.zip
+    url: https://data.trilliumtransit.com/gtfs/vinetransit-ca-us/vinetransit-ca-us.zip
+    # The Mobility Database gives that page as the feed's licence, and it states none.
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at
+      https://vinetransit.com/open-data-portal/, which gives the file, and in the Mobility
+      Database (mdb-1288)
+  santa-cruz-metro:  # Santa Cruz Metro
+    path: ../../data/gtfs/bayarea/santa-cruz-metro.zip
+    url: https://developer.scmetro.org/gtfs.zip
+    # Both apply (read 2026-12-26). The second grants "use, reproduce, and redistribute SCMTD Data";
+    # the first asks for the credit. No SCMTD mark goes with it.
+    licence: >-
+      Creative Commons Attribution 4.0 International, and the SCMTD Developer License
+      Agreement
+    licence_url: https://developer.scmetro.org/
+    attribution: >-
+      Schedule and live data from Santa Cruz METRO (https://developer.scmetro.org/), licensed
+      under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+    # Live, keyless and under the same two licences (that page, 2026-12-27). All 90 trips it spoke of
+    # that evening are in this timetable, and so is every stop and route.
+    realtime_trips: https://rt.scmetro.org/gtfsrt/trips
+    realtime_alerts: https://rt.scmetro.org/gtfsrt/alerts
+  capitol-corridor:  # Capitol Corridor trains
+    path: ../../data/gtfs/bayarea/capitol-corridor.zip
+    url: https://www.capitolcorridor.org/googletransit/GTFS.zip
+    # Read 2026-12-26, at the address the page has moved to: as is, title stays with the CCJPA,
+    # agreed to by use. They say nothing of passing the data on and ask for no credit.
+    licence: Capitol Corridor developer Terms of Use
+    licence_url: https://www.capitolcorridor.org/developer-resources/
+  commute-org:  # Commute.org San Mateo County shuttles
+    path: ../../data/gtfs/bayarea/commute-org.zip
+    url: https://data.trilliumtransit.com/gtfs/commute-ca-us/commute-ca-us.zip
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at commute.org and in the
+      Mobility Database (mdb-61)
+  stanford-marguerite:  # Stanford Marguerite
+    path: ../../data/gtfs/bayarea/stanford-marguerite.zip
+    url: https://transportation-forms.stanford.edu/google/google_transit.zip
+    # Looked for on 2026-12-26 at transportation.stanford.edu and in the Mobility Database (mdb-59).
+    # The file is on a Stanford site, and the university's own terms let a user download "only for
+    # User's own personal, non-commercial use" and not redistribute (the Internet Archive's copy of
+    # 2026-12-20; the live page refuses a program).
+    licence: >-
+      Stanford University Terms of Use for its websites; the Marguerite publishes none for the
+      feed
+    licence_url: https://www.stanford.edu/terms
+  emery-go-round:  # Emery Go-Round
+    path: ../../data/gtfs/bayarea/emery-go-round.zip
+    url: https://emerygoround.com/data/emerygoround-ca-us.zip
+    # The page was read in the Internet Archive's copy of 2025-10-12, and the live one on
+    # 2026-12-27.
+    licence: >-
+      the agency publishes no terms; looked for on 2026-12-26 at
+      https://emerygoround.com/developers/, which gives the file, and in the Mobility Database
+      (mdb-2224)
+    # Live and keyless, offered on the same page, which states no terms for it either (read
+    # 2026-12-27). All 15 trips it spoke of are in this timetable.
+    realtime_trips: https://emerygoround.tripshot.com/v1/gtfs/realtime/feed/egr?types=TripUpdate
+    realtime_alerts: https://emerygoround.tripshot.com/v1/gtfs/realtime/feed/egr?types=Alert
+  mission-bay-tma:  # Mission Bay TMA
+    path: ../../data/gtfs/bayarea/mission-bay-tma.zip
+    url: https://data.trilliumtransit.com/gtfs/missionbaytma-ca-us/missionbaytma-ca-us.zip
+    # Its terms-of-service and disclaimer pages fill in their text by script, so what they say is
+    # not known.
+    licence: >-
+      no terms for the feed were found; looked for on 2026-12-26 at missionbaytma.org, whose
+      terms of service could not be read, and in the Mobility Database (mdb-51)
+  mvgo:  # Mountain View TMA (MVgo)
+    path: ../../data/gtfs/bayarea/mvgo.zip
+    url: https://gtfs.mvgo.org/gtfs.zip
+    # "MVgo's GTFS and GTFS Realtime data is available under the ODC-BY license" (read 2026-12-26).
+    licence: Open Data Commons Attribution License (ODC-BY) 1.0
+    licence_url: https://mvgo.org/developers/
+    attribution: >-
+      Contains information from MVgo's GTFS and GTFS Realtime (https://mvgo.org/developers/),
+      which is made available under the ODC Attribution License
+      (https://opendatacommons.org/licenses/by/1-0/)
+    # Live and keyless, under the same license by name. Its trips (`types=TripUpdate`) are not
+    # named: 63 of 70 come back to a stop they left, and nobody has seen whether the feed lists
+    # stops already passed. If it does not, a return reads as a late departure (ADR 0079).
+    realtime_alerts: https://mtma.tripshot.com/v1/gtfs/realtime/feed/mvgo?types=Alert
+  mountain-view-community:  # Mountain View Community Shuttle
+    path: ../../data/gtfs/bayarea/mountain-view-community.zip
+    url: https://gtfs.mvcommunityshuttle.com/gtfs.zip
+    # The developer page puts it under the ODC-BY license (read 2026-12-26).
+    licence: Open Data Commons Attribution License (ODC-BY) 1.0
+    licence_url: https://mvcommunityshuttle.com/developers/
+    attribution: >-
+      Contains information from the Mountain View Community Shuttle's GTFS and GTFS Realtime
+      (https://mvcommunityshuttle.com/developers/), which is made available under the ODC
+      Attribution License (https://opendatacommons.org/licenses/by/1-0/)
+    # Live and keyless, under the same license by name. Both stops its alerts named on 2026-12-27 are
+    # in this timetable; no trip was running to compare.
+    realtime_trips: https://mtma.tripshot.com/v1/gtfs/realtime/feed/mvcs?types=TripUpdate
+    realtime_alerts: https://mtma.tripshot.com/v1/gtfs/realtime/feed/mvcs?types=Alert
+
+# Left out, from the Mobility Database catalog of 2026-12-25, each file read (ADR 0122). "The box"
+# is the polygon's:
+#   - AC Transit (mdb-2455), ACE (mdb-2684), SamTrans (mdb-2708) and SMART (mdb-3222): active, and
+#     behind a key
+#   - city networks nobody publishes a running file for, so **their buses are missing from a plan**:
+#     Livermore, Dublin and Pleasanton (LAVTA, mdb-64: its server does not answer), Union City
+#     (mdb-628, ended September 2023), Fairfield and Suisun (FAST, mdb-76, ended June 2026), Sonoma
+#     County Transit (mdb-70, ended October 2026; 2 stops in the box). Smaller ones the same way:
+#     Rio Vista Delta Breeze (mdb-81), Berkeley's Bear Transit (mdb-226), San Leandro Links
+#     (mdb-810), the West Berkeley Shuttle (mdb-2238: a web page where the file was)
+#   - buses and trains that reach the box's edge for a stop or a few, on their way elsewhere: RTD
+#     San Joaquin (mdb-886, 1 stop in the box), StaRT (mdb-2273, 1), Amtrak's Gold Runner (mdb-2295,
+#     9), Amtrak (mdb-11, 16)
+#   - MOVE Stanislaus (mdb-2174): 3 stops in the box and no trip at any
+#   - the Alcatraz ferry (mdb-3208): 2 stops, and no way home
+#   - boats that have ended: Tideline (mdb-52), Blue & Gold (mdb-1178), the Angel Island ferry
+#     (mdb-595)
+#
+# Not in the box, and in the margin of streets round it (`osm_bbox`), where a line may stray and
+# nothing else of the region is loaded. Trips at a stop there on 28 December:
+#   - Sacramento RT (mdb-3621): 93 stops in its south, 302 trips. Its file ends on 2 January
+#   - Monterey-Salinas Transit (mdb-56): 14 stops at Watsonville and Gilroy, 35 trips
+#   - San Benito County Express (mdb-58): 2 stops at Gilroy, 34 trips
+#   - Mendocino Transit (mdb-69): 18 stops from Santa Rosa to the coast, 6 trips
+#   - South County Transit Link (mdb-3622): 5 stops, 4 trips
+#   - Petaluma Transit (mdb-2947) and Santa Rosa CityBus (mdb-2948): city networks, and behind
+#     511.org's key like the four above
+
+# Endpoint pairs for `verify_lts_routing.py`, which defaults to this region: the four ADR 0001
+# measured, so its numbers can be asked for again.
+verify_pairs:
+  - name: "SF: Ferry Building -> de Young"
+    from: [37.7955, -122.3937]
+    to: [37.7715, -122.4686]
+  - name: "Peninsula: Stanford -> Mountain View"
+    from: [37.4419, -122.1430]
+    to: [37.3894, -122.0808]
+  - name: "East Bay: Lake Merritt -> UC Berkeley"
+    from: [37.8020, -122.2585]
+    to: [37.8719, -122.2585]
+  - name: "South Bay: San Jose State -> Santana Row"
+    from: [37.3352, -121.8811]
+    to: [37.3210, -121.9482]

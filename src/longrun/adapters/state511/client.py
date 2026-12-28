@@ -65,11 +65,13 @@ def cached_json(
     params: dict[str, Any] | None = None,
     timeout_s: float = HTTP_TIMEOUT_S,
     max_bytes: int = MAX_FEED_BYTES,
+    kept: bool = True,
 ) -> Any:
     """One JSON document, cached under `adapter.<adapter>` and `args`. Raises; the adapter
     turns the exception into a reason.
 
     `params` goes on the request and never into `args` - that is where a credential rides.
+    `kept=False` for a service that publishes no terms: its answer is for this run alone.
     """
     from longrun.adapters.http import get_json
     from longrun.core.data.cache import fetch
@@ -80,7 +82,7 @@ def cached_json(
         # `cache.fetch` refuses a producer returning None; a JSON `null` is an empty answer.
         return payload if payload is not None else []
 
-    return fetch(ctx.cache, f"adapter.{adapter}", args, day, produce)
+    return fetch(ctx.cache, f"adapter.{adapter}", args, day, produce, kept=kept)
 
 
 def fetch_events(
@@ -102,7 +104,7 @@ def fetch_events(
     value = key.value()
     try:
         if value is None:
-            payload = peek(ctx.cache, f"adapter.{adapter}", args, day)
+            payload = peek(ctx.cache, f"adapter.{adapter}", args, day, any_age=False)
             if payload is None:
                 return AdapterResult(reason=key.missing_reason(), source_url=url, key_missing=True)
         else:

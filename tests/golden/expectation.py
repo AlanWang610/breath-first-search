@@ -60,6 +60,10 @@ QUANTITY_DP = 1
 #: precision of any physical quantity here and far above cross-platform f64 drift.
 HASH_DP = 6
 
+#: The same for metres, which are differences of UTM coordinates of some millions: two machines'
+#: differ by 1e-8, and of the thousands on a long route a few fell either side of a sixth place.
+HASH_METRES_DP = 2
+
 #: How many flags per scorer the expectation carries. Scope 3.4's product is the worst
 #: segments with reasons, not all of them.
 WORST_N = 5
@@ -136,7 +140,10 @@ def measurements_hash(plan: Plan) -> str:
         [
             result.name,
             measurement.segment_id,
-            sorted((key, _round(value, HASH_DP)) for key, value in measurement.values.items()),
+            sorted(
+                (key, _round(value, HASH_METRES_DP if key.endswith("_m") else HASH_DP))
+                for key, value in measurement.values.items()
+            ),
             round(measurement.confidence, HASH_DP),
         ]
         for result in sorted(plan.results, key=lambda r: r.name)
@@ -254,6 +261,9 @@ def digest(plan: Plan, scratchpad: Any = None) -> dict[str, Any]:
                 # crossed" - and four jurisdictions would freeze as four near-identical
                 # dicts distinguishable only by prose.
                 "jurisdiction": entry.jurisdiction,
+                # Which of a manager's parks the line enters, the one it ends in first (ADR
+                # 0121): said only of a manager, so a layer's entry does not grow a blank.
+                **({"parks": list(entry.parks)} if entry.parks else {}),
                 "tier": entry.tier,
                 "reason": entry.reason,
                 "vintage": entry.vintage,
@@ -276,6 +286,16 @@ def digest(plan: Plan, scratchpad: Any = None) -> dict[str, Any]:
         },
         "measurements_sha256": measurements_hash(plan),
     }
+
+
+def settled(expectation: dict[str, Any]) -> dict[str, Any]:
+    """With what each source said in an order of its own.
+
+    On a machine so loaded that the first pass takes 40 s, the sweep of start times is left for the
+    end of the plan (`_Search.put_off`), and what it asked is written down last.
+    """
+    said = sorted(expectation["coverage"], key=lambda entry: json.dumps(entry, sort_keys=True))
+    return expectation | {"coverage": said}
 
 
 def serialize(expectation: dict[str, Any]) -> str:

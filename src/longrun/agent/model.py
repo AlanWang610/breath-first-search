@@ -15,8 +15,11 @@ never its plan.
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
+
+from longrun.core.models.coverage import HOW_TO_SET
 
 if TYPE_CHECKING:  # pragma: no cover
     from longrun.core.models.context import Budget
@@ -48,6 +51,10 @@ class ModelUnavailable(RuntimeError):
     """No model is configured, and the caller asked for one anyway."""
 
 
+class ModelFailed(RuntimeError):
+    """A configured model was asked and gave no answer. Not the same as answering "nothing"."""
+
+
 @dataclass(frozen=True)
 class ModelSettings:
     """What to call and whether it can be called at all."""
@@ -61,13 +68,14 @@ class ModelSettings:
 
     @property
     def missing_reason(self) -> str:
-        # Four: `intent`, `tradeoffs`, `profile_updates`, and tier-4 `extraction`. Scope
+        # Five: `intent`, `tradeoffs`, `profile_updates`, tier-4 `extraction`, and since M34
+        # the imagery `spot_check` (ADR 0083), whose deterministic path is not to look. Scope
         # §4.1's fifth, `questions`, wrote the in-context preference question, and went when
         # the runner decided the planner never asks (ADR 0067). The count is printed on every
         # plan produced without a key, so it has to be counted again whenever one changes.
         return (
-            f"{KEY_ENV_VAR} is not set; the four LLM call sites degrade to their "
-            "deterministic paths (ADR 0015)"
+            f"{KEY_ENV_VAR} is not set; the five LLM call sites degrade to their "
+            f"deterministic paths (ADR 0015); {HOW_TO_SET}"
         )
 
 
@@ -103,7 +111,7 @@ def build_agent[T](
     return Agent(model, output_type=output_type, instructions=instructions)
 
 
-def bounded_model(settings: ModelSettings) -> Any:
+def bounded_model(settings: ModelSettings, timeout_s: float = BOUNDED_TIMEOUT_S) -> Any:
     """The configured model on a client that never retries and gives up after a timeout.
 
     Only an Anthropic model is bounded here - it is the only provider this project names.
@@ -116,9 +124,7 @@ def bounded_model(settings: ModelSettings) -> Any:
     from pydantic_ai.models.anthropic import AnthropicModel
     from pydantic_ai.providers.anthropic import AnthropicProvider
 
-    client = AsyncAnthropic(
-        api_key=settings.key, max_retries=BOUNDED_RETRIES, timeout=BOUNDED_TIMEOUT_S
-    )
+    client = AsyncAnthropic(api_key=settings.key, max_retries=BOUNDED_RETRIES, timeout=timeout_s)
     return AnthropicModel(
         settings.name.removeprefix("anthropic:"),
         provider=AnthropicProvider(anthropic_client=client),
@@ -127,10 +133,11 @@ def bounded_model(settings: ModelSettings) -> Any:
 
 def ask(
     agent: Any,
-    prompt: str,
+    prompt: str | Sequence[Any],
     *,
     budget: Budget | None = None,
-    site: Literal["plan", "extraction"] = "plan",
+    site: Literal["plan", "extraction", "spot_check"] = "plan",
+    must: bool = False,
 ) -> Any | None:
     """Run one call at a fixed call site, or return `None`.
 
@@ -139,8 +146,11 @@ def ask(
     exactly the runs a reader would want to look at.
 
     `site` says which pool pays (M22.2). Tier-4 extraction has its own, so a route through
-    four uncovered parks cannot spend the calls the trade-off sentences need; the four plan
-    sites share the other.
+    four uncovered parks cannot spend the calls the trade-off sentences need, and so has the
+    imagery spot-check (ADR 0083); the plan's own sites share the other. A `prompt` is text,
+    or text and a picture in the sequence pydantic-ai takes.
+
+    `must` raises `ModelFailed` instead, for a caller with nothing to say but the answer.
     """
     from longrun.core.models.context import BudgetExceeded
 
@@ -148,13 +158,17 @@ def ask(
         try:
             if site == "extraction":
                 budget.spend_extraction_call()
+            elif site == "spot_check":
+                budget.spend_spot_check()
             else:
                 budget.spend_model_call()
         except BudgetExceeded:
             return None
     try:
         result = agent.run_sync(prompt)
-    except Exception:  # noqa: BLE001 - a model is an enrichment; it may not take a plan down
+    except Exception as exc:  # noqa: BLE001 - an enrichment may not take a plan down
+        if must:
+            raise ModelFailed(f"the model did not answer ({type(exc).__name__})") from exc
         return None
     if budget is not None:
         budget.model_tokens_used += _tokens(result)
@@ -191,6 +205,7 @@ __all__ = [
     "DEFAULT_MODEL",
     "KEY_ENV_VAR",
     "MODEL_ENV_VAR",
+    "ModelFailed",
     "ModelSettings",
     "ModelUnavailable",
     "ask",

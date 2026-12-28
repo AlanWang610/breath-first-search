@@ -8,6 +8,7 @@ so nothing here reaches the network.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -73,6 +74,16 @@ def test_no_cover_is_an_empty_answer() -> None:
     assert derive.choose_extracts(box(10, 10, 11, 11), INDEX) == []
 
 
+def test_a_polygon_outside_the_states_is_told_from_one_that_crosses_a_shore() -> None:
+    """London was derived without a word, and the terrain step failed with an IndexError."""
+    britain = _extract("europe/great-britain", (-8, 50, 2, 59))
+    index = {"features": [*INDEX["features"], britain]}
+    assert derive.outside_us(box(-0.2, 51.4, 0.0, 51.6), index)
+    assert derive.outside_us(box(-30, 40, -29, 41), index), "open ocean"
+    assert not derive.outside_us(box(*KC), index)
+    assert not derive.outside_us(box(-102.3, 37, -101.1, 38), index), "a sixth of it outside"
+
+
 def test_basins_come_from_the_wbd_answer_sorted_and_deduplicated() -> None:
     payload = {
         "features": [
@@ -126,6 +137,20 @@ def test_feeds_are_active_local_and_keyed_as_a_person_would_key_them() -> None:
     assert any("Amtrak" in d and "intercity" in d for d in dropped)
     assert any("deprecated" in d for d in dropped)
     assert not any("Somewhere Else" in d for d in dropped), "a feed elsewhere is not news"
+
+
+def test_a_citys_own_system_is_not_intercity_because_the_region_is_small() -> None:
+    """Boston's region is 0.012 square degrees, and the MBTA's box is 163 times it."""
+    boston = (-71.15, 42.31, -71.02, 42.40)
+    rows = [
+        _row(
+            "437", "Massachusetts Bay Transportation Authority (MBTA)", (-71.8, 41.6, -70.6, 42.8)
+        ),
+        _row("11", "Amtrak", (-124, 25, -68, 49)),
+    ]
+    kept, dropped = derive.feeds_from_catalog(rows, boston)
+    assert [f.key for f in kept] == ["mbta"]
+    assert len(dropped) == 1 and "Amtrak" in dropped[0]
 
 
 def test_two_feeds_with_one_name_get_two_keys() -> None:
@@ -187,6 +212,20 @@ def test_names_yaml_reads_as_something_else_stay_names(tmp_path: Path) -> None:
         loaded = yaml.safe_load(text)
         assert loaded["name"] == name
         assert list(loaded["gtfs"]) == ["511", "off"]
+
+
+def test_a_two_line_note_stays_inside_its_comment(tmp_path: Path) -> None:
+    """An HTTP error's second line became a top-level key of a real spec (ADR 0088)."""
+    derived = _derived(tmp_path)
+    mirror = "https://files.example.org/9/latest.zip"
+    derived.feeds = [replace(derived.feeds[0], mirror_url=mirror)]
+    plain = yaml.safe_load(derive.render_spec(derived, polygon_file="p", on=date(2026, 12, 24)))
+    derived.notes.append(
+        "gtfs: x did not download (404\nFor more information check: https://e.org)"
+    )
+    text = derive.render_spec(derived, polygon_file="p", on=date(2026, 12, 24))
+    assert yaml.safe_load(text) == plain
+    assert plain["gtfs"]["kcata"]["mirror_url"].endswith("latest.zip")
 
 
 def test_a_rendered_spec_loads_as_a_region_spec(tmp_path: Path) -> None:
@@ -262,7 +301,7 @@ def test_region_init_writes_spec_polygon_router_entry_and_config(
     assert spec.huc4 == ["1030"] and list(spec.gtfs) == ["johnson-county-transit"]
     assert '"kcnew":\n  port: 8995\n  xmx: 2g' in Path("deploy/regions/routers.yaml").read_text()
     config = Path("deploy/graphhopper/config-kcnew-lts.yml").read_text()
-    assert "data/graphhopper/kcnew-lts-gh" in config
+    assert "data/graphhopper/kcnew-lts3d-gh" in config
 
     again = runner.invoke(app, ["region-init", str(polygon), "--name", "kcnew"])
     assert again.exit_code == 2 and "exists" in again.output

@@ -21,12 +21,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import geopandas as gpd
+import numpy as np
 
 from longrun.core.data.base import RasterWindow
+from longrun.core.data.loads import Load, Loads, of_files, stamp
+from longrun.core.data.street_names import OTHER_NAMES, folded
 from longrun.core.geo.segments import corridor_polygon
 from longrun.core.models.geometry import BBox, Corridor, Route
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Mapping, Sequence
+
     from geopandas import GeoDataFrame
 
     from longrun.core.models.context import Budget
@@ -39,7 +44,9 @@ WGS84 = "EPSG:4326"
 #: compact and it is exactly what the database returned. GeoJSON exists for the *synthetic*
 #: goldens, whose entire value is that a reviewer can read every tag in a diff and check the
 #: expectation by hand; a GeoPackage is a binary blob and `.gitattributes` treats it as one.
-LAYER_SUFFIXES = (".gpkg", ".geojson")
+#: A zipped GeoPackage is the same file at a fifth of the size: a wide tag table is mostly
+#: nulls, SQLite stores each one, and GDAL reads it through the archive (ADR 0091).
+LAYER_SUFFIXES = (".gpkg", ".gpkg.zip", ".geojson")
 
 
 class LayerNotFound(FileNotFoundError):
@@ -58,6 +65,11 @@ class FileLayerStore:
         self.root = Path(root)
         self._cache: dict[str, GeoDataFrame] = {}
         self._vintages: dict[str, str] = {}
+        self.loads = Loads(self._load_of)
+
+    def _load_of(self, layer: str) -> Load:
+        path = self._path(layer)
+        return {} if path is None else of_files([path])
 
     def _path(self, layer: str) -> Path | None:
         """The file backing a layer, or None when the fixture does not carry it."""
@@ -70,6 +82,7 @@ class FileLayerStore:
     def _load(self, layer: str) -> GeoDataFrame:
         if layer in self._cache:
             return self._cache[layer]
+        self.loads.reading(layer)
         path = self._path(layer)
         if path is None:
             wanted = ", ".join(f"{layer}{suffix}" for suffix in LAYER_SUFFIXES)
@@ -84,10 +97,43 @@ class FileLayerStore:
 
     def has_layer(self, layer: str) -> bool:
         """Whether this fixture carries a layer at all (scope 3.6)."""
-        return self._path(layer) is not None
+        if self._path(layer) is not None:
+            return True
+        self.loads.reading(layer)
+        return False
+
+    def is_loaded(self, layer: str) -> bool:
+        """A file with features in it, or an empty one cut from a source that was loaded."""
+        if self.vintage(layer) is not None:
+            return True
+        return self.has_layer(layer) and not self._load(layer).empty
 
     def ways_in_corridor(self, corridor: Corridor) -> GeoDataFrame:
         return self._clip("ways", corridor_polygon(corridor))
+
+    def ways_named(
+        self, corridor: Corridor, words: Sequence[Sequence[str]], *, others: bool = False
+    ) -> GeoDataFrame:
+        """The corridor's ways whose name or ref has one of each of `words` in it somewhere."""
+        ways = self.ways_in_corridor(corridor)
+        said = np.full(len(ways), "", dtype=object)
+        for column in ("name", "ref", *(OTHER_NAMES if others else ())):
+            if column in ways.columns:
+                said = said + " " + ways[column].fillna("").astype(str).to_numpy(dtype=object)
+        held = [
+            all(any(word in text for word in either) for either in words)
+            for text in map(folded, said)
+        ]
+        return ways[np.array(held, dtype=bool)]
+
+    def street_names(self, corridor: Corridor) -> list[str]:
+        ways = self.ways_in_corridor(corridor)
+        return sorted(set(ways["name"].dropna().astype(str))) if "name" in ways.columns else []
+
+    def ways_beside(self, lines: Any, reach_deg: float) -> GeoDataFrame:
+        frame = self._load("ways")
+        found = frame.sindex.query(lines, predicate="dwithin", distance=reach_deg)[1]
+        return frame.iloc[np.unique(found)]
 
     def points_in_corridor(
         self, corridor: Corridor, kinds: list[str], layer: str = "amenities"
@@ -113,7 +159,10 @@ class FileLayerStore:
         frame = self._load(layer)
         if frame.empty:
             return frame
-        candidates = frame.sindex.query(geometry, predicate="intersects")
+        # Sorted, because the tree answers in an order that depends on the polygon asked: two
+        # ways at the same distance from a point were matched differently by two windows that
+        # both held them.
+        candidates = np.sort(frame.sindex.query(geometry, predicate="intersects"))
         return frame.iloc[candidates]
 
     def vintage(self, layer: str) -> str | None:
@@ -135,17 +184,40 @@ class FileRasterStore:
     def __init__(
         self,
         root: Path | str,
-        remote: dict[str, str] | None = None,
+        remote: Mapping[str, str | Sequence[str]] | None = None,
         offline: bool = False,
         budget: Budget | None = None,
+        staged: Mapping[str, Sequence[Path]] | None = None,
     ) -> None:
         self.root = Path(root)
+        #: A region's own rasters (ADR 0089): read after `root` and before the network, and
+        #: never charged, because the budget meters what leaves the machine.
+        self.staged = {name: tuple(paths) for name, paths in (staged or {}).items()}
         self.remote = remote or {}
         self.offline = offline
         self.budget = budget
+        self.loads = Loads(self._load_of)
+
+    def _files(self, layer: str) -> list[Path]:
+        local = self.root / f"{layer}.tif"
+        return [local] if local.exists() else list(self.staged.get(layer, ()))
+
+    def _load_of(self, layer: str) -> Load:
+        """Its files; or the addresses it is read from, which offline it is not read from."""
+        if files := self._files(layer):
+            return of_files(files)
+        if self.offline or layer not in self.remote:
+            return {}
+        value = self.remote[layer]
+        return {url: stamp(url) for url in ([value] if isinstance(value, str) else value)}
 
     def _source(self, layer: str) -> str:
-        """A local file if there is one, else a remote COG - unless offline forbids it.
+        return self._sources(layer)[0]
+
+    def _sources(self, layer: str) -> list[str]:
+        """A local file if there is one, else a staged one, else remote COGs.
+
+        Offline forbids the last.
 
         A GDAL `/vsicurl/` read does not pass through `core.data.cache`: it does not spend
         the API budget, it is not recorded in a cassette, and `LONGRUN_OFFLINE` cannot see
@@ -153,18 +225,20 @@ class FileRasterStore:
         and closes the two holes it leaves - offline refuses a remote read outright, and a
         remote read that does happen is metered.
         """
-        local = self.root / f"{layer}.tif"
-        if local.exists():
-            return str(local)
+        self.loads.reading(layer)
+        if files := self._files(layer):
+            return [str(path) for path in files]
         if layer in self.remote:
             if self.offline:
                 raise LayerNotFound(
                     f"remote raster {layer!r} refused in offline mode: a /vsicurl/ read "
-                    "is not served from any cassette"
+                    "is kept nowhere"
                 )
+            value = self.remote[layer]
+            urls = [value] if isinstance(value, str) else list(value)
             if self.budget is not None:
-                self.budget.spend_raster_window()
-            return f"/vsicurl/{self.remote[layer]}"
+                self.budget.spend_raster_window(len(urls))
+            return [f"/vsicurl/{url}" for url in urls]
         raise LayerNotFound(f"no raster {layer!r} under {self.root} or in remote map")
 
     def has_layer(self, layer: str) -> bool:
@@ -174,9 +248,10 @@ class FileRasterStore:
         raster", "the read failed" and "no coverage at this bbox". Only the first is a
         statement about the *store*, and only this method makes it.
         """
-        if (self.root / f"{layer}.tif").exists():
+        if self._files(layer) or layer in self.remote:
             return True
-        return layer in self.remote
+        self.loads.reading(layer)
+        return False
 
     def read_window(self, layer: str, bbox: BBox) -> tuple[Any, Any] | None:
         """An (array, affine transform) window, or None where there is no coverage."""
@@ -195,34 +270,32 @@ class FileRasterStore:
         Mercator, so every source this store exists to read except the 10 m DEM would have
         been quietly empty.
         """
-        import rasterio
         from rasterio.errors import RasterioIOError
-        from rasterio.warp import transform_bounds
-        from rasterio.windows import from_bounds
 
         try:
-            with rasterio.open(self._source(layer)) as src:
-                bounds = (bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat)
-                if src.crs is not None and src.crs.to_string() != WGS84:
-                    bounds = transform_bounds(WGS84, src.crs, *bounds)
-                # Snapped to whole source pixels before reading. `src.read` rounds a
-                # fractional window anyway, but `window_transform` does not - it returns the
-                # fractional origin, so the transform then claims the returned pixels sit up
-                # to half a cell from where they are. Everything downstream inverts that
-                # transform to find a coordinate's cell, so the lie propagates into every
-                # elevation sample. Snapping makes the transform describe the array.
-                window = from_bounds(*bounds, transform=src.transform)
-                window = window.round_offsets(op="floor").round_lengths(op="ceil")
-                array = src.read(1, window=window, boundless=True, fill_value=src.nodata)
-                return RasterWindow(
-                    array=array,
-                    transform=src.window_transform(window),
-                    crs=src.crs,
-                    nodata=None if src.nodata is None else float(src.nodata),
-                    res_m=_resolution_m(src),
-                )
-        except (LayerNotFound, RasterioIOError):
+            sources = self._sources(layer)
+        except LayerNotFound:
             return None
+        windows: list[RasterWindow] = []
+        for source in sources:
+            try:
+                windows.append(_window(source, bbox, clip=len(sources) > 1))
+            except (RasterioIOError, _OutsideRaster):
+                continue
+        return _mosaic(windows)
+
+    def fingerprint(self, layer: str) -> list[list[Any]] | None:
+        """What a layer is read from - path, size, time - or None where it is not a file here.
+
+        For whatever is worked out from a raster and kept: the file is replaced when a region
+        is staged again, and a name alone would not say so.
+        """
+        self.loads.reading(layer)
+        try:
+            stats = [(path, path.stat()) for path in self._files(layer)]
+        except OSError:
+            return None
+        return [[str(p.resolve()), s.st_size, s.st_mtime_ns] for p, s in stats] or None
 
     def resolution_m(self, layer: str) -> float | None:
         """Ground resolution in **metres**, recorded in the manifest (1 m vs 10 m 3DEP)."""
@@ -233,6 +306,108 @@ class FileRasterStore:
                 return _resolution_m(src)
         except Exception:
             return None
+
+
+class _OutsideRaster(Exception):
+    """One of several files, and the box misses it."""
+
+
+def _window(source: str, bbox: BBox, *, clip: bool) -> RasterWindow:
+    """One file's window. `clip` refuses a box the file does not meet at all."""
+    import rasterio
+    from rasterio.warp import transform_bounds
+    from rasterio.windows import from_bounds
+
+    with rasterio.open(source) as src:
+        bounds = (bbox.min_lon, bbox.min_lat, bbox.max_lon, bbox.max_lat)
+        if src.crs is not None and src.crs.to_string() != WGS84:
+            bounds = transform_bounds(WGS84, src.crs, *bounds)
+        held = src.bounds
+        if clip and not (
+            bounds[0] < held.right
+            and bounds[2] > held.left
+            and bounds[1] < held.top
+            and bounds[3] > held.bottom
+        ):
+            raise _OutsideRaster(source)
+        # Snapped to whole source pixels before reading. `src.read` rounds a
+        # fractional window anyway, but `window_transform` does not - it returns the
+        # fractional origin, so the transform then claims the returned pixels sit up
+        # to half a cell from where they are. Everything downstream inverts that
+        # transform to find a coordinate's cell, so the lie propagates into every
+        # elevation sample. Snapping makes the transform describe the array.
+        window = from_bounds(*bounds, transform=src.transform)
+        window = window.round_offsets(op="floor").round_lengths(op="ceil")
+        # Asked past an edge, rasterio reads through a virtual raster, which gives the same
+        # values several times slower. Nearly every window is inside the file (ADR 0125).
+        inside = (
+            window.col_off >= 0
+            and window.row_off >= 0
+            and window.col_off + window.width <= src.width
+            and window.row_off + window.height <= src.height
+        )
+        array = (
+            src.read(1, window=window)
+            if inside
+            else src.read(1, window=window, boundless=True, fill_value=src.nodata)
+        )
+        return RasterWindow(
+            array=array,
+            transform=src.window_transform(window),
+            crs=src.crs,
+            nodata=None if src.nodata is None else float(src.nodata),
+            res_m=_resolution_m(src),
+        )
+
+
+def _mosaic(windows: list[RasterWindow]) -> RasterWindow | None:
+    """Several files' answers for one box as one window.
+
+    The file that covers most of the box is the grid, and the others fill what it lacks:
+    neighbouring 3DEP tiles share a grid and lidar zones do not, so both go through a warp.
+    """
+    import numpy as np
+
+    if len(windows) < 2:
+        return windows[0] if windows else None
+
+    def flown(window: RasterWindow) -> Any:
+        array = np.asarray(window.array, dtype=np.float32)
+        known = np.isfinite(array)
+        return known if window.nodata is None else known & (array != np.float32(window.nodata))
+
+    from rasterio.enums import Resampling
+    from rasterio.warp import reproject
+
+    ordered = sorted(windows, key=lambda w: float(flown(w).mean()), reverse=True)
+    base = ordered[0]
+    merged = np.where(flown(base), np.asarray(base.array, dtype=np.float32), np.float32(np.nan))
+    for other in ordered[1:]:
+        if np.isfinite(merged).all():
+            break
+        # `dst_nodata` NaN, so what the other file lacks too stays unknown.
+        warped = np.full(merged.shape, np.nan, dtype=np.float32)
+        reproject(
+            source=np.where(
+                flown(other), np.asarray(other.array, dtype=np.float32), np.float32(np.nan)
+            ),
+            destination=warped,
+            src_transform=other.transform,
+            src_crs=other.crs,
+            src_nodata=float("nan"),
+            dst_transform=base.transform,
+            dst_crs=base.crs,
+            dst_nodata=float("nan"),
+            resampling=Resampling.nearest,
+        )
+        merged = np.where(np.isfinite(merged), merged, warped)
+    return RasterWindow(
+        array=merged,
+        transform=base.transform,
+        crs=base.crs,
+        nodata=float("nan"),
+        res_m=base.res_m,
+    )
 
 
 def _resolution_m(src: Any) -> float | None:

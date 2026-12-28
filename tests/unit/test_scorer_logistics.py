@@ -23,9 +23,9 @@ import numpy as np
 import pytest
 from shapely.geometry import LineString, Point
 
-from longrun.core.data.cache import SqliteCache
+from longrun.core.data.cache import CacheMiss, SqliteCache
 from longrun.core.data.file_store import LayerNotFound
-from longrun.core.models.context import Budget, FrozenClock, ScorerContext
+from longrun.core.models.context import Budget, BudgetExceeded, FrozenClock, ScorerContext
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import Route, RoutePoint
 from longrun.core.models.profile import PreferenceProfile
@@ -59,8 +59,9 @@ def _etas(route: Route) -> list[datetime]:
 
 
 class _Layers:
-    def __init__(self, **frames: Any) -> None:
+    def __init__(self, *, vintage: str | None = None, **frames: Any) -> None:
         self._frames = frames
+        self._vintage = vintage
 
     def _get(self, layer: str) -> Any:
         if layer not in self._frames:
@@ -82,8 +83,11 @@ class _Layers:
     def has_layer(self, layer: str) -> bool:
         return layer in self._frames
 
+    def is_loaded(self, layer: str) -> bool:
+        return self._vintage is not None
+
     def vintage(self, layer: str) -> str | None:
-        return None
+        return self._vintage
 
 
 class _Rasters:
@@ -201,6 +205,24 @@ def test_meet_point_order_is_stable_across_runs() -> None:
     assert first == second
 
 
+def test_one_car_park_a_stretch_is_offered_and_the_gap_is_over_all_of_them() -> None:
+    """82 km past 5,996 car parks was a tour of 5,996 stops and a course as long."""
+    names = [None, "Oak Street Lot", "Library Garage"]
+    parking = _frame(
+        [{"kind": "parking", "name": name} for name in names],
+        [
+            Point(LON + 5 * STEP, LAT + 0.0001),
+            Point(LON + 5 * STEP, LAT + 0.0009),
+            Point(LON + 5 * STEP, LAT + 0.0005),
+        ],
+    )
+    result = _run_crew(_Layers(amenities=parking, ways=_road()))
+    # One a driver can look up, though an unnamed one is nearer; then the nearest of those.
+    assert [w.label for w in result.waypoints] == ["Library Garage"]
+    assert _summary(result)["meet_points"] == 1
+    assert _summary(result)["car_parks_in_reach"] == 3
+
+
 def test_drive_time_is_reported_as_unknown_on_every_run() -> None:
     """Scope 7.7 asks for drive time and repair mode has no router. A crew table with a
     made-up drive time is worse than one that says the drive was not computed."""
@@ -242,6 +264,7 @@ def _fake_horizons() -> Any:
     class _Horizons:
         horizons = np.zeros((21, 8))
         svf = np.ones(21)
+        uncast = np.zeros(21, dtype=bool)
         coverage = _Coverage()
 
     def build(route: Any, ctx: Any) -> Any:
@@ -291,6 +314,16 @@ def test_the_latest_time_a_runner_named_is_always_a_candidate() -> None:
     asked."""
     starts = sweep.candidate_starts(START, window=TimeWindow(earliest=time(7), latest=time(8, 10)))
     assert starts[-1].time() == time(8, 10)
+
+
+def test_a_window_past_midnight_is_swept_through_it_from_either_side() -> None:
+    """Swept again from the 00:30 it was settled on, it is the same night and not the next."""
+    night = TimeWindow(earliest=time(22), latest=time(2))
+    starts = sweep.candidate_starts(datetime(2026, 9, 12, 22), window=night)
+    assert starts[0] == datetime(2026, 9, 12, 22)
+    assert starts[-1] == datetime(2026, 9, 13, 2)
+    assert len(starts) == 9
+    assert sweep.candidate_starts(datetime(2026, 9, 13, 0, 30), window=night) == starts
 
 
 def test_a_supplied_window_replaces_the_default_span_rather_than_adding_to_it() -> None:
@@ -368,6 +401,7 @@ def test_the_sweep_builds_the_horizons_once(monkeypatch: pytest.MonkeyPatch) -> 
     class _Horizons:
         horizons = np.zeros((21, 8))
         svf = np.ones(21)
+        uncast = np.zeros(21, dtype=bool)
 
         class coverage:  # noqa: N801 - a stand-in for the real manifest
             @staticmethod
@@ -444,6 +478,7 @@ def _patch_horizons(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Horizons:
         horizons = np.zeros((21, 8))
         svf = np.ones(21)
+        uncast = np.zeros(21, dtype=bool)
         coverage = _Coverage()
 
     monkeypatch.setattr(sweep, "corridor_horizons", lambda route, ctx: _Horizons())
@@ -459,18 +494,21 @@ def _run_cell(layers: Any, points: int = 41) -> Any:
     return cells.cell_coverage(route, _segments(route), _ctx(layers), _etas(route))
 
 
-def test_cell_coverage_names_the_blocker_rather_than_the_absence() -> None:
-    """A source nobody can load and a source nobody has loaded read the same on a sheet
-    unless the reason says which.
-
-    The blocker is not a credential: the FCC publishes this openly and serves 403 to every
-    non-browser client, so it is a manual download nobody has made. Corrected 2026-09-22,
-    and this assertion is what had pinned the wrong claim in place."""
+def test_cell_coverage_names_both_sources_when_neither_answers() -> None:
+    """The download nobody has made and the map that did not answer are two things to fix,
+    and the first is a browser errand rather than a credential (ADR 0076)."""
     result = _run_cell(_Layers())
     entry = result.coverage[0]
     assert not entry.checked
-    assert "FCC" in (entry.reason or "")
-    assert "no region build has loaded one" in (entry.reason or "")
+    assert "browser download" in (entry.reason or "")
+    assert "not in the cassette" in (entry.reason or "")
+
+
+def test_a_table_another_region_loaded_is_not_a_dead_zone_here() -> None:
+    """The table exists in every region's database the moment one region loads a file. An
+    empty answer with nothing recorded as loaded here used to read as dark end to end."""
+    result = _run_cell(_Layers(cell_coverage=_frame([], [])), points=121)
+    assert not result.flags and not result.coverage[0].checked
 
 
 def test_a_route_inside_coverage_reports_no_gap() -> None:
@@ -505,11 +543,11 @@ def test_a_long_dark_stretch_is_flagged_and_a_short_one_is_not() -> None:
     from longrun.core.scorers import cell_coverage as cells
 
     nothing = _frame([], [])
-    short = _run_cell(_Layers(cell_coverage=nothing), points=21)
+    short = _run_cell(_Layers(cell_coverage=nothing, vintage="fcc-bdc-2025-06-30"), points=21)
     assert _summary(short)["dark_fraction"] == 1.0
     assert not short.flags, "880 m is under the gap threshold"
 
-    long_route = _run_cell(_Layers(cell_coverage=nothing), points=121)
+    long_route = _run_cell(_Layers(cell_coverage=nothing, vintage="fcc-bdc-2025-06-30"), points=121)
     assert long_route.flags
     assert {f.reason_code for f in long_route.flags} == {"no_signal_gap"}
     assert _summary(long_route)["longest_gap_m"] >= cells.GAP_FLAG_M
@@ -528,3 +566,173 @@ def test_a_gap_is_measured_across_segment_boundaries() -> None:
     gaps = [f for f in result.flags if f.reason_code == "no_signal_gap"]
     assert len(gaps) == 1, [f.detail for f in gaps]
     assert _summary(result)["longest_gap_m"] > cells.GAP_FLAG_M
+
+
+# --- drive times between meet points (scope 7.7) ----------------------------
+
+
+class _Drives:
+    """A router that knows the car profile, and one car park it cannot reach."""
+
+    def __init__(self, unreachable: float | None = None, error: Exception | None = None) -> None:
+        self.unreachable, self.error, self.asked = unreachable, error, []
+
+    def drive_legs(self, waypoints: list[Any]) -> list[Any]:
+        from longrun.core.routing.base import NoRouteError
+        from longrun.core.routing.graphhopper import DriveLeg
+
+        self.asked.append(len(waypoints))
+        if self.error is not None:
+            raise self.error
+        if any(self.unreachable == p.lon for p in waypoints):
+            raise NoRouteError(waypoints[0], waypoints[-1], detail="no connection")
+        return [DriveLeg(seconds=240.0, metres=1800.0)] * (len(waypoints) - 1)
+
+
+def _three_car_parks() -> tuple[_Layers, list[float]]:
+    route = _route()
+    points = [route.points[i] for i in (0, len(route.points) // 2, -1)]
+    parks = [{"kind": "parking", "tags": {"amenity": "parking"}} for _ in points]
+    frame = _frame(parks, [Point(p.lon, p.lat) for p in points])
+    return _Layers(amenities=frame), [p.lon for p in points]
+
+
+def _crew_with(router: Any) -> Any:
+    layers, _ = _three_car_parks()
+    route, ctx = _route(), _ctx(layers)
+    ctx.router = router
+    return crew.crew_points(route, _segments(route), ctx, _etas(route))
+
+
+def _meets(result: Any) -> list[dict[str, Any]]:
+    return [m.values for m in result.measurements if m.segment_id.startswith(crew.MEET_PREFIX)]
+
+
+def _drive_coverage(result: Any) -> Any:
+    return next(c for c in result.coverage if c.kind == "crew_drive_time")
+
+
+def test_a_router_gives_the_drive_from_the_meet_point_before() -> None:
+    router = _Drives()
+    result = _crew_with(router)
+    first, second, third = _meets(result)
+    assert "drive_min" not in first, "nothing to drive from"
+    assert (
+        (second["drive_min"], second["drive_m"])
+        == (4.0, 1800.0)
+        == (
+            third["drive_min"],
+            third["drive_m"],
+        )
+    )
+    assert router.asked == [3], "one request for the whole tour"
+    assert "4 min drive from the last meet point" in result.waypoints[1].detail
+    assert _drive_coverage(result).checked
+
+
+def test_one_unreachable_car_park_costs_its_own_drives_and_no_others() -> None:
+    _, lons = _three_car_parks()
+    result = _crew_with(_Drives(unreachable=lons[2]))
+    _, second, third = _meets(result)
+    assert second["drive_min"] == 4.0 and "drive_min" not in third
+    entry = _drive_coverage(result)
+    assert not entry.checked and "1 of 2 gaps" in entry.reason
+
+
+def test_a_router_that_is_down_and_no_router_are_different_reasons() -> None:
+    from longrun.core.routing.base import RouterUnavailable
+
+    down = _drive_coverage(_crew_with(_Drives(error=RouterUnavailable("no GraphHopper here"))))
+    assert not down.checked and "no GraphHopper here" in down.reason
+    none = _drive_coverage(_crew_with(None))
+    assert not none.checked and "no router in repair mode" in none.reason
+
+
+# --- the drives of a table that has no room for every point (ADR 0134) --------
+
+
+def _many_car_parks(router: Any) -> tuple[Any, Any, Any]:
+    """An 18 km run with a car park every kilometre, as a scoring pass leaves it."""
+    from longrun.core.geo.gpx import normalize
+
+    raw = [(LAT, LON + i * 0.00114, None) for i in range(181)]
+    route = Route(id="long", points=normalize(raw))
+    at = [Point(LON + i * 0.00114, LAT) for i in range(3, 180, 10)]
+    parks = [{"kind": "parking", "tags": {"amenity": "parking"}} for _ in at]
+    ctx = _ctx(_Layers(amenities=_frame(parks, at)))
+    ctx.router = router
+    return crew.crew_points(route, _segments(route), ctx, _etas(route)), route, ctx
+
+
+def _table(result: Any, route: Any) -> str:
+    from longrun.core.export.sheet_md import _logistics_section
+    from longrun.core.models.plan import Plan
+
+    plan = Plan.model_construct(results=[result], route=route, request=None, segments=[])
+    return "\n".join(_logistics_section(plan))
+
+
+def test_a_thinned_table_has_the_drive_between_the_points_it_shows() -> None:
+    router = _Drives()
+    result, route, ctx = _many_car_parks(router)
+    assert len(_meets(result)) > crew.MEET_ROWS
+    assert "Drive" not in _table(result, route), "past the points between is another drive"
+
+    plans = CoverageManifest(entries=list(result.coverage))
+    [again] = crew.with_shown_drives([result], route.length_m, ctx, plans)
+    assert _drive_coverage(again).checked and plans.entries == result.coverage
+    shown = crew.shown_of(again, route.length_m)
+    assert router.asked == [len(_meets(result)), len(shown)], "one more request, for those shown"
+    assert "| Drive |" in _table(again, route)
+    assert _table(again, route).count("4 min") == len(shown) - 1
+    assert "Drive is from the row above" in _table(again, route)
+
+
+@pytest.mark.parametrize(
+    ("error", "why"),
+    [
+        (CacheMiss("graphhopper.route", "k", "2026-03-15"), "this plan is offline"),
+        (BudgetExceeded("external API budget exhausted (200 calls)"), "exhausted (200 calls)"),
+    ],
+)
+def test_a_thinned_table_with_no_answer_says_why(error: Exception, why: str) -> None:
+    """The column was gone without a word, and coverage said that the drives were read: an 80 km
+    plan of Boston had spent its calls (ADR 0154)."""
+    result, route, ctx = _many_car_parks(_Drives())
+    ctx.router = _Drives(error=error)
+    plans = CoverageManifest(entries=list(result.coverage))
+    [again] = crew.with_shown_drives([result], route.length_m, ctx, plans)
+    assert again.measurements == result.measurements
+    [entry] = [each for each in plans.entries if each.kind == "crew_drive_time"]
+    assert entry == _drive_coverage(again) and not entry.checked and why in entry.reason
+    table = _table(again, route)
+    assert "| Drive |" not in table and f"No drive times: {entry.reason}." in table
+    assert len(ctx.router.asked) <= crew.MEET_ROWS
+
+
+def test_a_table_says_why_a_drive_is_missing_and_not_where_none_is() -> None:
+    from longrun.core.routing.base import RouterUnavailable
+
+    _, lons = _three_car_parks()
+    assert "No drive time" not in _table(_crew_with(_Drives()), _route())
+    some = _table(_crew_with(_Drives(unreachable=lons[2])), _route())
+    assert (
+        "| Drive |" in some
+        and "No drive time where there is a dash below the first row: a drive was found" in some
+    )
+    down = _table(_crew_with(_Drives(error=RouterUnavailable("no GraphHopper here"))), _route())
+    assert "No drive times: " in down and "no GraphHopper here" in down
+    assert "No drive times: no router" in _table(_crew_with(None), _route())
+    # A plan stored before the reason was kept says that the drives were read.
+    old, route, _ = _many_car_parks(_Drives())
+    assert "No drive times: this plan did not record why." in _table(old, route)
+
+
+def test_a_short_table_asks_for_nothing_more() -> None:
+    router = _Drives()
+    result = _crew_with(router)
+    ctx = _ctx(_three_car_parks()[0])
+    ctx.router = router
+    plans = CoverageManifest(entries=list(result.coverage))
+    assert crew.with_shown_drives([result], _route().length_m, ctx, plans) == [result]
+    assert router.asked == [3]

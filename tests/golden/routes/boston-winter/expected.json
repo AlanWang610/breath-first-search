@@ -9,7 +9,7 @@
       "checked": true,
       "jurisdiction": null,
       "kind": "osm_tags",
-      "reason": "80 of 102 points matched by the router",
+      "reason": "102 of 102 points matched by the router",
       "source": "way_matching",
       "tier": null,
       "vintage": null
@@ -22,6 +22,15 @@
       "source": "ways",
       "tier": null,
       "vintage": "2026-09-13"
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "osm_gate_tags",
+      "reason": "no nodes layer: whether a gate on this line is shut is not established",
+      "source": "nodes",
+      "tier": null,
+      "vintage": null
     },
     {
       "checked": true,
@@ -67,6 +76,150 @@
       "source": "ways",
       "tier": null,
       "vintage": "2026-09-13"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "elevation",
+      "reason": null,
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-13"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "lit_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-13"
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "lit_tags",
+      "reason": "0.3 km run in darkness on ways with no lit tag: unknown, not unlit",
+      "source": "ways",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "solar_geometry",
+      "reason": "UTC offset -5 h, stated",
+      "source": "pvlib",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "osm_hazard_tags",
+      "reason": null,
+      "source": "ways",
+      "tier": null,
+      "vintage": "2026-09-13"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "bridge_wind",
+      "reason": "wind at the ETA read on 1 bridge(s) of 100 m or more",
+      "source": "forecast",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "rail_crossings",
+      "reason": "no railways layer: at-grade rail crossings not established",
+      "source": "railways",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "water_crossings",
+      "reason": "no flowlines layer: water crossings not established",
+      "source": "flowlines",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "cattle_grids",
+      "reason": "no nodes layer: cattle grids not established",
+      "source": "nodes",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "seasonal_snow",
+      "reason": null,
+      "source": "dem",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "warnings",
+      "reason": "not in the cassette",
+      "source": "nws_alerts",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "closures",
+      "reason": "no boundaries layer: not in this fixture",
+      "source": "closures",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "closures",
+      "reason": "no parks layer: not in this fixture",
+      "source": "closures",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "trail_status",
+      "reason": "no parks layer: not in this fixture",
+      "source": "trail_status",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "access_hours",
+      "reason": "no parks layer: not in this fixture",
+      "source": "access_hours",
+      "tier": null,
+      "vintage": null
     },
     {
       "checked": false,
@@ -134,36 +287,36 @@
     {
       "checked": true,
       "jurisdiction": null,
-      "kind": "lit_tags",
-      "reason": null,
-      "source": "ways",
+      "kind": "air_quality",
+      "reason": "2 of 2 sites, modelled (CAMS) rather than measured",
+      "source": "open_meteo",
       "tier": null,
-      "vintage": "2026-09-13"
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "aqi_forecast",
+      "reason": "forecast for Boston Metro, MA: AQI 55, Moderate; data from Massachusetts Dept. of Environmental Protection",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "pm2_5_observed",
+      "reason": "nearest monitor, up to 2.0 ug/m3 at 2026-01-16 03:00 UTC; preliminary, not a forecast",
+      "source": "airnow",
+      "tier": null,
+      "vintage": null
     },
     {
       "checked": false,
       "jurisdiction": null,
-      "kind": "lit_tags",
-      "reason": "0.8 km run in darkness on ways with no lit tag: unknown, not unlit",
-      "source": "ways",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "solar_geometry",
-      "reason": "UTC offset -5 h, stated",
-      "source": "pvlib",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "air_quality",
-      "reason": "2 of 2 sites, modelled (CAMS) rather than measured; AirNow needs a key this install does not have",
-      "source": "open_meteo",
+      "kind": "pm2_5_observed",
+      "reason": "LONGRUN_PURPLEAIR_API_KEY is not set (https://develop.purpleair.com); set it as .env.example says",
+      "source": "purpleair",
       "tier": null,
       "vintage": null
     },
@@ -177,121 +330,31 @@
       "vintage": null
     },
     {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "osm_hazard_tags",
-      "reason": null,
-      "source": "ways",
-      "tier": null,
-      "vintage": "2026-09-13"
-    },
-    {
       "checked": false,
-      "jurisdiction": null,
-      "kind": "rail_crossings",
-      "reason": "no railways layer: at-grade rail crossings not established",
-      "source": "railways",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "water_crossings",
-      "reason": "no flowlines layer: water crossings not established",
-      "source": "flowlines",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "cattle_grids",
-      "reason": "no nodes layer: cattle grids not established",
-      "source": "nodes",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
-      "jurisdiction": null,
-      "kind": "seasonal_snow",
-      "reason": null,
-      "source": "dem",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "warnings",
-      "reason": "LONGRUN_NWS_USER_AGENT is not set; NWS requires a contact string",
-      "source": "nws_alerts",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "closures",
-      "reason": "no boundaries layer: not in this fixture",
-      "source": "closures",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "closures",
-      "reason": "no parks layer: not in this fixture",
-      "source": "closures",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "trail_status",
-      "reason": "no parks layer: not in this fixture",
-      "source": "trail_status",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "access_hours",
-      "reason": "no parks layer: not in this fixture",
-      "source": "access_hours",
-      "tier": null,
-      "vintage": null
-    },
-    {
-      "checked": true,
       "jurisdiction": null,
       "kind": "transit_service",
-      "reason": null,
+      "reason": "stops found, and service at the finish not established: gtfs-mbta's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
       "source": "transit_stops",
       "tier": null,
-      "vintage": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D"
+      "vintage": null
     },
     {
       "checked": false,
       "jurisdiction": null,
       "kind": "transit_departures",
-      "reason": "1 of 1 stop(s): gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
+      "reason": "1 of 1 stop(s): gtfs-mbta's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
       "source": "transit_timetable",
       "tier": null,
       "vintage": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D"
     },
     {
-      "checked": true,
+      "checked": false,
       "jurisdiction": null,
       "kind": "bailout_transit",
-      "reason": null,
+      "reason": "25 segment(s) had a nearer stop whose service at the ETA is not established: gtfs-mbta's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
       "source": "transit_stops",
       "tier": null,
-      "vintage": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D"
+      "vintage": null
     },
     {
       "checked": true,
@@ -301,15 +364,6 @@
       "source": "ways",
       "tier": null,
       "vintage": "2026-09-13"
-    },
-    {
-      "checked": false,
-      "jurisdiction": null,
-      "kind": "bailout_departures",
-      "reason": "9 of 9 stop(s): gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it",
-      "source": "transit_timetable",
-      "tier": null,
-      "vintage": "gtfs-mbta@Fall 2026, 2026-09-11T20:42:05+00:00, version D"
     },
     {
       "checked": false,
@@ -366,6 +420,15 @@
       "vintage": null
     },
     {
+      "checked": false,
+      "jurisdiction": null,
+      "kind": "start_time_transit",
+      "reason": "gtfs-mbta's calendar runs 2026-09-04 to 2026-12-12, and 2026-01-15 is outside it: the finish is not compared across start times",
+      "source": "transit_stops",
+      "tier": null,
+      "vintage": null
+    },
+    {
       "checked": true,
       "jurisdiction": null,
       "kind": "solar_geometry",
@@ -375,11 +438,20 @@
       "vintage": null
     },
     {
-      "checked": false,
+      "checked": true,
       "jurisdiction": null,
       "kind": "cell_coverage",
-      "reason": "no cell coverage layer: the FCC mobile coverage download is a manual step and no region build has loaded one",
-      "source": "cell_coverage",
+      "reason": null,
+      "source": "fcc_lte",
+      "tier": null,
+      "vintage": "fcc-lte-voice-2021-05-15"
+    },
+    {
+      "checked": true,
+      "jurisdiction": null,
+      "kind": "self_report",
+      "reason": "coverage is filed by carriers, not measured; a gap is evidence and coverage is a claim. This is the FCC's LTE voice map of 15 May 2021, so a gap may have closed since, and it stops at the shore, so a long bridge reads as one; the current data is a browser download (deploy/README.md)",
+      "source": "fcc_lte",
       "tier": null,
       "vintage": null
     }
@@ -395,14 +467,15 @@
     "locked": [],
     "pacing_caveats": [
       "Pacing uses a population grade-adjusted curve (Minetti) with a default fatigue drift; no run history was supplied.",
-      "No recorded effort to compare against 2 km; projected times are a guess."
+      "No recorded effort to compare against 2 km; projected times are a guess.",
+      "ETAs include no time standing: no signals or gates are mapped here."
     ],
     "pacing_provenance": "population",
     "rounds": null,
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "413d3ed67007dcb2e743a84b82a8ae6d75d0b1e268fef53ce0d20f7540ab98ee",
+  "measurements_sha256": "9d8389733ef8162c207bf45d2a448a440c5f08345eb3e22b5df24024ae888977",
   "pacing": {
     "duration_s": 888.6,
     "finish": "2026-01-15T17:14:48"
@@ -412,7 +485,7 @@
       "kind": "hard",
       "reason_code": "lts_4",
       "scorer": "segment_hostility",
-      "segment_id": "s00022",
+      "segment_id": "s00024",
       "severity": 1.0,
       "tier": "safety"
     },
@@ -420,7 +493,7 @@
       "kind": "soft",
       "reason_code": "unlit_in_darkness",
       "scorer": "lighting",
-      "segment_id": "s00020",
+      "segment_id": "s00022",
       "severity": 1.0,
       "tier": "comfort"
     },
@@ -428,7 +501,7 @@
       "kind": "soft",
       "reason_code": "unlit_in_darkness",
       "scorer": "lighting",
-      "segment_id": "s00021",
+      "segment_id": "s00023",
       "severity": 1.0,
       "tier": "comfort"
     }
@@ -436,8 +509,8 @@
   "route": {
     "length_m": 2457.0,
     "point_count": 102,
-    "segment_count": 26,
-    "segments_matched_to_a_way": 23
+    "segment_count": 25,
+    "segments_matched_to_a_way": 25
   },
   "scorers": {
     "access_hours": {
@@ -446,7 +519,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 27,
+      "measured_segments": 26,
       "summary": {
         "access_violations": 0,
         "agencies_answered": 0,
@@ -460,52 +533,39 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 1.0,
-      "measured_segments": 27,
+      "mean_confidence": 0.808,
+      "measured_segments": 26,
       "summary": {
+        "max_observed_pm2_5_ug_m3": 2.0,
         "max_us_aqi": 55.0,
         "mean_us_aqi": 55.0,
+        "observed_at_utc": "2026-01-16T03:00:00",
+        "reporting_area": "Boston Metro, MA",
         "sites": 2,
         "sites_answered": 2,
-        "source": "open-meteo (CAMS model)"
+        "source": "AirNow forecast",
+        "worst_forecast_category": "Moderate"
       },
       "waypoints": {},
       "worst": []
     },
     "bailouts": {
-      "departures": {
-        "boards": 9,
-        "next_in_min": [
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null
-        ],
-        "read": 0,
-        "reasons": {
-          "date_outside_calendar": 9
-        }
-      },
       "flags": {
         "hard": 0,
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 27,
+      "measured_segments": 26,
       "summary": {
         "reach_m": 2000.0,
         "roads_checked": true,
         "segments_out_of_reach": 0,
+        "segments_pickup_doubtful": 0,
         "transit_checked": true,
-        "worst_exit_m": 34.3
+        "worst_exit_m": 176.0
       },
       "waypoints": {
-        "bailout": 9
+        "bailout": 4
       },
       "worst": []
     },
@@ -514,9 +574,15 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": null,
-      "measured_segments": 0,
-      "summary": null,
+      "mean_confidence": 0.5,
+      "measured_segments": 26,
+      "summary": {
+        "carriers": "AT&T, T-Mobile, Verizon",
+        "dark_fraction": 0.0,
+        "gap_threshold_m": 3000.0,
+        "longest_gap_by_carrier": "AT&T 0.0 km; T-Mobile 0.0 km; UScellular 2.5 km; Verizon 0.0 km",
+        "longest_gap_m": 0.0
+      },
       "waypoints": {},
       "worst": []
     },
@@ -526,7 +592,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 27,
+      "measured_segments": 26,
       "summary": {
         "closures": 0,
         "jurisdictions_answered": 0,
@@ -552,8 +618,8 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.926,
-      "measured_segments": 27,
+      "mean_confidence": 0.923,
+      "measured_segments": 26,
       "summary": {
         "crossings": 3,
         "crossings_per_km": 1.221,
@@ -564,16 +630,34 @@
       "waypoints": {},
       "worst": []
     },
+    "grade": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 26,
+      "summary": {
+        "hills": 0.0,
+        "hilly_m": 142.209,
+        "max_climb_pct": 10.0,
+        "max_descent_pct": 10.0,
+        "sustained_climbs": 0,
+        "sustained_descents": 0
+      },
+      "waypoints": {},
+      "worst": []
+    },
     "hazards": {
       "flags": {
         "hard": 0,
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 27,
+      "measured_segments": 26,
       "summary": {
         "hazards": 0,
-        "sources_checked": 2,
+        "sources_checked": 3,
         "sources_missing": 4
       },
       "waypoints": {},
@@ -584,13 +668,13 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 1.0,
-      "measured_segments": 27,
+      "mean_confidence": 0.615,
+      "measured_segments": 26,
       "summary": {
-        "formula": "ACSM/BoM approximation: temperature and humidity only",
+        "formula": "Liljegren et al. 2008, from sun, wind, temperature and humidity",
         "hard_floor_c": 30.0,
-        "max_wbgt_c": 9.471,
-        "mean_wbgt_c": 9.283,
+        "max_wbgt_c": 3.336,
+        "mean_wbgt_c": 3.08,
         "segments_above_soft": 0,
         "soft_threshold_c": 26.0
       },
@@ -602,13 +686,13 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.922,
-      "measured_segments": 27,
+      "mean_confidence": 1.0,
+      "measured_segments": 26,
       "summary": {
         "length_m": 2457.049,
         "prohibited_m": 0.0,
         "prohibited_segments": 0,
-        "unknown_m": 562.807
+        "unknown_m": 0.0
       },
       "waypoints": {},
       "worst": []
@@ -618,15 +702,15 @@
         "hard": 0,
         "soft": 2
       },
-      "mean_confidence": 0.867,
-      "measured_segments": 27,
+      "mean_confidence": 0.908,
+      "measured_segments": 26,
       "summary": {
-        "dark_m": 1067.009,
+        "dark_m": 1063.024,
         "finishes_in_daylight": false,
         "starts_in_daylight": true,
         "twilight_threshold_deg": -6.0,
-        "unknown_lit_dark_m": 821.523,
-        "unlit_dark_m": 125.63,
+        "unknown_lit_dark_m": 321.876,
+        "unlit_dark_m": 281.991,
         "utc_offset_guessed": false,
         "utc_offset_hours": -5.0,
         "utc_offset_source": "stated"
@@ -636,14 +720,14 @@
         {
           "kind": "soft",
           "reason_code": "unlit_in_darkness",
-          "segment_id": "s00020",
+          "segment_id": "s00022",
           "severity": 1.0,
           "tier": "comfort"
         },
         {
           "kind": "soft",
           "reason_code": "unlit_in_darkness",
-          "segment_id": "s00021",
+          "segment_id": "s00023",
           "severity": 1.0,
           "tier": "comfort"
         }
@@ -655,10 +739,10 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 27,
+      "measured_segments": 26,
       "summary": {
         "max_temp_c": 6.0,
-        "min_temp_c": 5.434,
+        "min_temp_c": 5.409,
         "providers": "open-meteo:2",
         "sites": 2,
         "sites_answered": 2,
@@ -680,18 +764,32 @@
       "waypoints": {},
       "worst": []
     },
+    "scenery": {
+      "flags": {
+        "hard": 0,
+        "soft": 0
+      },
+      "mean_confidence": 1.0,
+      "measured_segments": 26,
+      "summary": {
+        "off_street_fraction": 0.944,
+        "scenery_vs_directness": 0.0
+      },
+      "waypoints": {},
+      "worst": []
+    },
     "segment_hostility": {
       "flags": {
         "hard": 1,
         "soft": 0
       },
-      "mean_confidence": 0.922,
-      "measured_segments": 27,
+      "mean_confidence": 1.0,
+      "measured_segments": 26,
       "summary": {
-        "fraction_lts3_plus": 0.023,
+        "fraction_lts3_plus": 0.002,
         "length_m": 2457.049,
         "lts4_count": 1,
-        "scored_m": 1894.241,
+        "scored_m": 2457.049,
         "traffic_tolerance": 2
       },
       "waypoints": {},
@@ -699,7 +797,7 @@
         {
           "kind": "hard",
           "reason_code": "lts_4",
-          "segment_id": "s00022",
+          "segment_id": "s00024",
           "severity": 1.0,
           "tier": "safety"
         }
@@ -725,7 +823,7 @@
       "measured_segments": 14,
       "summary": {
         "candidates": 13,
-        "coolest_start": "18:00",
+        "coolest_start": "20:00",
         "requested_start": "17:00",
         "shadiest_start": "17:00",
         "step_minutes": 30.0,
@@ -750,10 +848,11 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.486,
-      "measured_segments": 27,
+      "mean_confidence": 0.5,
+      "measured_segments": 26,
       "summary": {
-        "mean_sky_view_factor": 0.999,
+        "energy_j_m2": 0.0,
+        "mean_sky_view_factor": 0.998,
         "peak_irradiance_w_m2": 0.0,
         "raycast_rung": "full",
         "shaded_fraction": 1.0,
@@ -770,14 +869,15 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 0.914,
-      "measured_segments": 27,
+      "mean_confidence": 1.0,
+      "measured_segments": 26,
       "summary": {
-        "paved_fraction": 0.771,
-        "paved_m": 1894.241,
+        "paved_fraction": 1.0,
+        "paved_m": 2457.049,
         "surface_preference": "mixed",
-        "unknown_fraction": 0.229,
-        "unknown_m": 562.807,
+        "surface_weight": 0.1,
+        "unknown_fraction": 0.0,
+        "unknown_m": 0.0,
         "unpaved_fraction": 0.0,
         "unpaved_m": 0.0
       },
@@ -790,7 +890,7 @@
         "soft": 0
       },
       "mean_confidence": 1.0,
-      "measured_segments": 27,
+      "measured_segments": 26,
       "summary": {
         "agencies_answered": 0,
         "agencies_crossed": 0,
@@ -814,13 +914,13 @@
         "hard": 0,
         "soft": 0
       },
-      "mean_confidence": 1.0,
+      "mean_confidence": 0.5,
       "measured_segments": 1,
       "summary": {
-        "finish_served": true,
+        "finish_served": null,
         "finish_stop": "River St opp Blackstone St (64,70)",
         "finish_stop_m": 309.1,
-        "start_served": true,
+        "start_served": null,
         "start_stop": "Mt Auburn St opp Sparks St (71,73)",
         "start_stop_m": 169.6,
         "stops_in_corridor": 291
@@ -889,16 +989,22 @@
       "number": 10,
       "offenders": 0,
       "status": "skipped"
+    },
+    {
+      "name": "no_weather_warning",
+      "number": 12,
+      "offenders": 0,
+      "status": "skipped"
     }
   ],
   "waypoints": {
     "by_kind": {
-      "bailout": 9
+      "bailout": 4
     },
     "by_scorer": {
-      "bailouts": 9
+      "bailouts": 4
     },
-    "max_offset_m": 417.2,
-    "total": 9
+    "max_offset_m": 176.0,
+    "total": 4
   }
 }

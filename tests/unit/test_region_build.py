@@ -19,11 +19,14 @@ written over a half-loaded database would be the one artefact of the build that 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from longrun.core.models.jurisdiction import Jurisdiction
+from longrun.regions import build
 from longrun.regions.build import (
     STEPS,
     BuildContext,
@@ -113,6 +116,24 @@ def test_a_gtfs_feed_may_declare_where_it_came_from_and_on_what_terms(tmp_path: 
     )
 
 
+def test_every_feed_of_every_region_says_what_its_terms_are() -> None:
+    """Scope 14, "Record per feed" (ADR 0135). An agency that publishes none is a thing to say, with
+    the day and the places it was looked for, and is not a grant to pass its file on."""
+    unlicensed = 0
+    for path in sorted((Path(__file__).parents[2] / "deploy" / "regions").glob("*.yaml")):
+        if path.name == "routers.yaml":
+            continue
+        for feed, source in RegionSpec.load(path).gtfs.items():
+            assert source.licence, f"{path.name}: {feed} has no terms recorded"
+            if "looked for on" in source.licence:
+                unlicensed += 1
+                assert re.search(r"looked for on \d{4}-\d\d-\d\d at \S+\.\w+", source.licence), feed
+                assert source.redistribution is None, feed
+            else:
+                assert source.licence_url, f"{path.name}: {feed} names terms and not where they are"
+    assert unlicensed
+
+
 def test_a_spec_with_nothing_but_a_polygon_is_valid(tmp_path: Path) -> None:
     """Most fields are optional because most regions are built in stages."""
     spec = RegionSpec.load(_spec_dir(tmp_path))
@@ -150,12 +171,16 @@ def test_the_missing_coverage_layer_reports_an_errand_and_not_an_account() -> No
     FCC page needs no credential, its CDN 403s every non-browser request, and that is the
     whole of the blocker. Pinned as a test for the reason it was wrong in the first place:
     a sentence living as a literal inside a list is a sentence nothing checks.
+
+    Since ADR 0076 the errand is no longer the difference between coverage and none: a plan
+    reads the FCC's 2021 map without it, and the line has to say that too.
     """
     from longrun.regions.build import FCC_ERRAND_REASON
 
     assert "account" not in FCC_ERRAND_REASON
-    assert "403" in FCC_ERRAND_REASON and "manual" in FCC_ERRAND_REASON
-    assert "load_fcc_bdc" in FCC_ERRAND_REASON, "the reason should name what to feed"
+    assert "browser download" in FCC_ERRAND_REASON and "deploy/README.md" in FCC_ERRAND_REASON
+    assert "`cell_coverage`" in FCC_ERRAND_REASON, "the reason should name what to feed"
+    assert "May 2021" in FCC_ERRAND_REASON
 
 
 # --- the manifest -----------------------------------------------------------
@@ -215,6 +240,8 @@ def steps(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
         return run
 
     monkeypatch.setattr(mod, "STEP_FUNCTIONS", {name: recorder(name) for name in STEPS})
+    # These build nothing, so what a step made is always as new as what it read.
+    monkeypatch.setattr(mod, "behind", lambda ctx, step, record: None)
     return ran
 
 
@@ -307,6 +334,7 @@ def test_an_extract_that_arrives_after_a_build_re_runs_what_reads_it(
     functions = {name: recorder(name) for name in STEPS}
     functions["osm_graph"] = mod.step_osm_graph  # the real one, which reads the extract
     monkeypatch.setattr(mod, "STEP_FUNCTIONS", functions)
+    monkeypatch.setattr(mod, "behind", lambda ctx, step, record: None)
 
     path = tmp_path / "build.json"
     manifest = BuildManifest(region="testregion")
@@ -346,3 +374,151 @@ def test_the_manifest_is_written_after_every_step(
     # Each step sees exactly its predecessors already on disk, so a build interrupted
     # after step n resumes at step n+1 rather than at the beginning.
     assert seen == list(range(len(STEPS)))
+
+
+# --- refresh (ADR 0088) ------------------------------------------------------
+
+
+def test_a_refresh_re_runs_what_reads_the_source_and_nothing_else(
+    tmp_path: Path, steps: dict
+) -> None:
+    _run(tmp_path)
+    steps["order"].clear()
+    _run(tmp_path, refresh=["gtfs"])
+    assert steps["order"] == ["layers", "coverage_report"]
+    steps["order"].clear()
+    _run(tmp_path, refresh=["osm"])
+    assert steps["order"] == [
+        "osm_graph",
+        "layers",
+        "speed_surveys",
+        "hpms",
+        "way_lts",
+        "graph",
+        "coverage_report",
+    ]
+
+
+def test_new_terrain_is_new_slopes_in_the_graph(tmp_path: Path, steps: dict) -> None:
+    """Review #17, item 5: the graph kept the slopes of the ground before."""
+    _run(tmp_path)
+    steps["order"].clear()
+    _run(tmp_path, refresh=["terrain"])
+    assert steps["order"] == ["terrain", "graph", "coverage_report"]
+
+
+@pytest.mark.parametrize("death", [RuntimeError("the disk filled"), KeyboardInterrupt()])
+def test_a_refresh_that_dies_is_taken_up_by_the_next_build(
+    tmp_path: Path, steps: dict, monkeypatch: pytest.MonkeyPatch, death: BaseException
+) -> None:
+    """Review #17, item 4. New streets were loaded, the levels failed, and the next build ran the
+    levels alone and called itself complete with a graph of the old streets."""
+    from longrun.regions import build as mod
+
+    _run(tmp_path)
+    working = dict(mod.STEP_FUNCTIONS)
+
+    def dies(ctx: BuildContext) -> StepRecord:
+        raise death
+
+    monkeypatch.setitem(mod.STEP_FUNCTIONS, "way_lts", dies)
+    if isinstance(death, KeyboardInterrupt):
+        with pytest.raises(KeyboardInterrupt):
+            _run(tmp_path, refresh=["osm"])
+    else:
+        assert not _run(tmp_path, refresh=["osm"]).complete
+    saved = BuildManifest.load_or_new(tmp_path / "build.json", "testregion", tmp_path)
+    assert not saved.steps["graph"].complete, "the record of the old graph is not left standing"
+
+    monkeypatch.setattr(mod, "STEP_FUNCTIONS", working)
+    steps["order"].clear()
+    assert _run(tmp_path).complete
+    assert steps["order"] == ["way_lts", "graph", "coverage_report"]
+
+
+def test_a_step_runs_again_when_what_it_was_built_from_has_moved(
+    tmp_path: Path, steps: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever the manifest says: it may be true of a build before the one that died."""
+    from longrun.regions import build as mod
+
+    _run(tmp_path)
+    steps["order"].clear()
+    stale = {"graph": "the graph is of last week's levels"}
+    monkeypatch.setattr(mod, "behind", lambda ctx, step, record: stale.get(step))
+    said: list[str] = []
+    spec = RegionSpec.load(_spec_dir(tmp_path))
+    build_region(spec, None, tmp_path / "build.json", log=said.append)
+    assert steps["order"] == ["graph", "coverage_report"]
+    assert "graph: the graph is of last week's levels" in said
+
+
+def test_half_a_step_is_rolled_back_and_not_committed(
+    tmp_path: Path, steps: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from longrun.regions import build as mod
+
+    class Connection:
+        undone = 0
+
+        def rollback(self) -> None:
+            self.undone += 1
+
+    def dies(ctx: BuildContext) -> StepRecord:
+        raise RuntimeError("half way")
+
+    monkeypatch.setitem(mod.STEP_FUNCTIONS, "osm_graph", dies)
+    connection = Connection()
+    spec = RegionSpec.load(_spec_dir(tmp_path))
+    build_region(spec, connection, tmp_path / "build.json", log=lambda _: None)
+    assert connection.undone == 1
+
+
+def test_the_graph_can_be_left_out(tmp_path: Path, steps: dict) -> None:
+    manifest = _run(tmp_path, skip=("graph",))
+    assert "graph" not in steps["order"]
+    assert not manifest.complete, "a region with no graph has not finished building"
+
+
+def test_a_refresh_loads_only_its_own_sources_over_a_finished_layers_step(tmp_path: Path) -> None:
+    def ctx(layers: str | None, refresh: set[str]) -> BuildContext:
+        manifest = BuildManifest(region="r")
+        if layers:
+            manifest.record("layers", StepRecord(status=layers))
+        return BuildContext(
+            spec=RegionSpec.load(_spec_dir(tmp_path)),
+            connection=None,
+            manifest=manifest,
+            manifest_path=tmp_path / "b.json",
+            refresh=frozenset(refresh),
+        )
+
+    assert ctx("done", set()).wants("nhd")
+    assert ctx("done", {"gtfs"}).wants("gtfs") and not ctx("done", {"gtfs"}).wants("nhd")
+    # Half a layers step is not a base to renew one source over.
+    assert ctx("failed", {"gtfs"}).wants("nhd") and ctx(None, {"gtfs"}).wants("nhd")
+
+
+def test_the_coverage_report_names_who_has_no_closure_adapter() -> None:
+    """Scope 13 step 4 asks which are missing; a count named nobody."""
+    nowhere = Jurisdiction(id="tiger:place:0000000", name="Nowhere", level="place", source="tiger")
+    assert build.uncovered_lines([nowhere]) == ["no closure adapter for 1 place: Nowhere"]
+    assert build.uncovered_lines([]) == []
+
+
+def test_the_coverage_report_says_the_terrain_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LONGRUN_TERRAIN_DIR", str(tmp_path))
+    assert "not staged" in build.terrain_lines("ozarks")[0]
+    (tmp_path / "ozarks").mkdir()
+    entry = {"files": ["f.tif"], "tiles": ["a", "b"], "resolution_m": 2.0, "vintage": "2021"}
+    layers = {
+        "lidar": {**entry, "source_resolution_m": 1.0},
+        "canopy": {**entry, "files": [], "tiles": []},
+    }
+    (tmp_path / "ozarks" / "index.json").write_text(json.dumps({"layers": layers}))
+    assert build.terrain_lines("ozarks") == [
+        "canopy: none published over this region",
+        "lidar: 2 source tile(s) of 1 m read at 2 m, vintage 2021",
+    ]

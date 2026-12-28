@@ -16,7 +16,9 @@ from longrun.adapters.portals.catalog import (
     CatalogEntry,
     load,
     read,
+    season_on,
     to_features,
+    until_date,
 )
 from longrun.adapters.registry import expand
 
@@ -37,6 +39,12 @@ def _row(**overrides: Any) -> dict[str, Any]:
         "end": {"kind": "field", "field": "end_date", "format": "date"},
         "detail": {"kind": "template", "template": "{street} from {cross_a} to {cross_b}"},
         "ref": {"kind": "field", "field": "permit"},
+        "covers": {
+            "roads": "local",
+            "said": "Street closures the city has permitted",
+            "at": "https://data.example.gov/x",
+            "read_on": "2026-10-28",
+        },
         "licence": {"id": None, "read_on": "2026-10-28", "from": "https://data.example.gov/x"},
         "survey": {
             "read_on": "2026-10-28",
@@ -46,6 +54,8 @@ def _row(**overrides: Any) -> dict[str, Any]:
         },
     }
     row.update(overrides)
+    if row["kind"] != "closures":
+        row.pop("covers", None)
     return row
 
 
@@ -297,3 +307,176 @@ def test_a_survey_in_mph_becomes_kph_and_a_point_survey_is_dropped() -> None:
 def test_a_record_without_geometry_is_dropped_and_counted() -> None:
     mapped = to_features(_entry(), [{"start_date": "2026-10-27T00:00:00"}, {"the_geom": None}])
     assert (mapped.features, mapped.dropped, mapped.first_problem) == ([], 2, "no geometry")
+
+
+# --- park and forest agencies (ADR 0077) ------------------------------------
+
+
+def _packaged(name: str) -> CatalogEntry:
+    return next(e for e in read(CATALOG).adopted if e.name == name)
+
+
+def test_every_trail_status_row_claims_an_agency_and_never_stands_for_all_of_it() -> None:
+    """`jurisdictions_for` asks trail status of managed land only, so a row keyed on a
+    census boundary would never be reached; and none of these publishers is the whole of
+    the PAD-US manager it is filed under."""
+    rows = [e for e in read(CATALOG).adopted if e.kind == "trail_status"]
+    assert len(rows) >= 10
+    for row in rows:
+        assert row.jurisdiction.startswith("padus:") and not row.complete, row.name
+
+
+@pytest.mark.parametrize("extent", [[-116, 41, -124, 49], [-124, 49, -116, 41], [-200, 0, 0, 1]])
+def test_an_extent_that_is_not_a_box_is_refused(extent: list[float]) -> None:
+    with pytest.raises(ValueError, match="extent"):
+        _entry(extent=extent)
+
+
+def test_a_forest_order_becomes_a_dated_closure() -> None:
+    """Shape as read from the layer on 2026-12-24, with invented values: an ArcGIS payload
+    is never committed (ADR 0061)."""
+    entry = _packaged("portal.arcgis.usfs-r6-fire-closure-routes")
+    record = {
+        "ClosureOrderName": "Example Fire Closure",
+        "ClosureOrderNumber": "06-00-00-26-01",
+        "ClosureStatus": "Active",
+        "ClosureStartDate": 1793257200000,
+        "ClosureEndDate": 1798704000000,
+        "ForestUnit": "Example National Forest",
+        "RouteName": "RIDGE TRAIL",
+        "RouteNum": "501",
+        "GlobalID": "g-1",
+        "geometry": {"type": "LineString", "coordinates": [[-122.0, 45.2], [-121.9, 45.2]]},
+    }
+    mapped = to_features(entry, [record])
+    (feature,) = mapped.features
+    assert (feature.kind, feature.category, feature.tier) == ("trail_status", "closure", 3)
+    assert feature.jurisdiction == "padus:USFS"
+    assert feature.start == datetime(2026, 10, 29, 7) and feature.end is not None
+    assert feature.detail == (
+        "Example Fire Closure: RIDGE TRAIL 501 closed by order 06-00-00-26-01, "
+        "Example National Forest"
+    )
+
+
+@pytest.mark.parametrize(
+    ("words", "day", "season"),
+    [
+        ("December 1 - April 15", date(2026, 12, 24), (date(2026, 12, 1), date(2027, 4, 15))),
+        ("December 1 - April 15", date(2027, 1, 4), (date(2026, 12, 1), date(2027, 4, 15))),
+        ("December 1 - April 15", date(2027, 6, 1), (date(2027, 12, 1), date(2028, 4, 15))),
+        ("December 1 -  July 31", date(2027, 7, 31), (date(2026, 12, 1), date(2027, 7, 31))),
+        ("March 15 - May 15", date(2026, 12, 24), (date(2027, 3, 15), date(2027, 5, 15))),
+        ("Other", date(2026, 12, 24), None),
+        ("Smarch 1 - May 40", date(2026, 12, 24), None),
+        (None, date(2026, 12, 24), None),
+    ],
+)
+def test_a_yearly_season_is_the_one_the_day_is_in_or_the_next(
+    words: str | None, day: date, season: tuple[date, date] | None
+) -> None:
+    assert season_on(words, day) == season
+
+
+def test_a_blm_seasonal_closure_is_dated_and_one_in_other_words_is_kept() -> None:
+    entry = _packaged("portal.arcgis.blm-co-seasonal-closures")
+    record = {
+        "MGMT_AREA": "Example Ridge",
+        "AREA_DESIG": "Closed to all uses",
+        "SEAS_REST_DATE": "December 1 - April 15",
+        "geometry": {"type": "Point", "coordinates": [-107.9, 37.3]},
+    }
+    other = {**record, "SEAS_REST_DATE": "Other", "COMMENTS": "Feb. 15 to July 15"}
+    dated, undated = to_features(entry, [record, other], date(2026, 12, 24)).features
+    assert dated.active_at(datetime(2026, 12, 24)) and not dated.active_at(datetime(2027, 6, 1))
+    assert undated.start is None and "Feb. 15 to July 15" in (undated.detail or "")
+
+
+@pytest.mark.parametrize(
+    ("words", "last"),
+    [
+        (
+            "July 29, 2025, at 12:01 am CT, will remain in effect until July 29, 2026, or until "
+            "rescinded.",
+            date(2026, 7, 29),
+        ),
+        ("until Aug. 1, 2026. Extended until August 1, 2027", date(2027, 8, 1)),
+        ("June 26, 2024 - Effective until terminated", None),
+        ("May 23, 2022", None),
+        ("until Smarch 1, 2026", None),
+        (None, None),
+    ],
+)
+def test_an_order_says_in_words_when_it_runs_out(words: str | None, last: date | None) -> None:
+    assert until_date(words) == last
+
+
+def test_a_superior_order_that_has_run_out_no_longer_warns() -> None:
+    entry = _packaged("portal.arcgis.usfs-superior-closure-routes")
+    record = {
+        "NAME": "HUSH LAKE RD, FR 790",
+        "COMMENTS": "July 29, 2025, will remain in effect until July 29, 2026, or until rescinded.",
+        "geometry": {"type": "Point", "coordinates": [-90.6, 47.8]},
+    }
+    standing = {**record, "COMMENTS": "June 26, 2024 - Effective until terminated"}
+    over, open_ended = to_features(entry, [record, standing], date(2026, 12, 26)).features
+    assert over.active_at(datetime(2026, 7, 29, 12))
+    assert not over.active_at(datetime(2026, 12, 26))
+    assert open_ended.active_at(datetime(2026, 12, 26))
+
+
+def test_only_yearly_rules_may_be_dated_by_the_day_a_person_read_them() -> None:
+    with pytest.raises(ValueError, match="yearly seasons"):
+        _entry(dated_by="survey")
+
+
+def test_no_corridor_meets_more_forest_layers_than_a_plan_may_fetch() -> None:
+    """A dozen rows claim `padus:USFS`; `reaches` leaves each corridor the few about it."""
+    from shapely.geometry import box
+
+    rows = [a for a in load() if getattr(a, "jurisdictions", ()) == ("padus:USFS",)]
+    seattle, missouri = box(-121.8, 47.4, -121.7, 47.5), box(-91.2, 37.0, -91.1, 37.1)
+    assert len(rows) >= 12
+    assert 0 < len([a for a in rows if a.reaches(seattle)]) <= 4
+    assert not [a for a in rows if a.reaches(missouri)]
+
+
+#: Invented orders in the words Region 4's layer uses: name, type, description, rescinded.
+R4_ORDERS = [
+    ("Example Fire Area Closure", "Fire Closure", "Going into or being upon the area", None, True),
+    ("Example Creek Trail", "Trail Closure", "Being in or upon the trail", None, True),
+    ("Old Slide Closure", "Area Closure", "Being in or upon the area", 1700000000000, False),
+    ("Weed-Free Hay", "Area Closure", "Possessing hay that is not certified", None, False),
+    ("Campfire Closure", "Fire Closure", "Building a campfire", None, False),
+    ("Example Road Closure", "Road Closure", "Possess or use a vehicle on a road", None, False),
+    ("Example Fire Restrictions", "Fire Restriction", "Being in or upon", None, False),
+]
+
+
+def test_region_fours_filter_keeps_the_orders_that_shut_a_place_to_a_runner() -> None:
+    """The filter runs on the publisher's server, so SQLite stands in for it here."""
+    import sqlite3
+
+    entry = _packaged("portal.arcgis.usfs-r4-forest-orders")
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE o (ordername, ordertype, description, rescinddate)")
+    db.executemany("INSERT INTO o VALUES (?, ?, ?, ?)", [order[:4] for order in R4_ORDERS])
+    kept = {name for (name,) in db.execute(f"SELECT ordername FROM o WHERE {entry.where}")}
+    assert kept == {order[0] for order in R4_ORDERS if order[4]}
+
+
+def test_a_region_four_order_is_a_dated_area_named_by_its_order() -> None:
+    entry = _packaged("portal.arcgis.usfs-r4-forest-orders")
+    ring = [[-111.5, 40.5], [-111.4, 40.5], [-111.4, 40.6], [-111.5, 40.5]]
+    record = {
+        "ordername": "Example Fire Area Closure",
+        "ordertype": "Fire Closure",
+        "ordernum": "04-19-26-001",
+        "forestname": "Example National Forest",
+        "startdate": 1796083200000,  # 2026-12-01
+        "enddate": 1798675200000,  # 2026-12-31
+        "geometry": {"type": "Polygon", "coordinates": [ring]},
+    }
+    (feature,) = to_features(entry, [record], date(2026, 12, 24)).features
+    assert "order 04-19-26-001" in (feature.detail or "")
+    assert feature.active_at(datetime(2026, 12, 24)) and not feature.active_at(datetime(2027, 2, 1))

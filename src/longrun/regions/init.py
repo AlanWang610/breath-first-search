@@ -21,10 +21,10 @@ source that can answer it:
 * **the port and heap** - the next free pair in `routers.yaml`, and a heap sized by the
   clipped extract.
 
-What none of them can answer is said rather than guessed: FCC mobile coverage still arrives
-by hand (its CDN refuses non-browser requests), and a GTFS feed's licence is recorded as the
-catalog states it with **no `redistribution` line**, because ADR 0066 makes that a grant a
-person makes by name.
+What none of them can answer is said rather than guessed: the FCC's current coverage files
+arrive by hand (a plan reads its 2021 map without them, ADR 0076), and a GTFS feed's licence is
+recorded as the catalog states it with **no `redistribution` line**, because ADR 0066 makes
+that a grant a person makes by name.
 """
 
 from __future__ import annotations
@@ -45,13 +45,20 @@ MDB_CATALOG = "https://files.mobilitydatabase.org/feeds_v2.csv"
 #: A feed whose stated box is this many times the region's box is treated as intercity.
 NATIONAL_RATIO = 25.0
 
+#: And it must also be this big, in square degrees. The ratio alone calls every city's own
+#: system intercity when the region is a small part of the city: over Boston's first 0.012 square
+#: degrees it left out the MBTA, whose box is 1.9. The smallest true intercity box in the
+#: catalog's Oregon rows is 2.4 and a state's is ten, so a few bus lines get in and no city's
+#: transit is left out.
+INTERCITY_AREA = 4.0
+
 #: The most extracts a region is read from. Three meets a corner where three states touch;
 #: past that the one enclosing sub-region is the saner download.
 MOST_PARTS = 3
 
 #: Heap by the clipped extract's size in MB. Not by area, which was tried and does not
-#: predict it: the Ozarks' box is 0.14 square degrees and serves on 1g, Boston's is 0.012 and
-#: needs 2g, because what costs memory is ways, and Boston has 45 times the Ozarks' ways in a
+#: predict it: the Ozarks' box is 0.14 square degrees and serves on 1g, Boston's first was 0.012 and
+#: needed 2g, because what costs memory is ways, and it had 45 times the Ozarks' ways in a
 #: twelfth of the area. The Bay Area's 233 MB extract is the one known large point (6g).
 _HEAPS = ((10.0, "1g"), (100.0, "2g"), (200.0, "4g"))
 _LARGEST_HEAP = "6g"
@@ -91,6 +98,8 @@ class Feed:
     url: str
     mdb_id: str
     licence_url: str | None = None
+    #: The catalog's own copy of the zip, for when the agency's address is dead.
+    mirror_url: str | None = None
 
 
 @dataclass
@@ -105,6 +114,26 @@ class Derived:
     port: int
     xmx: str
     notes: list[str] = field(default_factory=list)
+
+
+def outside_us(shape: Any, index: Mapping[str, Any]) -> bool:
+    """Whether less than half of a polygon is in the states Geofabrik publishes.
+
+    The terrain, basins, traffic counts, parks and boundaries are all federal, so a region
+    anywhere else would be derived without a word and then fail at the terrain step.
+    """
+    from shapely import unary_union
+    from shapely.geometry import shape as to_shape
+
+    states = [
+        boundary
+        for feature in index.get("features", [])
+        if "us" in str((feature.get("properties") or {}).get("id")).split("/")[:-1]
+        and feature.get("geometry")
+        and (boundary := to_shape(feature["geometry"])).intersects(shape)
+    ]
+    inside = unary_union(states).intersection(shape).area if states else 0.0
+    return bool(inside < shape.area / 2)
 
 
 def choose_extracts(
@@ -217,8 +246,9 @@ def feeds_from_catalog(
         if status != "active":
             dropped.append(f"{provider} (mdb-{row.get('id')}): status {status}")
             continue
-        spans = (fmaxx - fminx) * (fmaxy - fminy) / region_area
-        if spans > ratio:
+        area = (fmaxx - fminx) * (fmaxy - fminy)
+        spans = area / region_area
+        if spans > ratio and area > INTERCITY_AREA:
             dropped.append(
                 f"{provider} (mdb-{row.get('id')}): its box is {spans:,.0f}x the region's - "
                 "an intercity operator, not loaded"
@@ -235,6 +265,7 @@ def feeds_from_catalog(
                 url=str(row["urls.direct_download"]),
                 mdb_id=str(row.get("id")),
                 licence_url=(row.get("urls.license") or "").strip() or None,
+                mirror_url=(row.get("urls.latest") or "").strip() or None,
             )
         )
     return kept, dropped
@@ -297,6 +328,8 @@ def render_spec(derived: Derived, *, polygon_file: str, on: date) -> str:
             *(f"#   {extract.url}" for extract in derived.extracts),
             f"#   bbox {minx},{miny},{maxx},{maxy}",
             f"osm_extract: ../../data/osm/{derived.name}.osm.pbf",
+            "osm_sources:",
+            *(f"  - {extract.url}" for extract in derived.extracts),
         ]
     else:
         lines += [
@@ -322,17 +355,19 @@ def render_spec(derived: Derived, *, polygon_file: str, on: date) -> str:
                 f"    path: ../../data/gtfs/{derived.name}/{feed.key}.zip",
                 f"    url: {feed.url}",
             ]
+            if feed.mirror_url:
+                lines += [f"    mirror_url: {feed.mirror_url}"]
             if feed.licence_url:
                 lines += [f"    licence_url: {feed.licence_url}"]
     else:
         lines += ["gtfs: {}"]
     if derived.notes:
         lines += ["", "# Left out, and why:"]
-        lines += [f"#   - {note}" for note in derived.notes]
+        lines += [f"#   - {' '.join(note.split())}" for note in derived.notes]
     lines += [
         "",
-        "# FCC mobile coverage cannot be fetched (deploy/README.md); `cell_coverage` stays empty",
-        "# until a person downloads it.",
+        "# Cell coverage is the FCC's 2021 LTE map unless `cell_coverage` names a newer file",
+        "# (deploy/README.md, ADR 0076).",
         "",
     ]
     return "\n".join(lines)

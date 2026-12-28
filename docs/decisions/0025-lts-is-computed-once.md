@@ -126,3 +126,9 @@ By [ADR 0053](0053-a-speed-survey-merges-at-region-build-through-one-column.md) 
 forward hazard above is closed for a conflated volume and for a surveyed speed alike. Both
 ride the plan-time `ways` layer as columns (`aadt_conflated`, `survey_speed_85_kph`) under the
 names the build's `way_lts` pass reads, and `lts_for_way` is the one reader on both sides.
+
+By [ADR 0088](0088-a-region-builds-refreshes-and-loads-without-touching-another.md)
+(2026-12-24): `way_lts` records the tags a level was scored from (`tags_md5`) and rescores a way
+whose tags changed, where it used to skip any way already scored at the current rules version.
+HPMS's posted limit joins the inputs both sides read, under `hpms_speed_limit_kph`, where OSM has
+no `maxspeed`. `LTS_VERSION` is unchanged: the same inputs give the same level.

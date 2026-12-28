@@ -31,6 +31,20 @@ adopted:
     detail: {kind: template, template: "{purpose}: {onstreetname} from {fromstreetname} to {tostreetname}"}
     ref: {kind: field, field: uniqueid}
     label: {kind: field, field: onstreetname}
+    covers:
+      roads: local
+      said: >-
+        a street is subject to a full closure, restricting through traffic, for the
+        purpose of conducting construction related activity on a City street
+      at: "https://data.cityofnewyork.us/api/views/i6b5-j7bu.json"
+      read_on: 2026-12-25
+      places:
+        - tiger:place:3651000
+        - tiger:county:36005
+        - tiger:county:36047
+        - tiger:county:36061
+        - tiger:county:36081
+        - tiger:county:36085
     licence: {id: null, read_on: 2026-10-28, from: "https://data.cityofnewyork.us/api/views/i6b5-j7bu.json"}
     survey: {read_on: 2026-10-28, rows: 4466, updated: 2026-10-26, max_staleness_days: 14}
     note: >-
@@ -55,6 +69,20 @@ adopted:
     end: {kind: field, field: work_end_date, format: date}
     detail: {kind: template, template: "{purpose}: {onstreetname} at {fromstreetname}"}
     ref: {kind: field, field: uniqueid}
+    covers:
+      roads: local
+      said: >-
+        a street is subject to a full closure, restricting through traffic, for the
+        purpose of conducting construction related activity on a City street
+      at: "https://data.cityofnewyork.us/api/views/478a-yykk.json"
+      read_on: 2026-12-25
+      places:
+        - tiger:place:3651000
+        - tiger:county:36005
+        - tiger:county:36047
+        - tiger:county:36061
+        - tiger:county:36081
+        - tiger:county:36085
     licence: {id: null, read_on: 2026-10-28, from: "https://data.cityofnewyork.us/api/views/478a-yykk.json"}
     survey: {read_on: 2026-10-28, rows: 1721, updated: 2026-10-26, max_staleness_days: 14}
 
@@ -85,6 +113,14 @@ adopted:
     ref: {kind: field, field: applicationnumber}
     label: {kind: field, field: streetname}
     where: "streetclosure in ('Full','Partial','Sidewalk','Intermitte') AND applicationstatus = 'Open' AND currentmilestone in ('Inspection','Permit Active')"
+    points_only: true
+    covers:
+      roads: local
+      said: >-
+        permits under its jurisdiction, which typically are permits to block or
+        otherwise affect public streets in some way
+      at: "https://data.cityofchicago.org/api/views/pubx-yq2d.json"
+      read_on: 2026-12-25
     licence: {id: SEE_TERMS_OF_USE, read_on: 2026-10-28, from: "https://data.cityofchicago.org/api/views/pubx-yq2d.json"}
     survey: {read_on: 2026-10-28, rows: 2173, updated: 2026-10-26, max_staleness_days: 14}
     note: >-
@@ -110,6 +146,13 @@ adopted:
     detail: {kind: template, template: "{rowimprovementrepair} ({rowreasonforjob}): {workdescription}"}
     ref: {kind: field, field: externalfilenum}
     where: "statusdescription = 'Issued'"
+    covers:
+      roads: local
+      said: >-
+        A permit is required to perform any construction work within the public
+        right-of-way
+      at: "https://www.dallasopendata.com/api/views/xd3q-ipis.json"
+      read_on: 2026-12-25
     licence: {id: null, read_on: 2026-10-28, from: "https://www.dallasopendata.com/api/views/xd3q-ipis.json"}
     survey: {read_on: 2026-10-28, rows: 2406, updated: 2026-10-20, max_staleness_days: 14}
     note: >-
@@ -134,6 +177,14 @@ adopted:
     detail: {kind: template, template: "{permit_type}: {project_name}"}
     ref: {kind: field, field: permit_number}
     label: {kind: field, field: street_on}
+    covers:
+      roads: local
+      said: >-
+        Short Term Street Closures from issued Street Use permits
+      at: "https://data.seattle.gov/api/views/ium9-iqtc.json"
+      read_on: 2026-12-25
+      without: >-
+        its publisher leaves out parades, festivals and construction
     licence: {id: PUBLIC_DOMAIN, read_on: 2026-10-28, from: "https://data.seattle.gov/api/views/ium9-iqtc.json"}
     survey: {read_on: 2026-10-28, rows: 104, updated: 2026-10-27, max_staleness_days: 14}
     note: >-
@@ -163,6 +214,17 @@ adopted:
     ref: {kind: field, field: case_num}
     label: {kind: field, field: street}
     where: "status = 'Permitted' AND veh_imp <> 'all-lanes-open' AND type <> 'Roadway Shared Spaces'"
+    covers:
+      roads: local
+      said: >-
+        This dataset only includes street closures permitted by the San Francisco
+        Municipal Transportation Agency
+      at: "https://data.sf.gov/api/views/8x25-yybr.json"
+      read_on: 2026-12-25
+      places: [tiger:place:0667000, tiger:county:06075]
+      without: >-
+        its publisher leaves out those managed by other city departments, such as Public
+        Works or the Police
     licence: {id: PDDL, read_on: 2026-10-28, from: "https://data.sf.gov/api/views/8x25-yybr.json"}
     survey: {read_on: 2026-10-28, rows: 3992, updated: 2026-10-27, max_staleness_days: 14}
     note: >-
@@ -232,12 +294,19 @@ adopted:
     label: {kind: field, field: OnStreet}
     where: "RestrictionType <> 'Meter'"
     window_filter: false
-    freshness_field: StartDate
+    drops_ended: EndDate
+    covers:
+      roads: local
+      said: >-
+        City of Phoenix traffic restrictions at intersections and along streets
+      at: "https://maps.phoenix.gov/pub/rest/services/Public/TrafficRestrictions/MapServer?f=json"
+      read_on: 2026-12-25
     licence: {id: null, read_on: 2026-10-28, from: "https://maps.phoenix.gov/pub/rest/services/Public/TrafficRestrictions/MapServer/1?f=json"}
     survey: {read_on: 2026-10-28, rows: 1529, updated: 2026-10-27, max_staleness_days: 14}
     note: >-
       1,529 restrictions: 981 street, 349 sidewalk, 199 parking meter (filtered out). Full
-      closures are road-closure and partial ones some-lanes-closed.
+      closures are road-closure and partial ones some-lanes-closed. A restriction leaves the layer
+      the day after it ends (read 2026-12-26: 998 rows, the oldest end 2026-12-27).
 
   # Nashville's Road Closures solution layer: 4,043 lines with a lane impact and a window.
   - name: portal.arcgis.nashville-road-closures
@@ -259,6 +328,14 @@ adopted:
     detail: {kind: template, template: "{reason}: {street} ({direction}) {description}"}
     ref: {kind: field, field: closureid}
     label: {kind: field, field: street}
+    covers:
+      roads: local
+      said: >-
+        current, planned, and past road blocks, closures, and detour routes, from the
+        Nashville Department of Transportation and Multimodal Infrastructure
+      at: "https://www.arcgis.com/sharing/rest/content/items/76d8c6969d18471d8ba64e8c452008a9?f=json"
+      read_on: 2026-12-25
+      places: [tiger:place:4752006, tiger:county:47037]
     licence: {id: null, read_on: 2026-10-28, from: "https://services2.arcgis.com/HdTo6HJqh92wn4D8/arcgis/rest/services/RoadClosures_public_b6790041823f4ecf96e7a54e50276f00/FeatureServer/1?f=json"}
     survey: {read_on: 2026-10-28, rows: 4043, updated: 2026-10-28, max_staleness_days: 14}
 
@@ -278,6 +355,12 @@ adopted:
     detail: {kind: template, template: "{reason}: {street} ({direction}) {description}"}
     ref: {kind: field, field: closureid}
     label: {kind: field, field: street}
+    covers:
+      roads: local
+      said: >-
+        A feature layer used to store active road blocks, closures, and detour routes
+      at: "https://www.arcgis.com/sharing/rest/content/items/b4b45ec437824d47acf330cf0a5c522a?f=json"
+      read_on: 2026-12-25
     licence: {id: null, read_on: 2026-10-28, from: "https://services.arcgis.com/v400IkDOw1ad7Yad/arcgis/rest/services/RoadClosures_Active/FeatureServer/1?f=json"}
     survey: {read_on: 2026-10-28, rows: 12, updated: 2026-10-27, max_staleness_days: 14}
 
@@ -296,6 +379,13 @@ adopted:
     end: {kind: field, field: endtime, format: epoch_ms}
     detail: {kind: template, template: "{street} from {from_street} to {to_street}: {description}"}
     label: {kind: field, field: street}
+    covers:
+      roads: local
+      said: >-
+        current, planned, and past road blocks, closures, and detour routes
+      at: "https://www.arcgis.com/sharing/rest/content/items/6932d0c6b8164b268e3a5e0f86383689?f=json"
+      read_on: 2026-12-25
+      places: [tiger:place:5182000, tiger:county:51810]
     licence: {id: null, read_on: 2026-10-28, from: "https://services1.arcgis.com/iM09lHgNpufqQHem/arcgis/rest/services/RoadClosures_public_5f93f2a6d9584e55b5d9bbbc303e968b/FeatureServer/1?f=json"}
     survey: {read_on: 2026-10-28, rows: 444, updated: 2026-10-16, max_staleness_days: 14}
 
@@ -315,6 +405,13 @@ adopted:
     detail: {kind: template, template: "{BLOCKNM} {LOCDESC} ({BLOCKTYPE}) {COMMENT}"}
     ref: {kind: field, field: PERMITID}
     where: "ACTIVE = 'Yes'"
+    covers:
+      roads: local
+      said: >-
+        Temporary road closures, detours and road blocks are required for both planned
+        and unplanned activities
+      at: "https://services2.arcgis.com/zLeajbicrDRLQcny/arcgis/rest/services/Road_Detours_and_Closures/FeatureServer?f=json"
+      read_on: 2026-12-25
     licence: {id: null, read_on: 2026-10-28, from: "https://services2.arcgis.com/zLeajbicrDRLQcny/arcgis/rest/services/Road_Detours_and_Closures/FeatureServer/2?f=json"}
     survey: {read_on: 2026-10-28, rows: 537, updated: 2026-10-15, max_staleness_days: 30}
     note: >-
@@ -348,8 +445,637 @@ adopted:
     end: {kind: field, field: TO_DATE, format: epoch_ms_date}
     detail: {kind: template, template: "{WORK_TYPE} at {STREET_ADDRESS} ({APPLICANT_NAME})"}
     ref: {kind: field, field: PERMIT_NO}
+    points_only: true
+    covers:
+      roads: local
+      said: >-
+        Approved and currently issued right-of-way construction permits. Limited to
+        projects that will affect roadway traffic
+      at: "https://www.arcgis.com/sharing/rest/content/items/c3d7b38b0ed54ea7b68b89361adc49eb?f=json"
+      read_on: 2026-12-25
+      places: [tiger:place:2148006, tiger:county:21111]
     licence: {id: null, read_on: 2026-10-28, from: "https://services1.arcgis.com/79kfd2K6fskCAkyg/arcgis/rest/services/Louisville_KY_ROW_Construction_Permits_new/FeatureServer/0?f=json"}
     survey: {read_on: 2026-10-28, rows: 286, updated: 2026-10-25, max_staleness_days: 14}
+
+  # Oklahoma DOT's state highway closures; its WZDx feed is keyed. A handful of points, edited as roads close and reopen, with no dates: a
+  # record is in force while its status says so, and a reopened road stays with status OPEN.
+  # The sibling line layer (`Road_ClosuresLine`) still holds the storm of November 2015.
+  # Read live only: nothing says under what terms an answer could be kept (ADR 0145).
+  - name: portal.arcgis.oklahoma-highway-closures
+    jurisdiction: tiger:state:40
+    kind: closures
+    platform: arcgis
+    domain: services.arcgis.com
+    dataset: /268FQVIBhnf3Eunr/ArcGIS/rest/services/RoadClosureViewLayer/FeatureServer/0
+    source: portal_okdot
+    zone: America/Chicago
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: road-closure}
+    detail: {kind: template, template: "{ROADWAY}, {COUNTY} County: {DESC_}"}
+    ref: {kind: field, field: OBJECTID}
+    label: {kind: field, field: ROADWAY}
+    where: "STATUS = 'CLOSED'"
+    points_only: true
+    covers:
+      roads: state
+      said: >-
+        the layer is the state highway agency's own, and names no other source of its
+        records
+      at: "https://www.arcgis.com/sharing/rest/content/items/ff96fc208cbc40afbe696435c53df011?f=json"
+      read_on: 2026-12-25
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/ff96fc208cbc40afbe696435c53df011?f=json"}
+    kept: false
+    survey: {read_on: 2026-12-24, rows: 4, updated: 2026-12-22, max_staleness_days: 90}
+
+  # Kansas City, Kansas: the Unified Government's closures (2026-12-25), the lines behind its
+  # "Road Closures App - Public". Of the county, because one government runs the city and it.
+  # The permit layer beside it carries its applicants' addresses and is not read. ArcGIS has no
+  # licence id. The item's words are "Copyright 2023 Esri ... Licensed under the Apache License,
+  # Version 2.0" with credit to Esri: those of the solution template it was made from, which say
+  # nothing of the county's data, so no payload is committed.
+  - name: portal.arcgis.wyandotte-road-closures
+    jurisdiction: tiger:county:20209
+    kind: closures
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /Qo2HHQp8vgPs2wg3/arcgis/rest/services/RoadClosures_public_5a9495bc255d44dfbe577b70aa0b8a8f/FeatureServer/1
+    source: portal_wyandotte
+    zone: America/Chicago
+    geometry: {kind: field, field: geometry}
+    category: *laneimpact
+    start: {kind: field, field: starttime, format: epoch_ms}
+    end: {kind: field, field: endtime, format: epoch_ms}
+    detail: {kind: template, template: "{reason}: {street} ({direction}) {description}"}
+    ref: {kind: field, field: globalid}
+    label: {kind: field, field: street}
+    covers:
+      roads: local
+      said: >-
+        used by public works and public safety staff to maintain an inventory of road
+        closures and communicate closures, blocks, and detours to travelers
+      at: "https://www.arcgis.com/sharing/rest/content/items/d0e8a626c96c490c8e6c4a8686a32b39?f=json"
+      read_on: 2026-12-25
+      places: [tiger:county:20209, tiger:place:2036000]
+    licence: {id: null, read_on: 2026-12-25, from: "https://www.arcgis.com/sharing/rest/content/items/1883f498426f45949b4159757331a1c0?f=json"}
+    survey: {read_on: 2026-12-25, rows: 250, updated: 2026-12-18, max_staleness_days: 30}
+
+  # --- park facilities (ADR 0078) -------------------------------------------
+  #
+  # A city's own fountains and toilets, for `services_along` beside OSM's. `category` is one
+  # of the kinds `core/scorers/services.py` reads. Nothing here closes a route, so a list a
+  # year old is worth having where a closure list a month old is not.
+
+  # San Francisco: Recreation and Parks, the Port, the Library, the PUC and the Pit Stops in
+  # one table, with the hours the place around each is open. Rows not open to the public are
+  # left out. Every row but eleven is open daily, which is what the hours template says.
+  - name: portal.socrata.sf-bathrooms-and-water
+    jurisdiction: tiger:place:0667000
+    kind: park_facility
+    platform: socrata
+    domain: data.sf.gov
+    dataset: wfq4-upmv
+    source: portal_sf_facilities
+    zone: America/Los_Angeles
+    geometry: {kind: field, field: point}
+    category:
+      kind: map
+      field: resource_type
+      values: {restroom: toilets, drinking_water: drinking_water}
+    hours: {kind: template, template: "Mo-Su {public_access_hours_open}-{public_access_hours_close}"}
+    ref: {kind: field, field: uid}
+    label: {kind: field, field: name}
+    where: "access = 'publicly_accessible' AND public_access_days = 'Daily'"
+    licence: {id: PDDL, read_on: 2026-12-24, from: "https://data.sf.gov/api/views/wfq4-upmv.json"}
+    survey: {read_on: 2026-12-24, rows: 515, updated: 2026-12-01, max_staleness_days: 400}
+
+  - name: portal.arcgis.tempe-park-drinking-fountains
+    jurisdiction: tiger:place:0473000
+    kind: park_facility
+    platform: arcgis
+    domain: services.arcgis.com
+    dataset: /lQySeXwbBg53XWDi/arcgis/rest/services/Drinking_Fountains_-_Parks_App_-_Public_View/FeatureServer/0
+    source: portal_tempe
+    zone: America/Phoenix
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: drinking_fountain}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: template, template: "{Park} Park fountain"}
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/572134b2b4994c83a77c5004ea389438?f=json"}
+    survey: {read_on: 2026-12-24, rows: 129, updated: 2025-11-04, max_staleness_days: 1100}
+
+  # Seattle turns some fountains off for the winter and says which; those are left out, and
+  # so are the ones it lists as planned or taken away.
+  - name: portal.arcgis.seattle-park-drinking-fountains
+    jurisdiction: tiger:place:5363000
+    kind: park_facility
+    platform: arcgis
+    domain: services.arcgis.com
+    dataset: /ZOyb2t4B0UYuYNYH/arcgis/rest/services/Drinking_Fountain/FeatureServer/0
+    source: portal_seattle_parks
+    zone: America/Los_Angeles
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: drinking_fountain}
+    ref: {kind: field, field: GLOBALID}
+    label: {kind: template, template: "{PARK} fountain"}
+    where: "LIFE_CYCLE_CODE IN ('A', 'N') AND (CURRENT_STATUS IS NULL OR CURRENT_STATUS <> 'OFF')"
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/703a15f2fd924cb4beab92b0c28d7c07?f=json"}
+    survey: {read_on: 2026-12-24, rows: 226, updated: 2026-12-21, max_staleness_days: 400}
+
+  # New York's restrooms, parks and libraries together. Hours are prose ("8am-4pm, Open
+  # later seasonally"), so of a restroom only this table knows the plan says "hours not on the map".
+  - name: portal.socrata.nyc-public-restrooms
+    jurisdiction: tiger:place:3651000
+    kind: park_facility
+    platform: socrata
+    domain: data.cityofnewyork.us
+    dataset: i7jb-7jku
+    source: portal_nyc_restrooms
+    zone: America/New_York
+    geometry: {kind: field, field: location_1}
+    category: {kind: const, value: toilets}
+    detail: {kind: template, template: "{operator}; {open}; {hours_of_operation}"}
+    label: {kind: field, field: facility_name}
+    where: "status = 'Operational'"
+    licence: {id: null, read_on: 2026-12-24, from: "https://data.cityofnewyork.us/api/views/i7jb-7jku.json"}
+    survey: {read_on: 2026-12-24, rows: 1100, updated: 2026-11-04, max_staleness_days: 400}
+
+  # --- trail status (ADR 0077) ----------------------------------------------
+  #
+  # Scope 7.6's "USFS/BLM alert pages, state park systems", where the agency publishes the
+  # closure as data. Agencies are PAD-US managers, not census boundaries, and several of
+  # these cover less than the manager they claim: `extent` says how much, and `complete`
+  # is off so that an answer adds records and never stands for the whole agency.
+
+  # Pacific Northwest Region emergency fire closures: one layer of closed trails and roads,
+  # one of closed areas, each record with its order number, window and status. The layer
+  # keeps every order since 2019, so only what is in force is asked for.
+  - name: portal.arcgis.usfs-r6-fire-closure-routes
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/ArcGIS/rest/services/R06_FireClosureOrders_PublicView/FeatureServer/1
+    source: portal_usfs
+    zone: America/Los_Angeles
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    start: {kind: field, field: ClosureStartDate, format: epoch_ms_date}
+    end: {kind: field, field: ClosureEndDate, format: epoch_ms_date}
+    detail: {kind: template, template: "{ClosureOrderName}: {RouteName} {RouteNum} closed by order {ClosureOrderNumber}, {ForestUnit}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: RouteName}
+    where: "ClosureStatus IN ('Active', 'Signed')"
+    extent: [-124.9, 41.9, -116.4, 49.1]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/35b11d7829c94594a788e79d1cc327ff?f=json"}
+    # Fire orders come in summer and are edited then; the dates on them do the rest.
+    survey: {read_on: 2026-12-24, rows: 8363, updated: 2026-11-23, max_staleness_days: 270}
+
+  - name: portal.arcgis.usfs-r6-fire-closure-areas
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/ArcGIS/rest/services/R06_FireClosureOrders_PublicView/FeatureServer/2
+    source: portal_usfs
+    zone: America/Los_Angeles
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    start: {kind: field, field: ClosureStartDate, format: epoch_ms_date}
+    end: {kind: field, field: ClosureEndDate, format: epoch_ms_date}
+    detail: {kind: template, template: "{ClosureOrderName}: area closed by order {ClosureOrderNumber}, {ForestUnit}"}
+    ref: {kind: field, field: GlobalID}
+    where: "ClosureStatus IN ('Active', 'Signed')"
+    extent: [-124.9, 41.9, -116.4, 49.1]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/35b11d7829c94594a788e79d1cc327ff?f=json"}
+    survey: {read_on: 2026-12-24, rows: 558, updated: 2026-11-23, max_staleness_days: 270}
+
+  # Southwestern Region (Arizona, New Mexico): every forest order with the ground it
+  # describes, republished daily. Closures only - the other order types are prohibitions on
+  # vehicles, camping, firearms and fire, which a runner on foot does not break. The region
+  # says on the map that some orders are not displayed, so this is never `complete`.
+  - name: portal.arcgis.usfs-r3-forest-orders
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/r03_ForestOrder/FeatureServer/1
+    source: portal_usfs
+    zone: America/Phoenix
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    start: {kind: field, field: startdate, format: epoch_ms_date}
+    end: {kind: field, field: enddate, format: epoch_ms_date}
+    detail: {kind: template, template: "{ordername} ({ordertype}), order {ordernum}, {forestname}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: ordername}
+    where: "ordertype IN ('Safety Closure', 'Closure for Resource Protection', 'Recreation Closure', 'Other Closure') AND rescinddate IS NULL"
+    extent: [-114.9, 31.2, -102.9, 37.1]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/3c8c1f10565848b2a46df5ad675338ab?f=json"}
+    survey: {read_on: 2026-12-24, rows: 121, updated: 2026-12-23, max_staleness_days: 30}
+
+  # Intermountain Region (Utah, Nevada, southern Idaho, western Wyoming), republished daily.
+  # Its closure types also hold orders about hay, alcohol, dogs, campfires and vehicles, so
+  # the filter keeps an order called a closure, or one worded as being in or upon a place,
+  # and drops the ones whose words are about something a runner on foot is not doing.
+  - name: portal.arcgis.usfs-r4-forest-orders
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/R04_Forest_Orders_PUBLIC_VIEW/FeatureServer/0
+    source: portal_usfs
+    zone: America/Denver
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    start: {kind: field, field: startdate, format: epoch_ms_date}
+    end: {kind: field, field: enddate, format: epoch_ms_date}
+    detail: {kind: template, template: "{ordername} ({ordertype}), order {ordernum}, {forestname}"}
+    ref: {kind: field, field: ordernum}
+    label: {kind: field, field: ordername}
+    where: "rescinddate IS NULL AND (ordertype LIKE '%Closure' OR ordertype LIKE '%Closure %') AND (ordername LIKE '%Closure%' OR description LIKE '%in or upon%' OR description LIKE '%in/upon%' OR description LIKE '%oing into or be%') AND ordername NOT LIKE '%Camp%Restriction%' AND ordername NOT LIKE 'Camping%' AND ordername NOT LIKE '%Campfire%' AND ordername NOT LIKE '%Over-Snow%' AND ordername NOT LIKE 'Seasonal %' AND ordername NOT LIKE 'Pet %' AND ordername NOT LIKE '%Occupancy and Use Closure%' AND (description IS NULL OR (description NOT LIKE '%Possess or use a vehicle%' AND description NOT LIKE '%Swimming%' AND description NOT LIKE '%with a trailer%'))"
+    extent: [-120.8, 35.7, -108.3, 45.7]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/dd11d4a03d0445dcab464c3cb4cd8408?f=json"}
+    survey: {read_on: 2026-12-24, rows: 232, updated: 2026-12-17, max_staleness_days: 30}
+
+  # Northern Region has no region-wide layer; two of its forests keep their own. Trails closed
+  # by order around the Bob Marshall Wilderness, and what the Kootenai's floods washed out.
+  # (The Bob Marshall's area closures are not read: every one had expired and is marked as
+  # not for the public.)
+  - name: portal.arcgis.usfs-bob-marshall-trail-closures
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/R01_BMWC_CurrentTrailClosure_VIEW/FeatureServer/0
+    source: portal_usfs
+    zone: America/Denver
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    detail: {kind: template, template: "Trail {ID} {NAME} closed, {Field_Season} season. {Comments}"}
+    ref: {kind: field, field: ID}
+    label: {kind: field, field: NAME}
+    where: "Trail_Status = 'Closed'"
+    extent: [-114.2, 46.8, -112.1, 48.6]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/7dc2e932e23f4e75ab625fb8edb2b04f?f=json"}
+    survey: {read_on: 2026-12-24, rows: 6, updated: 2026-11-04, max_staleness_days: 240}
+
+  - name: portal.arcgis.usfs-kootenai-inaccessible-routes
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/R01_-_KNF_Inaccessible_Roads_and_Trails_View/FeatureServer/2
+    source: portal_usfs
+    zone: America/Denver
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: hazard}
+    detail: {kind: template, template: "{ID}: inaccessible. {Comments}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: ID}
+    where: "Status LIKE 'Inaccessible%'"
+    extent: [-116.2, 47.6, -114.6, 49.1]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/c1d9383bd3b04e0ba5285115da7528a1?f=json"}
+    survey: {read_on: 2026-12-24, rows: 420, updated: 2026-12-14, max_staleness_days: 180}
+
+  - name: portal.arcgis.usfs-kootenai-washouts
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/R01_-_KNF_Inaccessible_Roads_and_Trails_View/FeatureServer/1
+    source: portal_usfs
+    zone: America/Denver
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: hazard}
+    detail: {kind: template, template: "{ID_Name}: {Type}, inaccessible. {Comments}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: ID_Name}
+    where: "Status LIKE 'Inaccessible%'"
+    extent: [-116.2, 47.6, -114.6, 49.1]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/c1d9383bd3b04e0ba5285115da7528a1?f=json"}
+    survey: {read_on: 2026-12-24, rows: 23, updated: 2026-12-14, max_staleness_days: 180}
+
+  # Mt. Baker-Snoqualmie, east of Seattle: the state of each road and trail, kept every few
+  # days. `Closed` only. Snow and Limited are conditions, and Unknown is no answer.
+  - name: portal.arcgis.usfs-mt-baker-snoqualmie-trails
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/TrailConditionsMBS/FeatureServer/0
+    source: portal_usfs
+    zone: America/Los_Angeles
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    detail: {kind: template, template: "Trail {TRAIL_NO} {TRAIL_NAME} closed. {Notes}"}
+    ref: {kind: field, field: TRAIL_NO}
+    label: {kind: field, field: TRAIL_NAME}
+    where: "Condition = 'Closed' AND ShowOnMap = 'Yes'"
+    extent: [-122.3, 46.7, -120.9, 49.1]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/aa7469573d1c4a6280adffca67cf53fa?f=json"}
+    survey: {read_on: 2026-12-24, rows: 388, updated: 2026-12-22, max_staleness_days: 120}
+
+  - name: portal.arcgis.usfs-mt-baker-snoqualmie-roads
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/RoadConditions/FeatureServer/0
+    source: portal_usfs
+    zone: America/Los_Angeles
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    detail: {kind: template, template: "Forest road {RoadNumber} {NAME} closed. {Notes}"}
+    ref: {kind: field, field: RTE_NO}
+    label: {kind: field, field: NAME}
+    where: "Condition = 'Closed' AND ShowOnMap = 'Yes'"
+    extent: [-122.3, 46.7, -120.9, 49.1]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/66d59f48dd904e0d9331f4e599003617?f=json"}
+    survey: {read_on: 2026-12-24, rows: 703, updated: 2026-12-22, max_staleness_days: 120}
+
+  # Eastern Region, by forest. Superior: closed trails, roads and portages, and the areas shut
+  # by the 2026 fires. The dates are prose, so they are quoted. Its two "Altert" rows are past
+  # and are left out, as is its points layer: campsites, and gates open to people on foot.
+  - name: portal.arcgis.usfs-superior-closure-routes
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/R09_SNF_Public_Info_Closures_and_Alerts/FeatureServer/1
+    source: portal_usfs
+    zone: America/Chicago
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    detail: {kind: template, template: "{NAME}. {OtherInfo}. {COMMENTS} Order {ForestClosureOrderNumber}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: NAME}
+    where: "Closure_Type IS NULL OR Closure_Type = 'Closure Order'"
+    until: {kind: field, field: COMMENTS}
+    extent: [-93.1, 47.1, -89.4, 48.5]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/7c45b78e765c43fe900deeb9857f9cef?f=json"}
+    survey: {read_on: 2026-12-24, rows: 39, updated: 2026-11-13, max_staleness_days: 180}
+
+  - name: portal.arcgis.usfs-superior-closure-areas
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/R09_SNF_PublicAffairs_Closure_Poly/FeatureServer/0
+    source: portal_usfs
+    zone: America/Chicago
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    detail: {kind: template, template: "{Name}, order {ClosureNumber}. {Details}"}
+    label: {kind: field, field: Name}
+    extent: [-93.1, 47.1, -89.4, 48.5]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/f3cc5986d3794fa8b27efa6d6412ff91?f=json"}
+    survey: {read_on: 2026-12-24, rows: 3, updated: 2026-09-30, max_staleness_days: 180}
+
+  # Chequamegon-Nicolet: only what is closed now, not the finished and proposed projects.
+  - name: portal.arcgis.usfs-chequamegon-nicolet-closures
+    jurisdiction: padus:USFS
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /gGHDlz6USftL5Pau/arcgis/rest/services/R09_CNNF_ClosurePoints_PublicView/FeatureServer/0
+    source: portal_usfs
+    zone: America/Chicago
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    detail: {kind: template, template: "{ClosureName}, {RoadTrail_ID}: {ClosureDescription} {ProposedDates}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: ClosureName}
+    where: "ProjectStatus = 'Active'"
+    extent: [-91.6, 44.9, -88.0, 46.9]
+    complete: false
+    points_only: true
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/22f514828cfc465fae8031a1d451627c?f=json"}
+    survey: {read_on: 2026-12-24, rows: 88, updated: 2026-12-22, max_staleness_days: 120}
+
+  # Bureau of Land Management, Colorado: areas closed to everybody for part of each year, most
+  # for wintering elk and deer. The rest of the layer closes ground to vehicles or bicycles.
+  # The server gives no edit date, and these are rules in land-use plans.
+  - name: portal.arcgis.blm-co-seasonal-closures
+    jurisdiction: padus:BLM
+    kind: trail_status
+    platform: arcgis
+    domain: gis.blm.gov
+    dataset: /coarcgis/rest/services/recreation/BLM_CO_Seasonal_Closures/FeatureServer/0
+    source: portal_blm_co
+    zone: America/Denver
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    season: {kind: field, field: SEAS_REST_DATE}
+    detail: {kind: template, template: "{MGMT_AREA}: {AREA_DESIG}, {SEAS_REST_DATE}. {SEAS_CLOS_REASON}. {COMMENTS}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: MGMT_AREA}
+    where: "AREA_DESIG = 'Closed to all uses'"
+    extent: [-109.1, 36.9, -102.0, 41.1]
+    complete: false
+    dated_by: survey
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/5d99c11fe061481a89281a27b8101dd1?f=json"}
+    survey: {read_on: 2026-12-24, rows: 94, updated: 2026-12-24, max_staleness_days: 400}
+
+  # Tennessee State Parks' closed trail segments. No dates: the layer holds what is closed
+  # now. PAD-US files the parks under OTHS (Department of Environment and Conservation).
+  - name: portal.arcgis.tn-state-park-trail-closures
+    jurisdiction: padus:OTHS:47:tennessee-department-of-environment-and-conservation
+    kind: trail_status
+    platform: arcgis
+    domain: services5.arcgis.com
+    dataset: /bPacKTm9cauMXVfn/arcgis/rest/services/TDEC_Trail_Closures_Public/FeatureServer/0
+    source: portal_tn_state_parks
+    zone: America/Chicago
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    detail: {kind: template, template: "{TR_NAME} {SEGMNT_NAM}: {TRSTAT}. {Notes}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: TR_NAME}
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/82a040023a4647d4bc87b82b71e20b03?f=json"}
+    survey: {read_on: 2026-12-24, rows: 23, updated: 2026-12-24, max_staleness_days: 60}
+
+  # New York State Parks' closed areas (Harriman, Bear Mountain, Hudson Highlands).
+  - name: portal.arcgis.ny-state-park-trail-closures
+    jurisdiction: padus:SPR:36:nys-office-of-parks-recreation-and-historic-preservation
+    also:
+      - padus:SPR:36:new-york-state-office-of-parks-recreation-and-historic-preservation
+      - padus:SPR:36:ny-office-of-parks-rec-and-historic-preservation
+      - padus:SPR:36:nys-oprhp
+      - padus:SPR:36:nys-office-of-parks-rec-and-his-preservation
+      - padus:SPR:36:nys-ophrp
+    kind: trail_status
+    platform: arcgis
+    domain: services.arcgis.com
+    dataset: /1xFZPtKn1wKC6POA/arcgis/rest/services/NY_State_Parks_Temporary_Trail_Closure/FeatureServer/0
+    source: portal_ny_state_parks
+    zone: America/New_York
+    geometry: {kind: field, field: geometry}
+    category: {kind: const, value: closure}
+    detail: {kind: template, template: "{Descript}: {Name}"}
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/5de1d14a73e342b4bfb890218794fae4?f=json"}
+    survey: {read_on: 2026-12-24, rows: 4, updated: 2026-12-11, max_staleness_days: 180}
+
+  # Raleigh's greenways, every segment with its status and the notice posted for it.
+  - name: portal.arcgis.raleigh-greenway-closures
+    jurisdiction: padus:CITY:37:city-of-raleigh
+    also:
+      - padus:CITY:37:raleigh-parks-recreation-and-cultural-resources
+    kind: trail_status
+    platform: arcgis
+    domain: services.arcgis.com
+    dataset: /v400IkDOw1ad7Yad/arcgis/rest/services/Greenway_Trails_Closures_Webpage2/FeatureServer/0
+    source: portal_raleigh_parks
+    zone: America/New_York
+    geometry: {kind: field, field: geometry}
+    category:
+      kind: map
+      field: GWSTATUS
+      values: {CLOSED_TEMP: closure, CLOSED_STORM: closure, ALERT: caution}
+      default: caution
+    detail: {kind: template, template: "{TRAIL_NAME}: {Closure_Description}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: TRAIL_NAME}
+    where: "GWSTATUS <> 'OPEN'"
+    extent: [-78.85, 35.67, -78.44, 36.0]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/fc9488b0a65e48c6a44b55be256c7314?f=json"}
+    survey: {read_on: 2026-12-24, rows: 55, updated: 2026-12-17, max_staleness_days: 60}
+
+  # Denver Parks and Recreation's trail closures. PAD-US files the city-county's parks
+  # under JNT.
+  - name: portal.arcgis.denver-park-trail-closures
+    jurisdiction: padus:JNT:08:city-and-county-of-denver
+    also:
+      - padus:JNT:08:denver-mountain-parks
+    kind: trail_status
+    platform: arcgis
+    domain: services1.arcgis.com
+    dataset: /zdB7qR0BtYrg0Xpl/arcgis/rest/services/DPR_Trail_Closures/FeatureServer/2
+    source: portal_denver_parks
+    zone: America/Denver
+    geometry: {kind: field, field: geometry}
+    category: {kind: map, field: FULLCLOSE, values: {"Yes": closure}, default: caution}
+    start: {kind: field, field: STARTDATE, format: epoch_ms}
+    end: {kind: field, field: ENDDATE, format: epoch_ms}
+    detail: {kind: template, template: "{BLOCKNM} {LOCDESC}: {COMMENT}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: BLOCKNM}
+    extent: [-105.4, 39.55, -104.6, 39.92]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/7a38e34fa0dc4ff595d3429834ffe789?f=json"}
+    survey: {read_on: 2026-12-24, rows: 8, updated: 2026-12-07, max_staleness_days: 90}
+
+  # King County Parks and its regional trails: alerts drawn as points, lines and areas.
+  - name: portal.arcgis.king-county-park-alert-points
+    jurisdiction: padus:CNTY:53:king-county-wa
+    also:
+      - padus:CNTY:53:king-county
+      - padus:CNTY:53:king-county-parks-and-recreation
+      - padus:CNTY:53:king-county-department-of-natural-resources-and-parks-wa
+      - padus:CNTY:53:king-county-department-of-natural-resources-and-parks
+      - padus:CNTY:53:parks-and-recreation-division-king-county-wa
+      - padus:CNTY:53:king-county-parks
+      - padus:CNTY:53:king-county-parks-and-recreation-division-wa
+    kind: trail_status
+    platform: arcgis
+    domain: services.arcgis.com
+    dataset: /Ej0PsM5Aw677QF1W/arcgis/rest/services/Parks_alert_and_construction_view/FeatureServer/0
+    source: portal_king_county_parks
+    zone: America/Los_Angeles
+    geometry: {kind: field, field: geometry}
+    category:
+      kind: map
+      field: AlertType
+      values: {Full Closure: closure, Closure with Detour: closure, Intermittent Closure: closure, Hazard: hazard}
+      default: notice
+    start: {kind: field, field: StartDate, format: epoch_ms}
+    end: {kind: field, field: EndDate, format: epoch_ms}
+    detail: {kind: template, template: "{Title}: {Description}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: Title}
+    extent: [-122.56, 47.06, -121.06, 47.79]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/d4e0cced489342e9afcdc1c072eb7f39?f=json"}
+    survey: {read_on: 2026-12-24, rows: 259, updated: 2026-12-24, max_staleness_days: 60}
+
+  # King County Parks, the lines.
+  - name: portal.arcgis.king-county-park-alert-lines
+    jurisdiction: padus:CNTY:53:king-county-wa
+    also:
+      - padus:CNTY:53:king-county
+      - padus:CNTY:53:king-county-parks-and-recreation
+      - padus:CNTY:53:king-county-department-of-natural-resources-and-parks-wa
+      - padus:CNTY:53:king-county-department-of-natural-resources-and-parks
+      - padus:CNTY:53:parks-and-recreation-division-king-county-wa
+      - padus:CNTY:53:king-county-parks
+      - padus:CNTY:53:king-county-parks-and-recreation-division-wa
+    kind: trail_status
+    platform: arcgis
+    domain: services.arcgis.com
+    dataset: /Ej0PsM5Aw677QF1W/arcgis/rest/services/Parks_alert_and_construction_view/FeatureServer/1
+    source: portal_king_county_parks
+    zone: America/Los_Angeles
+    geometry: {kind: field, field: geometry}
+    category:
+      kind: map
+      field: AlertType
+      values: {Full Closure: closure, Closure with Detour: closure, Intermittent Closure: closure, Hazard: hazard}
+      default: notice
+    start: {kind: field, field: StartDate, format: epoch_ms}
+    end: {kind: field, field: EndDate, format: epoch_ms}
+    detail: {kind: template, template: "{Title}: {Description}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: Title}
+    extent: [-122.56, 47.06, -121.06, 47.79]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/d4e0cced489342e9afcdc1c072eb7f39?f=json"}
+    survey: {read_on: 2026-12-24, rows: 91, updated: 2026-12-24, max_staleness_days: 60}
+
+  # King County Parks, the areas.
+  - name: portal.arcgis.king-county-park-alert-areas
+    jurisdiction: padus:CNTY:53:king-county-wa
+    also:
+      - padus:CNTY:53:king-county
+      - padus:CNTY:53:king-county-parks-and-recreation
+      - padus:CNTY:53:king-county-department-of-natural-resources-and-parks-wa
+      - padus:CNTY:53:king-county-department-of-natural-resources-and-parks
+      - padus:CNTY:53:parks-and-recreation-division-king-county-wa
+      - padus:CNTY:53:king-county-parks
+      - padus:CNTY:53:king-county-parks-and-recreation-division-wa
+    kind: trail_status
+    platform: arcgis
+    domain: services.arcgis.com
+    dataset: /Ej0PsM5Aw677QF1W/arcgis/rest/services/Parks_alert_and_construction_view/FeatureServer/2
+    source: portal_king_county_parks
+    zone: America/Los_Angeles
+    geometry: {kind: field, field: geometry}
+    category:
+      kind: map
+      field: AlertType
+      values: {Full Closure: closure, Closure with Detour: closure, Intermittent Closure: closure, Hazard: hazard}
+      default: notice
+    start: {kind: field, field: StartDate, format: epoch_ms}
+    end: {kind: field, field: EndDate, format: epoch_ms}
+    detail: {kind: template, template: "{Title}: {Description}"}
+    ref: {kind: field, field: GlobalID}
+    label: {kind: field, field: Title}
+    extent: [-122.56, 47.06, -121.06, 47.79]
+    complete: false
+    licence: {id: null, read_on: 2026-12-24, from: "https://www.arcgis.com/sharing/rest/content/items/d4e0cced489342e9afcdc1c072eb7f39?f=json"}
+    survey: {read_on: 2026-12-24, rows: 42, updated: 2026-12-24, max_staleness_days: 60}
 
 refused:
   # Every one of the fifty largest places, for closures and for speed surveys, that the
@@ -1001,11 +1727,13 @@ refused:
       excavation, construction, detour, work zone, obstruction, event'
     - 'ArcGIS Online items within -94.73,38.98,-94.43,39.22: closure, closures, right of way, obstruction,
       work zone, street use, detour, restriction, excavation, construction, permit'
-    read_on: '2026-10-28'
-    note: no closure, right-of-way or street-use dataset with a geometry and a window. The road-closure
-      layers ArcGIS Online finds inside the box are Liberty's and Unified Government (Kansas City,
-      Kansas) right-of-way permits; Kansas City, Missouri publishes its closures as a web page,
-      which is tier 4.
+    - 'every service of the city''s ArcGIS organisation (1,128): closure, traffic, permit, street, right'
+    - https://maps.kcmo.org/apps/parcelviewer/
+    - https://www.kcmo.gov/ (its road-closure page answers 403)
+    read_on: '2026-12-25'
+    note: no closure, right-of-way or street-use dataset with a geometry and a window. Kansas City,
+      Missouri publishes its closures as a web page, which refuses an automated reader, so its
+      own streets are not checked. Kansas City, Kansas publishes a layer, adopted above.
   - jurisdiction: tiger:place:2938000
     kind: speed_survey
     reason: no_dataset
@@ -1014,6 +1742,36 @@ refused:
     - 'ArcGIS Online items within -94.73,38.98,-94.43,39.22: speed, 85th, traffic count'
     read_on: '2026-10-28'
     note: 'no speed survey: nothing measuring an 85th-percentile speed along a street.'
+
+  # Overland Park, Olathe and Lenexa: beside Kansas City, and not among the fifty.
+  - jurisdiction: tiger:place:2053775
+    kind: closures
+    reason: refused_us
+    checked:
+    - https://maps.opkansas.org/road-closures-map/
+    - https://maps.opkansas.org/mapping/rest/services/Road_Closure/MapServer/0
+    read_on: '2026-12-25'
+    note: the city's own Street Closures layer has what a plan needs, lines and a start and an end,
+      and its firewall answers a query for the days of a run with a 403 block page. A read of the
+      whole layer was served. Asking in another form to get past a block is for the city or a
+      person to allow, so the row is not adopted.
+  - jurisdiction: tiger:place:2052575
+    kind: closures
+    reason: refused_us
+    checked:
+    - https://www.olatheks.gov/robots.txt
+    - 'ArcGIS Online: Olathe, closure, closures, right of way, traffic control'
+    read_on: '2026-12-25'
+    note: the city's site answers 403 to an automated reader, its robots.txt included, and no
+      layer of its closures is published anywhere else.
+  - jurisdiction: tiger:place:2039350
+    kind: closures
+    reason: no_window
+    checked:
+    - https://www.arcgis.com/home/item.html?id=582674826896465b9ddb8b700dbc4c0d
+    read_on: '2026-12-25'
+    note: '''Road Lane Closure'' gives a start and, for an end, words: "Approximately 4 months". Its
+      one row was last edited on 2026-08-03, so an empty answer would not say the streets are open.'
 
   # ColoradoSprings
   - jurisdiction: tiger:place:0816000

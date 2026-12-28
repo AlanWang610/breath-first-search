@@ -411,6 +411,29 @@ def test_time_window_must_not_invert() -> None:
         TimeWindow(earliest=time(9), latest=time(6))
 
 
+def test_a_window_past_midnight_belongs_to_the_evening_it_opens() -> None:
+    """A night start is how a runner avoids heat, so 22:00-02:00 is a window, not a mistake."""
+    night, evening = TimeWindow(earliest=time(22), latest=time(2)), date(2026, 7, 15)
+    assert night.past_midnight
+    assert night.on(evening) == (datetime(2026, 7, 15, 22), datetime(2026, 7, 16, 2))
+    for clock, start in (
+        (time(23), datetime(2026, 7, 15, 23)),
+        (time(0, 30), datetime(2026, 7, 16, 0, 30)),
+        (time(2), datetime(2026, 7, 16, 2)),
+    ):
+        assert night.at(evening, clock) == start
+        assert night.day_of(start) == evening
+    day = TimeWindow(earliest=time(6), latest=time(9))
+    assert day.at(evening, time(7)) == datetime(2026, 7, 15, 7)
+    assert day.day_of(datetime(2026, 7, 15, 7)) == evening
+
+
+def test_a_window_the_wrong_way_round_is_not_read_as_a_very_long_night() -> None:
+    assert TimeWindow(earliest=time(18), latest=time(6)).past_midnight
+    with pytest.raises(ValidationError, match="before it begins"):
+        TimeWindow(earliest=time(9), latest=time(6))
+
+
 def test_locked_range_must_have_length() -> None:
     with pytest.raises(ValidationError, match="positive length"):
         LockedRange(start_m=100.0, end_m=100.0)

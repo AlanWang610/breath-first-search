@@ -20,9 +20,14 @@ which is the same reason `arbitrate.py` takes scored candidates rather than a pr
 
 from __future__ import annotations
 
-from typing import Any
+import math
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
-from longrun.core.models.geometry import LatLon, Route
+from longrun.core.models.geometry import LatLon, Pin, Route
+
+if TYPE_CHECKING:  # pragma: no cover
+    from longrun.core.routing.base import CostingModel, Router
 
 #: How far beyond the flagged span the avoid-area reaches. Wide enough that a router
 #: cannot clip its corner and call that a detour; narrow enough that it does not also
@@ -52,6 +57,9 @@ DETOUR_MARGIN_M = 250.0
 #: not merely its key - two platforms now send GraphHopper the same polygon, instead of
 #: agreeing about a question they asked differently.
 AREA_PRECISION = 6
+
+#: Half the side of the square a shut gate is closed with: more than the router's own rounding.
+GATE_M = 1.0
 
 
 def index_at_distance(route: Route, distance_m: float) -> int:
@@ -91,17 +99,17 @@ def detour_waypoints(
     validate with fewer than two points - the check belongs where it already is.
     """
     points = route.points
-    first = LatLon(lat=points[0].lat, lon=points[0].lon)
-    last = LatLon(lat=points[-1].lat, lon=points[-1].lon)
+    first = Pin(lat=points[0].lat, lon=points[0].lon)
+    last = Pin(lat=points[-1].lat, lon=points[-1].lon)
 
     before_index = index_at_distance(route, start_m - margin_m)
     after_index = index_at_distance(route, end_m + margin_m)
 
     middle: list[LatLon] = []
     if before_index > 0:
-        middle.append(LatLon(lat=points[before_index].lat, lon=points[before_index].lon))
+        middle.append(Pin(lat=points[before_index].lat, lon=points[before_index].lon))
     if after_index < len(points) - 1:
-        middle.append(LatLon(lat=points[after_index].lat, lon=points[after_index].lon))
+        middle.append(Pin(lat=points[after_index].lat, lon=points[after_index].lon))
 
     return [first, *middle, last]
 
@@ -124,6 +132,7 @@ def detour_area(
     from shapely.geometry import LineString, Point, mapping
     from shapely.ops import transform as shapely_transform
 
+    from longrun.core.geo.around import around
     from longrun.core.geo.projections import transformer_from, transformer_to, utm_epsg
 
     start_index = index_at_distance(route, start_m)
@@ -140,7 +149,7 @@ def detour_area(
     # A buffered line, not the span's bounding box. A box around a diagonal 800 m span is
     # a quarter of a square kilometre of closed city - it takes the parallel street with
     # it, which is the street the detour was going to use.
-    local = (LineString(coords) if len(coords) > 1 else Point(coords[0])).buffer(pad_m)
+    local = around(LineString(coords) if len(coords) > 1 else Point(coords[0]), pad_m)
 
     geometry = mapping(shapely_transform(lambda x, y: to_wgs.transform(x, y), local))
     return {
@@ -149,6 +158,73 @@ def detour_area(
         "properties": {},
         "geometry": round_coordinates(geometry),
     }
+
+
+def gate_area(place: LatLon, area_id: str = "gate") -> dict[str, Any]:
+    """A shut gate and nothing round it, for `route_body`'s `areas`.
+
+    The router goes through a gate where ways meet as if it were not there. `detour_area` closes
+    60 m about it, and the public way past is most often nearer than that."""
+    to_deg = GATE_M / 111_195.0
+    wide = to_deg / max(0.01, math.cos(math.radians(place.lat)))
+    corners = [(-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1)]
+    ring = [[place.lon + x * wide, place.lat + y * to_deg] for x, y in corners]
+    return {
+        "type": "Feature",
+        "id": area_id,
+        "properties": {},
+        "geometry": round_coordinates({"type": "Polygon", "coordinates": [ring]}),
+    }
+
+
+def variants(
+    router: Router,
+    route: Route,
+    start_m: float,
+    end_m: float,
+    *,
+    k: int,
+    custom_model: CostingModel | None = None,
+    avoid_polygons: Sequence[dict[str, Any]] = (),
+) -> list[Route]:
+    """Up to `k` other lines for one stretch, each the whole route with that stretch replaced
+    (scope 7.1). `avoid_polygons` are what the route is to stay off, beside the stretch itself.
+
+    The router joins the two pins and nothing else. Asked for the whole route through them it
+    can answer with one line only, since its search for alternatives takes two points, and
+    that line redraws everything outside the pins.
+    """
+    from longrun.core.plan.edits import rejoin
+    from longrun.core.routing.spurs import joiner, without_doubling, without_spurs
+
+    a = index_at_distance(route, start_m - DETOUR_MARGIN_M)
+    b = min(index_at_distance(route, end_m + DETOUR_MARGIN_M), len(route.points) - 1)
+    if b <= a:
+        return []
+    origin = route.points[a].cum_dist_m
+    between = route.model_copy(
+        update={
+            "points": [
+                p.model_copy(update={"cum_dist_m": p.cum_dist_m - origin})
+                for p in route.points[a : b + 1]
+            ]
+        }
+    )
+    areas = [*avoid_polygons, detour_area(route, start_m, end_m)]
+    found = router.alternatives(
+        between,
+        None,
+        k=k,
+        avoid_polygons=areas,
+        custom_model=custom_model,
+    )
+    join = joiner(router, areas, custom_model)
+    return [
+        rejoin(route, a, b, without_doubling(without_spurs(path), join))[0].model_copy(
+            update={"id": path.id}
+        )
+        for path in found
+    ]
 
 
 def round_coordinates(value: Any, precision: int = AREA_PRECISION) -> Any:
@@ -177,4 +253,5 @@ __all__ = [
     "detour_area",
     "detour_waypoints",
     "index_at_distance",
+    "variants",
 ]

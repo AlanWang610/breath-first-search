@@ -1,7 +1,9 @@
 # graphhopper-lts-wrapper
 
 Adds a custom `lts` encoded value (IntEncodedValue, 1–4) to a GraphHopper import **without
-forking GraphHopper**. Four classes, ~7 kB of jar.
+forking GraphHopper**, and builds the graph over the region's own 3DEP ground, with
+`average_slope` and `max_slope` measured along each street (ADR 0089). A second value,
+`no_sidewalk` (true or false), is read the same way (ADR 0133). Seven classes, ~15 kB of jar.
 
 Proven end-to-end against GraphHopper 11.0 on a Bay Area extract — see
 `docs/decisions/0001-graphhopper-lts-encoded-value.md`.
@@ -33,7 +35,7 @@ mvn -f deploy/graphhopper/lts-wrapper/pom.xml package
 
 Cold (empty `~/.m2`) that took **19 s**; warm, ~3 s. Needs JDK 21 and Maven 3.9+.
 Dependencies come from Maven Central and are all `provided` — the wrapper jar contains only
-its own four classes.
+its own classes.
 
 ## Use
 
@@ -44,6 +46,10 @@ uv run longrun router-import bayarea
 # 2. serve it (stock jar; the wrapper is not on the classpath)
 uv run longrun router-serve bayarea
 ```
+
+A config that names a `graph.elevation.provider` needs the ground: `router-import` writes the staged
+DEM out flat and passes it as `-Dlongrun.ground=<file>`. Without it the import refuses, where stock
+GraphHopper would download another elevation model.
 
 The wrapper can also serve, if one binary is preferred:
 

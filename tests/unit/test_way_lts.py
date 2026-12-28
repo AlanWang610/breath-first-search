@@ -234,3 +234,25 @@ def test_a_conflated_volume_reaches_the_scorer_in_the_order_the_table_uses() -> 
     )
     assert aadt_of({**tags, AADT_CONFLATED_COLUMN: 30_000.0}) == 30_000.0
     assert resolve_aadt({**tags, AADT_CONFLATED_COLUMN: 30_000.0}, None) == (30_000.0, "conflated")
+
+
+def test_a_posted_limit_from_hpms_speaks_only_where_osm_has_none() -> None:
+    """ADR 0088: scorer and build read HPMS's limit from one column, below OSM's own sign."""
+    from longrun.core.routing.lts import HPMS_SPEED_COLUMN, lts_for_way
+    from longrun.regions.lts import with_limit
+
+    bare = {"highway": "secondary", "sidewalk": "both"}
+    fast = with_limit(bare, 72.4)
+    assert with_limit(bare, None) is bare
+    assert lts_for_way(fast).level == lts_for_way(bare).level + 1
+    assert lts_for_way(fast).confidence > lts_for_way(bare).confidence
+    assert "hpms_limit_72kph" in lts_for_way(fast).reasons
+    row = score_way(1, fast)
+    assert row is not None and row.lts == lts_for_way(fast).level
+
+    signed = {**bare, "maxspeed": "25 mph"}
+    assert lts_for_way({**signed, HPMS_SPEED_COLUMN: 72.4}) == lts_for_way(signed)
+    assert lts_for_way({**bare, HPMS_SPEED_COLUMN: float("nan")}) == lts_for_way(bare)
+    # A slip road is given the speed of the road beside it.
+    slip = {**bare, "highway": "primary_link"}
+    assert lts_for_way({**slip, HPMS_SPEED_COLUMN: 104.6}) == lts_for_way(slip)

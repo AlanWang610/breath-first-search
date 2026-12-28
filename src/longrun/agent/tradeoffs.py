@@ -45,15 +45,18 @@ def describer(budget: Budget | None = None) -> Any:
     def describe(a: Candidate, b: Candidate) -> str:
         answer = ask(agent, _prompt(a, b), budget=budget)
         if answer is None:
-            # The same string `compare` would have produced. A model that refused, failed
-            # or ran out of budget leaves the plan exactly as it would have been.
-            return f"{a.label} and {b.label} score within the trade-off margin"
+            # `compare` then says it in numbers. A model that refused, failed or ran out of
+            # budget leaves the plan exactly as it would have been.
+            return ""
         return str(answer.sentence).strip()
 
     return describe
 
 
 def _prompt(a: Candidate, b: Candidate) -> str:
+    from longrun.core.plan.arbitrate import deltas
+
+    turns = [each.line() for each in deltas(b, a) if each.turns]
     return "\n".join(
         [
             "Two routes, close enough that the scoring barely separates them.",
@@ -61,6 +64,7 @@ def _prompt(a: Candidate, b: Candidate) -> str:
             _describe_candidate(a),
             "",
             _describe_candidate(b),
+            *(f"{b.label} makes {each} against {a.label}" for each in turns),
             "",
             f"One sentence, at most {MAX_WORDS} words, comparing them for the runner.",
         ]
@@ -68,7 +72,7 @@ def _prompt(a: Candidate, b: Candidate) -> str:
 
 
 def _describe_candidate(candidate: Candidate) -> str:
-    lines = [f"{candidate.label}:"]
+    lines = [f"{candidate.label}, {candidate.length_m / 1000:.1f} km:"]
     for flag in candidate.worst(4):
         lines.append(
             f"  - {flag.scorer} {flag.reason_code} "

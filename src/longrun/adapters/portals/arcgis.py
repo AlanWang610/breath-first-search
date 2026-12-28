@@ -144,27 +144,30 @@ def metadata(entry: CatalogEntry, ctx: AdapterContext) -> Callable[[], Any]:
         if not isinstance(layer, dict):
             raise RuntimeError("the layer's metadata is not an object")
         stamp = updated(layer)
-        if stamp is None and entry.freshness_field:
+        if stamp is None and entry.drops_ended:
             ctx.budget.spend_api_call()
-            stamp = newest(entry, ctx)
+            stamp = oldest_end(entry, ctx)
         return {"updated": stamp, "licence": None}
 
     return run
 
 
-def newest(entry: CatalogEntry, ctx: AdapterContext) -> str | None:
-    """The newest value of a row's `freshness_field`, as an ISO date: when a map service
-    with no `editingInfo` last gained a record. A date field arrives as epoch milliseconds,
-    a text one as whatever the publisher wrote, read only if it starts with an ISO date."""
+def oldest_end(entry: CatalogEntry, ctx: AdapterContext) -> str | None:
+    """When a layer that drops what is over was last tidied, as an ISO date: the oldest end
+    date still on it, or today where that is still to come. `None` where no record says.
+
+    A date field arrives as epoch milliseconds, a text one as whatever the publisher wrote,
+    read only if it starts with an ISO date.
+    """
     import json
 
     from longrun.adapters.http import get_json
 
     statistic = [
         {
-            "statisticType": "max",
-            "onStatisticField": entry.freshness_field,
-            "outStatisticFieldName": "newest",
+            "statisticType": "min",
+            "onStatisticField": entry.drops_ended,
+            "outStatisticFieldName": "oldest",
         }
     ]
     page = get_json(
@@ -176,14 +179,15 @@ def newest(entry: CatalogEntry, ctx: AdapterContext) -> str | None:
     features = page.get("features") if isinstance(page, dict) else None
     if not features:
         return None
-    value = (features[0].get("attributes") or {}).get("newest")
+    value = (features[0].get("attributes") or {}).get("oldest")
     if isinstance(value, (int, float)):
-        return datetime.fromtimestamp(float(value) / 1000.0, UTC).date().isoformat()
-    text = str(value or "")[:10]
-    try:
-        return date_type.fromisoformat(text).isoformat()
-    except ValueError:
-        return None
+        oldest = datetime.fromtimestamp(float(value) / 1000.0, UTC).date()
+    else:
+        try:
+            oldest = date_type.fromisoformat(str(value or "")[:10])
+        except ValueError:
+            return None
+    return min(oldest, datetime.now(UTC).date()).isoformat()
 
 
 def updated(layer: dict[str, Any]) -> str | None:
@@ -198,4 +202,4 @@ def updated(layer: dict[str, Any]) -> str | None:
     return datetime.fromtimestamp(float(stamp) / 1000.0, UTC).date().isoformat()
 
 
-__all__ = ["exceeded", "metadata", "newest", "produce", "rows", "updated", "where"]
+__all__ = ["exceeded", "metadata", "oldest_end", "produce", "rows", "updated", "where"]

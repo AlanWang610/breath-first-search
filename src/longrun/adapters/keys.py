@@ -7,8 +7,13 @@ the same way. **The adapter is written, the key is blank in `.env.example`, and 
 manifest says which key is missing by name.**
 
 Named by name on purpose. *"closures unavailable"* tells a reader nothing they can act on;
-*"LONGRUN_AZ511_API_KEY is not set"* tells them what to do, and a key dropped into `.env`
-later costs no code change at all.
+*"LONGRUN_AZ511_API_KEY is not set"* tells them what to do, and a key given later costs no code
+change at all.
+
+**Nothing here reads a `.env`.** A run would depend on the folder it was started in, and a
+developer's keys would reach the tests. A key arrives in the environment: `uv run --env-file .env
+longrun ...`, `UV_ENV_FILE`, an `export`, or the `env` block an MCP client starts the server with.
+`.env.example` says so at its top, and every reason that names a missing key points there.
 
 Read at call time, never at import. A module-level `os.environ[...]` would make the value a
 property of when the process started, and `tests/conftest.py` clears every `LONGRUN_*` var
@@ -19,6 +24,8 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+
+from longrun.core.models.coverage import HOW_TO_SET
 
 
 @dataclass(frozen=True)
@@ -38,7 +45,10 @@ class ApiKey:
         return raw.strip() or None
 
     def missing_reason(self) -> str:
-        return f"{self.env_var} is not set; {self.service} needs a free key ({self.register_at})"
+        return (
+            f"{self.env_var} is not set; {self.service} needs a free key ({self.register_at}); "
+            f"{HOW_TO_SET}"
+        )
 
 
 #: 511 SF Bay, the Metropolitan Transportation Commission's regional feed. Its WZDx endpoint

@@ -1,6 +1,6 @@
 # 0037 — The vision spot-check is not built, and the ceiling is the reason
 
-Status: **accepted**, M14, 2026-09-23.
+Status: **reversed by ADR 0083**, M34, 2026-12-24. Accepted M14, 2026-09-23.
 
 ## Context
 
@@ -109,3 +109,10 @@ conditions above has happened: no basemap finer than ~0.5 m is configured, `surf
 emits no ranked "uncertain" list for step 8 to select from, and no second scorer wants
 imagery. The decision stands unchanged, and so does the reason: a better tile would have to
 come first, and something to select from beside it.
+
+## Reversed, M34, 2026-12-24
+
+The first "revisit when" happened: USGS serves NAIP at half a metre, keyless and in the public
+domain, from a service this project had not looked at. The second was then written, a
+selector over what `surface_profile` leaves unknown. **ADR 0083** builds the step and answers
+each of the four arguments above.

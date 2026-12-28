@@ -6,13 +6,12 @@ id, the downloads are content-addressed on disk, and a run that dies in step 2 p
 step 2 rather than re-fetching a hundred megabytes of TIGER to get there.
 
 **A step that cannot run is recorded, never skipped silently.** Of the seven sources scope 13
-step 2 names, six load per region here — OSM, TIGER, NHD, PAD-US, GTFS and, since M31,
-**HPMS**, in its own step: ADR 0012 found no unauthenticated endpoint in September, and
-`geo.dot.gov` has since published one per state (`regions/hpms.py`).
-**Overture** has a loader and a corridor-shaped one, by ADR 0009, so a region build is the
-wrong unit for it. And `cell_coverage`, which §13 does not list but §7.7 needs, has had a
-loader since M13.4 and no file to feed it: the FCC download needs no credential and its CDN
-403s every non-browser request, so the file is an errand and a region spec names it.
+step 2 names, all load per region here — OSM, TIGER, NHD, PAD-US, GTFS, Overture
+(buildings by ADR 0088, places by ADR 0078) and, since M31, **HPMS**, in its own step: ADR
+0012 found no unauthenticated endpoint in September, and `geo.dot.gov` has since published
+one per state (`regions/hpms.py`). And `cell_coverage`, which §13 does not list but §7.7
+needs, is read at plan time from the FCC's public LTE map of May 2021 (ADR 0076); the current
+file is a browser download, which a region spec may name and this build then loads.
 
 A build that quietly produced a region missing layers would be a build whose output nobody
 could reason about, so each absence is a named line with its own reason, and step 5's
@@ -21,11 +20,10 @@ plan — and the reasons are kept distinct on purpose, because "nobody wrote a l
 "nothing serves the data" and "somebody has not run an errand" are three different states
 and only the third is one a reader can act on today.
 
-**Step 1 stops at the graph.** The clip and the LTS tag rewrite are Python
-(`deploy/graphhopper/scripts/`), and ADR 0001's import needs a JVM and a Maven module. The
-build prepares the `.pbf` and reports the exact command rather than shelling out to Java:
-a region build that fails because someone has no JDK should say so in one line, not in a
-stack trace from a subprocess.
+**The graph is a step of its own, near the end** (ADR 0088). Scope 13 step 1 asks for it and the
+build stopped short of it until then, printing two commands. It runs after `jurisdictions` so
+that a machine with no JDK still has a whole region, and says what is missing in one line rather
+than in a stack trace from a subprocess.
 
 **But the score the graph is built from is computed here** (M9, ADR 0025). `way_lts` writes
 `osm_lts.way_lts` with the same `lts_from_tags` the scorers call, so the level a plan reports
@@ -36,6 +34,7 @@ the two disagreed about **469 of 1,600 ways**.
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -44,14 +43,18 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
-from longrun.core.data.gtfs import FeedSource, read_feed_records
+from longrun.core.data.ddl import EmptyAnswer
+from longrun.core.data.gtfs import FeedSource, feed_gaps, read_feed_records
 from longrun.core.data.jurisdictions import PLACE_COUNTY_SHARE, from_padus_row, from_tiger_row
 from longrun.core.models.jurisdiction import Jurisdiction
+from longrun.regions.freshness import BY_NAME, ages
+from longrun.regions.state import graph_state, loaded_osm
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Callable
 
     from longrun.core.models.features import FeatureKind
+    from longrun.core.models.geometry import BBox
 
 WGS84 = 4326
 
@@ -67,9 +70,9 @@ WGS84 = 4326
 #: A constant rather than a literal because the wrong version of this sentence survived in
 #: one place precisely by being a literal in a list.
 FCC_ERRAND_REASON = (
-    "fcc_bdc (no file named in the spec's `cell_coverage`; the FCC download needs no "
-    "credential and its CDN 403s every non-browser request, so it is a manual step - "
-    "see core.data.national.load_fcc_bdc)"
+    "fcc_bdc (no file named in the spec's `cell_coverage`, so plans read the FCC's public LTE "
+    "map of May 2021 instead - ADR 0076; the current file is a browser download, see "
+    "deploy/README.md)"
 )
 
 #: Step names, in the order scope 13 lists them — with one inversion, recorded in ADR 0025.
@@ -89,12 +92,14 @@ STEPS: tuple[str, ...] = (
     "way_lts",
     "terrain",
     "jurisdictions",
+    "graph",
     "coverage_report",
 )
 
 #: What a step can end as. `blocked` is the one that earns its place: it means the step is
-#: implemented and its input does not exist, which is a different thing from failing.
-STATUSES: tuple[str, ...] = ("done", "blocked", "failed", "skipped")
+#: implemented and its input does not exist, which is a different thing from failing. `pending`
+#: is a step that was done and is to run again: what a build that dies half way leaves.
+STATUSES: tuple[str, ...] = ("done", "blocked", "failed", "skipped", "pending")
 
 
 class RegionSpec(BaseModel):
@@ -110,6 +115,11 @@ class RegionSpec(BaseModel):
     #: Pre-clipped OSM extract. Not derived, because clipping a state extract to a polygon
     #: is `deploy/graphhopper/scripts/clip_pbf.py`'s job and it is a separate 10-minute run.
     osm_extract: Path | None = None
+    #: Where `osm_extract` is clipped from: one URL, or one a state for a region on a line.
+    #: The build downloads and clips these when the extract is absent, or stale on a refresh.
+    osm_sources: list[str] = Field(default_factory=list)
+    #: West, south, east, north to clip to. The polygon's own box unless the spec says wider.
+    osm_bbox: tuple[float, float, float, float] | None = None
     #: HUC4 watershed codes the region touches. Declared rather than derived: deriving them
     #: needs the Watershed Boundary Dataset, which is one more national download to answer
     #: a question a region author already knows the answer to.
@@ -164,6 +174,11 @@ class RegionSpec(BaseModel):
             frame = frame.to_crs(epsg=4326)
         return frame.union_all()
 
+    def bounds(self) -> tuple[float, float, float, float]:
+        """The polygon's west, south, east, north - what every bbox-sliced source is asked."""
+        west, south, east, north = (float(v) for v in self.shape().bounds)
+        return (west, south, east, north)
+
 
 def _feed_source(root: Path, value: Any) -> dict[str, Any]:
     """A spec's GTFS entry as `FeedSource` fields: a bare path, or a mapping with one."""
@@ -173,11 +188,12 @@ def _feed_source(root: Path, value: Any) -> dict[str, Any]:
 
 
 def _resolve(root: Path, value: str | Path) -> Path:
-    """A spec path, taken relative to the spec unless it is already absolute or exists."""
-    path = Path(value)
-    if path.is_absolute() or path.exists():
-        return path
-    return (root / path).resolve()
+    """A spec path, relative to the spec, wherever the build is run from.
+
+    One that existed from the current folder was taken from there: a build run from a copy of
+    `deploy/` two folders below a checkout fetched its feeds over that checkout's (results/89).
+    """
+    return (root / value).resolve()
 
 
 class StepRecord(BaseModel):
@@ -188,6 +204,11 @@ class StepRecord(BaseModel):
     elapsed_s: float = 0.0
     at: str = ""
     counts: dict[str, int] = Field(default_factory=dict)
+    #: The extract whose streets this step read, for a step whose result does not say.
+    built_from: str | None = None
+    #: What a finished step did not take, or took and doubts. The build prints each, and
+    #: `region-status` reads them back from here.
+    warnings: list[str] = Field(default_factory=list)
 
     @property
     def complete(self) -> bool:
@@ -198,6 +219,10 @@ class StepRecord(BaseModel):
         progress. `--force` is how you re-ask.
         """
         return self.status in ("done", "blocked")
+
+    @property
+    def done(self) -> bool:
+        return self.status == "done"
 
 
 class BuildManifest(BaseModel):
@@ -221,7 +246,9 @@ class BuildManifest(BaseModel):
     def save(self, path: Path) -> None:
         self.updated_at = _now()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        partial = path.with_name(f"{path.name}.part")
+        partial.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        partial.replace(path)
 
     def record(self, step: str, record: StepRecord) -> None:
         record.at = _now()
@@ -246,8 +273,21 @@ class BuildContext:
     manifest_path: Path
     force: bool = False
     log: Callable[[str], None] = print
+    #: Sources being renewed (ADR 0088), as `regions.freshness` names them. Empty for a build,
+    #: which loads every source from what is on disk.
+    refresh: frozenset[str] = frozenset()
     #: States the region touches, filled by the layers step and read by jurisdictions.
     states: list[str] = field(default_factory=list)
+    #: Whether every source was loaded when this build began. None asks the manifest.
+    whole: bool | None = None
+
+    def wants(self, source: str) -> bool:
+        """Whether `step_layers` should load a source: all of them, unless this is a refresh
+        of others over a layers step that already finished."""
+        before = self.manifest.steps.get("layers")
+        whole = before is not None and before.status == "done"
+        whole = whole if self.whole is None else self.whole
+        return not self.refresh or not whole or source in self.refresh
 
 
 # --- the five steps ---------------------------------------------------------
@@ -255,17 +295,25 @@ class BuildContext:
 
 #: Steps whose answer depends on the extract existing: `layers` loads `osm.ways` from it, and
 #: the rest read `osm.ways`. Re-run when the extract arrives after a build that lacked it.
-_READS_THE_EXTRACT = ("layers", "speed_surveys", "hpms", "way_lts", "coverage_report")
+_READS_THE_EXTRACT = (
+    "layers",
+    "speed_surveys",
+    "hpms",
+    "way_lts",
+    "graph",
+    "coverage_report",
+)
 
 
 def step_osm_graph(ctx: BuildContext) -> StepRecord:
-    """§13 step 1: the extract, the offline LTS score, and the routing graph.
+    """§13 step 1: the extract, fetched and clipped when it is not here (ADR 0088).
 
-    The graph itself is not built here — see the module docstring. What this does is check
-    the extract exists and report the two commands that turn it into a graph, so a build
-    log names them rather than a README somewhere else naming them.
+    The LTS score and the graph read it later, in `way_lts` and `graph`.
     """
+    from longrun.regions.inputs import fetch_extract
+
     extract = ctx.spec.osm_extract
+    fetch_extract(ctx.spec, refresh="osm" in ctx.refresh, log=ctx.log)
     if extract is None or not extract.exists():
         return StepRecord(
             status="blocked",
@@ -287,11 +335,7 @@ def step_osm_graph(ctx: BuildContext) -> StepRecord:
             ctx.log(f"  the extract is new since the last build; re-running {', '.join(stale)}")
     return StepRecord(
         status="done",
-        detail=(
-            f"{extract.name}, {size_mb:.0f} MB. The routing graph is a JVM step and is not "
-            f"run here: deploy/graphhopper/scripts/add_lts_tags.py (after the way_lts step "
-            f"below, which is what it reads) then `longrun router-import` (ADR 0001)"
-        ),
+        detail=f"{extract.name}, {size_mb:.0f} MB",
     )
 
 
@@ -302,12 +346,24 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     region touches can be derived, and the *places* file is published per state. So this
     step loads states, asks the question, then loads the rest.
     """
-    from longrun.core.data.national import TIGER, load_nhd, load_tiger
+    from longrun.core.data.national import (
+        TIGER,
+        TIGER_LEVELS,
+        TIGER_YEAR,
+        load_nhd,
+        load_tiger,
+        newest_tiger_year,
+    )
+    from longrun.regions.inputs import fetch_feeds
 
-    counts: dict[str, int] = {}
+    before = ctx.manifest.steps.get("layers")
+    counts: dict[str, int] = dict(before.counts) if before and ctx.refresh else {}
     blocked: list[str] = []
+    notes: list[str] = []
 
-    if ctx.spec.osm_extract and ctx.spec.osm_extract.exists():
+    if not ctx.wants("osm"):
+        pass
+    elif ctx.spec.osm_extract and ctx.spec.osm_extract.exists():
         from longrun.core.data.osm import load_extract
 
         report = load_extract(ctx.spec.osm_extract, ctx.connection, region=ctx.spec.name)
@@ -316,63 +372,108 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     else:
         blocked.append("osm (no extract)")
 
-    for level in ("state", "county"):
-        counts.update(
-            {
-                f"tiger_{level}": sum(
-                    load_tiger(
-                        ctx.connection,
-                        ctx.spec.name,
-                        [],
-                        into=ctx.spec.downloads,
-                        levels=[level],
-                    ).values()
-                )
-            }
-        )
-    ctx.states = states_touching(ctx)
-    ctx.log(f"  states touched: {', '.join(ctx.states) or 'none'}")
-    if ctx.states:
-        counts["tiger_place"] = sum(
-            load_tiger(
-                ctx.connection,
-                ctx.spec.name,
-                ctx.states,
-                into=ctx.spec.downloads,
-                levels=["place"],
-            ).values()
-        )
+    if (ctx.wants("osm") or ctx.wants("tidal_areas")) and (
+        ctx.spec.osm_extract and ctx.spec.osm_extract.exists()
+    ):
+        from longrun.core.data.tidal_areas import load_tidal_areas
 
-    if ctx.spec.huc4:
-        counts["nhd_flowlines"] = sum(
-            load_nhd(ctx.connection, ctx.spec.name, ctx.spec.huc4, into=ctx.spec.downloads).values()
+        tidal = load_tidal_areas(ctx.spec.osm_extract, ctx.connection, region=ctx.spec.name)
+        counts["tidal_areas"] = tidal.total
+        ctx.log(f"  tidal areas: {tidal.line()}")
+
+    year = newest_tiger_year(datetime.now(UTC).year) if "tiger" in ctx.refresh else str(TIGER_YEAR)
+
+    def touched() -> list[str]:
+        ctx.states = states_touching(ctx)
+        ctx.log(f"  states touched: {', '.join(ctx.states) or 'none'}")
+        return ctx.states
+
+    if ctx.wants("tiger"):
+        boundaries = load_tiger(
+            ctx.connection,
+            ctx.spec.name,
+            touched,
+            into=ctx.spec.downloads,
+            year=year,
+            refresh="tiger" in ctx.refresh,
+        )
+        for level in TIGER_LEVELS:
+            loaded = [n for name, n in boundaries.items() if name.startswith(f"{level}:")]
+            if loaded:
+                counts[f"tiger_{level}"] = sum(loaded)
+    else:
+        touched()
+
+    def load(count: str, loader: Callable[[], int]) -> None:
+        """Count what a source loaded, or say it answered nothing and leave what it had."""
+        try:
+            counts[count] = loader()
+        except EmptyAnswer as exc:
+            ctx.connection.rollback()
+            counts.pop(count, None)
+            blocked.append(f"{count.replace('_', ' ')} ({exc}; what was loaded before stays)")
+
+    if ctx.spec.huc4 and not ctx.wants("nhd"):
+        pass
+    elif ctx.spec.huc4:
+        load(
+            "nhd_flowlines",
+            lambda: sum(
+                load_nhd(
+                    ctx.connection,
+                    ctx.spec.name,
+                    ctx.spec.huc4,
+                    into=ctx.spec.downloads,
+                    bounds=ctx.spec.bounds(),
+                    refresh="nhd" in ctx.refresh,
+                ).values()
+            ),
         )
     else:
         blocked.append("nhd (no huc4 in the spec)")
 
-    from longrun.core.data.gtfs import load_gtfs, usable_feeds
+    from longrun.core.data.gtfs import drop_feeds, load_gtfs, usable_feeds
 
     # A feed that is not a zip is named and skipped, and the rest still load (M26.1).
-    feeds, refused = usable_feeds({name: feed.path for name, feed in ctx.spec.gtfs.items()})
-    blocked.extend(refused)
+    feeds: dict[str, Path] = {}
+    refused: list[str] = []
+    if ctx.wants("gtfs"):
+        blocked.extend(fetch_feeds(ctx.spec, refresh="gtfs" in ctx.refresh, log=ctx.log))
+        feeds, refused = usable_feeds({name: feed.path for name, feed in ctx.spec.gtfs.items()})
+        blocked.extend(refused)
+        if dropped := drop_feeds(ctx.connection, ctx.spec.name, ctx.spec.gtfs):
+            notes.append(f"gtfs {', '.join(dropped)}: not in the spec any more, removed")
     if feeds:
         counts["gtfs_stops"] = sum(
             load_gtfs(
                 ctx.connection, ctx.spec.name, feeds, sources=ctx.spec.gtfs, log=ctx.log
             ).values()
         )
-    elif not refused:
+    elif not ctx.spec.gtfs:
         blocked.append("gtfs (no feeds in the spec)")
 
-    from longrun.core.data.padus import load_padus
     from longrun.core.models.geometry import BBox
 
-    west, south, east, north = ctx.spec.shape().bounds
-    counts["padus_units"] = load_padus(
-        ctx.connection,
-        ctx.spec.name,
-        BBox(min_lon=west, min_lat=south, max_lon=east, max_lat=north),
-    )
+    west, south, east, north = ctx.spec.bounds()
+    box = BBox(min_lon=west, min_lat=south, max_lon=east, max_lat=north)
+    if ctx.wants("padus"):
+        load("padus_units", lambda: _load_parks(ctx, box))
+
+    # `duckdb` is in the `ingest` extra, and Overture is the one source only it can read.
+    try:
+        from longrun.core.data.overture import load_buildings
+
+        if ctx.wants("buildings"):
+
+            def footprints() -> int:
+                buildings = load_buildings(ctx.connection, ctx.spec.name, box)
+                ctx.log(f"  overture: {buildings.count:,} building(s)")
+                notes.append(buildings.licence_line())
+                return buildings.count
+
+            load("buildings", footprints)
+    except ImportError as exc:
+        blocked.append(f"overture ({exc}; `uv sync --extra ingest`)")
 
     if ctx.spec.cell_coverage:
         from longrun.core.data.national import load_fcc_bdc
@@ -388,17 +489,57 @@ def step_layers(ctx: BuildContext) -> StepRecord:
     else:
         blocked.append(FCC_ERRAND_REASON)
 
-    # Named individually rather than as "some layers missing": a region missing HPMS and a
-    # region missing cell coverage support different plans, and the coverage report has to
-    # say which. `overture` is the odd one - it has a loader, but a corridor one (ADR 0009).
-    # HPMS left this list in M31: it is conflated in the `hpms` step, which reports itself.
-    blocked.append("overture (loads per corridor, not per region - ADR 0009)")
+    from longrun.core.data.places import load_places
+
+    # Overture's shops, cafes and clinics, one bounding-box read over S3 (ADR 0078). A
+    # refusal is a named line like the rest: services still answer from OSM without it.
+    if ctx.wants("places"):
+        try:
+            load("overture_places", lambda: load_places(ctx.connection, ctx.spec.name, box))
+        except Exception as exc:  # noqa: BLE001 - S3 down is one layer short, not no region
+            ctx.connection.rollback()
+            blocked.append(f"overture places ({type(exc).__name__}: could not be read)")
+
+    # Named individually rather than as "some layers missing": a region missing buildings and
+    # a region missing cell coverage support different plans, and the coverage report has to
+    # say which. HPMS is not here: it is conflated in the `hpms` step, which reports itself.
     assert TIGER  # the spec is what the loaders write against; keep the import honest
     return StepRecord(
         status="done" if counts else "blocked",
-        detail="not loaded: " + "; ".join(blocked) if blocked else "all sources loaded",
+        detail="; ".join(
+            ["not loaded: " + "; ".join(blocked) if blocked else "all sources loaded", *notes]
+        ),
         counts=counts,
     )
+
+
+def _load_parks(ctx: BuildContext, box: BBox) -> int:
+    """PAD-US over a region, or the parks it has where the service is down.
+
+    A region with no parks yet has nothing to keep, and is not built without them: nothing would
+    say so of a run through one.
+    """
+    from longrun.core.data.padus import load_padus
+
+    try:
+        return load_padus(ctx.connection, ctx.spec.name, box)
+    except EmptyAnswer:
+        raise
+    except (RuntimeError, ValueError) as exc:
+        ctx.connection.rollback()
+        with ctx.connection.cursor() as cursor:
+            cursor.execute("SELECT to_regclass('padus.units') IS NOT NULL")
+            held = cursor.fetchone()[0]
+            if held:
+                cursor.execute(
+                    "SELECT EXISTS (SELECT 1 FROM padus.units"
+                    " WHERE geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326))",
+                    (box.min_lon, box.min_lat, box.max_lon, box.max_lat),
+                )
+                held = cursor.fetchone()[0]
+        if not held:
+            raise
+        raise EmptyAnswer(str(exc)) from exc
 
 
 def step_speed_surveys(ctx: BuildContext) -> StepRecord:
@@ -480,7 +621,10 @@ def step_hpms(ctx: BuildContext) -> StepRecord:
         return StepRecord(status="blocked", detail="no TIGER state loaded to ask HPMS by")
 
     def probe(url: str) -> dict[str, Any]:
-        return dict(httpx.get(url, timeout=60).json())
+        response = httpx.get(url, timeout=60)
+        if response.status_code >= 500:
+            response.raise_for_status()
+        return dict(response.json())
 
     def get(url: str, params: dict[str, str]) -> dict[str, Any]:
         from longrun.core.data.national import get_json
@@ -504,10 +648,12 @@ def step_hpms(ctx: BuildContext) -> StepRecord:
                 bounds,
                 root=ctx.spec.downloads / "hpms",
                 get=get,
+                refresh="hpms" in ctx.refresh,
             )
             ctx.log(f"  hpms {usps} {year}: {len(found):,} section(s) with a volume")
             sections[usps] = (year, found)
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        # `RuntimeError` is `get_json`'s, once it has asked as often as it will.
         return StepRecord(status="failed", detail=f"HPMS did not answer: {exc}")
     if not sections:
         return StepRecord(
@@ -520,6 +666,11 @@ def step_hpms(ctx: BuildContext) -> StepRecord:
         region=ctx.spec.name,
         region_wkt=ctx.spec.shape().wkt,
         sections=sections,
+        as_of=hpms.sections_fetched_at(
+            {state: year for state, (year, _) in sections.items()},
+            bounds,
+            root=ctx.spec.downloads / "hpms",
+        ),
         log=ctx.log,
     )
     if changed and ctx.manifest.steps.pop("way_lts", None) is not None:
@@ -535,7 +686,9 @@ def step_hpms(ctx: BuildContext) -> StepRecord:
             "measured": report.measured,
             "measured_matched": report.measured_matched,
             "match_rate_pct": round(rate * 100) if rate is not None else -1,
+            "posted": report.posted,
         },
+        warnings=report.warnings,
     )
 
 
@@ -579,41 +732,40 @@ def step_way_lts(ctx: BuildContext) -> StepRecord:
 
 
 def step_terrain(ctx: BuildContext) -> StepRecord:
-    """§13 step 3: terrain and canopy for the DSM.
+    """§13 step 3: terrain and canopy for the DSM, staged on this machine (ADR 0089).
 
-    Nothing is staged, and that is ADR 0007: 3DEP and the canopy raster are COGs read over
-    `/vsicurl/` at plan time, content-addressed and immutable, so a region build that
-    downloaded them would be caching bytes that never change into a place with no
-    invalidation story. What the step does is confirm the tiles the region needs *resolve*,
-    so "the DEM is missing" is discovered at build time rather than mid-plan.
+    Until ADR 0089 this step named the 3DEP tiles a region needed, said they were read over
+    `/vsicurl/` at plan time (ADR 0007), and checked nothing. Canopy was never read at all by a
+    plan, and one-metre lidar had no reader. Now the region's piece of all three is fetched
+    once, so a tile that does not resolve fails here rather than mid-plan.
 
     SVF is per corridor on first use, which §13 step 3 says in its own parenthesis.
     """
-    from longrun.core.data.rasters import three_dep_tile, three_dep_url
+    from longrun.core.data.rasters import terrain_root
+    from longrun.regions.terrain import stage_region
 
-    west, south, east, north = ctx.spec.shape().bounds
-    # A tile is one degree, so walking the bbox by whole degrees names every tile the
-    # region touches - the corners alone miss the middle of anything wider than a degree,
-    # which every region in scope 11 except the urban one is.
-    corners = [(lat, lon) for lat in _degrees(south, north) for lon in _degrees(west, east)]
-    tiles = sorted({three_dep_tile(lat, lon) for lat, lon in corners})
+    index = stage_region(
+        ctx.spec.name,
+        ctx.spec.bounds(),
+        root=terrain_root(),
+        force=ctx.force or "terrain" in ctx.refresh,
+        log=ctx.log,
+    )
+    layers = index["layers"]
+    parts = [
+        f"{name} {entry['size_mb']:,.0f} MB at {entry['resolution_m']:g} m ({entry['vintage']})"
+        if entry["files"]
+        else f"{name}: none published over this region"
+        for name, entry in layers.items()
+    ]
     return StepRecord(
         status="done",
-        detail=(
-            f"{len(tiles)} 3DEP tile(s) cover the region: {', '.join(tiles)}. Read over "
-            f"/vsicurl/ at plan time, not staged (ADR 0007). First: "
-            f"{three_dep_url(corners[0][0], corners[0][1])}"
-        ),
-        counts={"dem_tiles": len(tiles)},
+        detail=f"staged in {terrain_root() / ctx.spec.name}: " + "; ".join(parts),
+        counts={
+            **{f"{name}_tiles": len(entry["tiles"]) for name, entry in layers.items()},
+            **{f"{name}_mb": round(entry["size_mb"]) for name, entry in layers.items()},
+        },
     )
-
-
-def _degrees(low: float, high: float) -> list[float]:
-    """Every whole degree in a span, both ends included."""
-    import math
-
-    start, stop = math.floor(low), math.ceil(high)
-    return [float(value) for value in range(start, stop + 1)] or [low]
 
 
 def step_jurisdictions(ctx: BuildContext) -> StepRecord:
@@ -623,7 +775,7 @@ def step_jurisdictions(ctx: BuildContext) -> StepRecord:
     and this step only ever asked TIGER, so a region could cross Yosemite and report three
     counties. The PAD-US half arrived in M4 along with something to look the agencies up in.
 
-    "Which adapters exist" is still answered by nobody here; M4.8 wires the registry in.
+    The coverage report names the ones without an adapter (`uncovered_lines`).
     """
     found = jurisdictions_in(ctx)
     by_level: dict[str, int] = {}
@@ -636,6 +788,7 @@ def step_jurisdictions(ctx: BuildContext) -> StepRecord:
     counts = dict(by_level)
     counts["with_adapter"] = len(covered)
     counts["key_missing"] = len(keyless)
+    counts["own_roads"] = own = own_roads_coverage(covered)
     for tier, n in sorted(by_tier.items()):
         counts[f"tier_{tier}"] = n
     # The other three kinds, prefixed so the closure counts every existing build manifest
@@ -650,7 +803,8 @@ def step_jurisdictions(ctx: BuildContext) -> StepRecord:
     tiers = ", ".join(f"{n} at tier {tier}" for tier, n in sorted(by_tier.items()))
     waiting = f"; {len(keyless)} of those wait on a key that is not set" if keyless else ""
     adapters = (
-        f"{len(covered)} of {len(found)} have a closure adapter ({tiers}){waiting}"
+        f"{len(covered)} of {len(found)} have a closure adapter ({tiers}){waiting}; "
+        f"{own} of them for their own roads"
         if covered
         else f"no closure adapter for any of {len(found)}"
     )
@@ -720,6 +874,164 @@ def keyless_coverage(
     return out
 
 
+def own_roads_coverage(covered: list[Jurisdiction]) -> int:
+    """How many have a source for the closures of their own roads that can be asked. A state's
+    feed covers every town in it and holds the state's roads, so check 6 passes over none of the
+    others, and one with no key set is read by nobody."""
+    from longrun.adapters.registry import AdapterRegistry
+    from longrun.core.data.cache import SqliteCache
+    from longrun.core.models.context import Budget
+
+    with SqliteCache() as cache:
+        registry = AdapterRegistry(cache, Budget(), offline=True)
+        return sum(
+            any(i.own_roads and i.key_present for i in registry.adapters_for("closures", j))
+            for j in covered
+        )
+
+
+def record_elevation(
+    connection: Any, region: str, vintage: str | None, *, sidewalks: bool = False
+) -> None:
+    """The ground a region's graph has its slopes from, where `pin_region` finds it.
+
+    A route drawn with a hills term depends on it, so it is part of what a recorded route is
+    keyed on, and a graph rebuilt over newer ground does not answer with the old one's routes.
+    So is whether it knows which roads have no sidewalk: what a graph holds is kept under its
+    name, and one rebuilt from the same streets would be remembered as not knowing (ADR 0133).
+    """
+    from longrun.core.data.postgis import GRAPH_SCHEMA
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "DELETE FROM meta.layer_vintage WHERE layer_schema = %s AND region = %s",
+            (GRAPH_SCHEMA, region),
+        )
+        if vintage is not None:
+            cursor.execute(
+                "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage) "
+                "VALUES (%s, 'elevation', %s, %s)",
+                (GRAPH_SCHEMA, region, vintage),
+            )
+        if sidewalks:
+            cursor.execute(
+                "INSERT INTO meta.layer_vintage (layer_schema, source, region, vintage) "
+                "VALUES (%s, 'sidewalks', %s, 'sidewalks')",
+                (GRAPH_SCHEMA, region),
+            )
+    connection.commit()
+
+
+def step_graph(ctx: BuildContext) -> StepRecord:
+    """§13 step 1's last clause: the routing graph, built from the levels `way_lts` wrote.
+
+    `blocked`, with the one thing to supply, when there is no registry entry, JDK, jar or
+    wrapper; `failed` when the importer ran and left no graph. A graph already built from the same
+    extract, rules, surveys, volumes and ground is kept. One nothing recorded - built by hand,
+    before ADR 0088 - is kept too unless the build is forced or refreshed: it may be serving, and
+    what it is of cannot be told from here.
+    """
+    from longrun.core.data.rasters import terrain_root
+    from longrun.regions import lts as lts_table
+    from longrun.regions import routers
+    from longrun.regions.graphhopper import (
+        ImportFailed,
+        LaunchError,
+        build_graph,
+        graph_elevation,
+        graph_identity,
+        graph_location,
+        holds_sidewalks,
+        is_finished,
+        lacking,
+        require_importer,
+        settle,
+        tagged_as,
+        wants_ground,
+    )
+    from longrun.regions.state import levels_behind
+    from longrun.regions.tags import tag_extract
+    from longrun.regions.terrain import graph_ground
+
+    entry = routers.load_registry(routers.REGISTRY_PATH).get(ctx.spec.name)
+    if entry is None:
+        return StepRecord(
+            status="blocked", detail=f"{ctx.spec.name} has no entry in {routers.REGISTRY_PATH}"
+        )
+    extract = ctx.spec.osm_extract
+    identity = lts_table.recorded_vintage(ctx.connection, ctx.spec.name)
+    if extract is None or not extract.exists() or identity is None:
+        return StepRecord(status="blocked", detail="no scored extract to build a graph from")
+    if behind := levels_behind(ctx.spec, ctx.connection):
+        # Streets of one day with another day's levels: a new street would have none.
+        return StepRecord(status="failed", detail=f"{behind}; run the way_lts step first")
+    if not entry.config_path.exists():
+        return StepRecord(
+            status="blocked",
+            detail=f"no {entry.config_path}; run `longrun region-config` for this region",
+        )
+    graph = graph_location(entry.config_path)
+    settle(graph)
+    ground = None
+    if wants_ground(entry.config_path):
+        ground = graph_ground(
+            ctx.spec.name,
+            ctx.spec.osm_bbox or ctx.spec.bounds(),
+            root=terrain_root(),
+            force=ctx.force or "terrain" in ctx.refresh,
+            log=ctx.log,
+        )
+    elevation = ground[1] if ground else None
+    held = graph_identity(graph)
+    # A refresh that got no further than asking for the graph is still asking.
+    before = ctx.manifest.steps.get("graph")
+    asked = ctx.refresh or (before is not None and before.status in ("pending", "failed"))
+    if is_finished(graph) and not ctx.force:
+        same = held == identity and graph_elevation(graph) == elevation
+        if same and not lacking(graph, entry.config_path):
+            # Again, because a build can die between the graph and this.
+            walks = holds_sidewalks(graph)
+            record_elevation(ctx.connection, ctx.spec.name, elevation, sidewalks=walks)
+            return StepRecord(status="done", detail=f"{graph} is already built from {identity}")
+        if held is None and not asked:
+            return StepRecord(
+                status="done",
+                detail=f"{graph} exists and records no source, so it was left; --force rebuilds it",
+            )
+    try:
+        java = require_importer()
+        levels = lts_table.lookup(ctx.connection)
+        # Nothing below reads the database for up to half an hour, and a transaction left open
+        # that long keeps every other region's load waiting on the table it read.
+        ctx.connection.rollback()
+        named = tagged_as(Path(entry.pbf))
+        named.unlink(missing_ok=True)
+        tagged = tag_extract(extract, Path(entry.pbf), levels, log=ctx.log)
+        named.write_text(identity + "\n", encoding="utf-8")
+        build_graph(entry, identity, java=java, ground=ground)
+    except ImportFailed as exc:
+        return StepRecord(status="failed", detail=str(exc))
+    except LaunchError as exc:
+        return StepRecord(status="blocked", detail=str(exc))
+    walks = holds_sidewalks(graph)
+    record_elevation(ctx.connection, ctx.spec.name, elevation, sidewalks=walks)
+    size_mb = sum(f.stat().st_size for f in graph.rglob("*") if f.is_file()) / 1e6
+    return StepRecord(
+        status="done",
+        detail=(
+            f"{graph}, {size_mb:.0f} MB, from {identity}"
+            f"{f' over {elevation}' if elevation else ', without elevation'}. "
+            f"Serve it, or restart its server to read it: `longrun router-serve {ctx.spec.name}`"
+        ),
+        counts={
+            "graph_mb": round(size_mb),
+            "roads": tagged.roads,
+            "roads_unscored": tagged.missing,
+            "roads_no_sidewalk": tagged.no_sidewalk,
+        },
+    )
+
+
 def step_coverage_report(ctx: BuildContext) -> StepRecord:
     """§13 step 5: which layers loaded, at what vintage, and what is missing."""
     lines = coverage_report(ctx)
@@ -736,6 +1048,7 @@ STEP_FUNCTIONS: dict[str, Callable[[BuildContext], StepRecord]] = {
     "way_lts": step_way_lts,
     "terrain": step_terrain,
     "jurisdictions": step_jurisdictions,
+    "graph": step_graph,
     "coverage_report": step_coverage_report,
 }
 
@@ -800,14 +1113,25 @@ def jurisdictions_in(ctx: BuildContext) -> list[Jurisdiction]:
     only_state = states[0] if len(states) == 1 else None
 
     if _table_exists(ctx, "padus", "units"):
+        # A table no region has been loaded into since ADR 0121 has no managers' names, and its
+        # city parks are a class: no adapter claims them, which is what a plan would find too.
+        manager = "manager" if _has_column(ctx, "padus", "units", "manager") else "NULL::text"
+        # The state a park is in, as `core.data.jurisdictions` finds it: from the ground, by the
+        # counties it meets, and only where that is one state.
+        state = (
+            "COALESCE(%s, (SELECT CASE WHEN count(DISTINCT c.statefp) = 1 "
+            "THEN min(c.statefp) END FROM tiger.boundaries c "
+            "WHERE c.level = 'county' AND ST_Intersects(c.geom, u.geom)))"
+        )
         with ctx.connection.cursor() as cursor:
             cursor.execute(
-                "SELECT DISTINCT agency, agency_type FROM padus.units "
-                "WHERE ST_Intersects(geom, ST_GeomFromText(%s, 4326))",
-                (polygon,),
+                f"SELECT DISTINCT agency, agency_type, {manager}, {state} FROM padus.units u "
+                "WHERE ST_Intersects(geom, ST_GeomFromText(%s, 4326)) "
+                "ORDER BY 1, 2, 3, 4",
+                (only_state, polygon),
             )
-            for agency, agency_type in cursor.fetchall():
-                park = from_padus_row(agency, agency or "", agency_type, only_state)
+            for agency, agency_type, name, statefp in cursor.fetchall():
+                park = from_padus_row(agency, name, agency_type, statefp)
                 if park is not None:
                     found.setdefault(park.id, park)
 
@@ -823,6 +1147,16 @@ def _table_exists(ctx: BuildContext, schema: str, table: str) -> bool:
     return bool(row and row[0])
 
 
+def _has_column(ctx: BuildContext, schema: str, table: str, column: str) -> bool:
+    with ctx.connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = %s AND table_name = %s AND column_name = %s",
+            (schema, table, column),
+        )
+        return cursor.fetchone() is not None
+
+
 def coverage_report(ctx: BuildContext) -> list[str]:
     """One line per layer: whether it exists, how many rows **in this region**, and its
     vintage.
@@ -835,12 +1169,15 @@ def coverage_report(ctx: BuildContext) -> list[str]:
     """
     from longrun.core.data.postgis import DEFAULT_LAYER_TABLES, PostGISLayerStore
 
-    store = PostGISLayerStore(ctx.connection)
+    # Scoped, or a region with no feed of its own reports the vintage of whichever region
+    # loaded one last: the Ozarks' zero stops were dated by a Portland shuttle.
+    store = PostGISLayerStore(ctx.connection, region=ctx.spec.name)
     polygon = ctx.spec.shape().wkt
     lines: list[str] = []
     for layer, table in sorted(DEFAULT_LAYER_TABLES.items()):
         if not store.has_layer(layer):
-            lines.append(f"{layer}: ABSENT ({table} does not exist)")
+            why = "plans read the FCC's 2021 LTE map" if layer == "cell_coverage" else "no table"
+            lines.append(f"{layer}: ABSENT ({table}: {why})")
             continue
         with ctx.connection.cursor() as cursor:
             cursor.execute(
@@ -854,7 +1191,46 @@ def coverage_report(ctx: BuildContext) -> list[str]:
     lines.extend(
         feed_lines(read_feed_records(ctx.connection, ctx.spec.name), datetime.now(UTC).date())
     )
+    lines.extend(f"warning: {gap}" for gap in feed_gaps(ctx.connection, ctx.spec.name))
+    lines.extend(terrain_lines(ctx.spec.name))
+    lines.extend(f"age of {age.line()}" for age in ages(ctx.connection, ctx.spec))
+    lines.append("routing graph: {}, {}".format(*graph_state(ctx.spec, ctx.connection)))
+    found = jurisdictions_in(ctx) if _table_exists(ctx, "tiger", "boundaries") else []
+    lines.extend(uncovered_lines(found))
     return lines
+
+
+def terrain_lines(region: str) -> list[str]:
+    """One line per raster, with its resolution: "3DEP 1 m where available" (scope 5) is a
+    question about a region, and the ten-metre fallback is only visible if it is said."""
+    from longrun.core.data.rasters import STAGED_INDEX, terrain_root
+
+    index = terrain_root() / region / STAGED_INDEX
+    if not index.exists():
+        return ["terrain: not staged; plans read 3DEP 1/3 arc-second over the network (ADR 0089)"]
+    layers = json.loads(index.read_text(encoding="utf-8"))["layers"]
+    return [
+        f"{name}: {len(entry['tiles'])} source tile(s) of "
+        f"{entry.get('source_resolution_m', entry['resolution_m']):g} m read at "
+        f"{entry['resolution_m']:g} m, vintage {entry['vintage']}"
+        if entry["files"]
+        else f"{name}: none published over this region"
+        for name, entry in sorted(layers.items())
+    ]
+
+
+def uncovered_lines(found: list[Jurisdiction]) -> list[str]:
+    """Which jurisdictions no closure adapter answers for, by name (scope 13 step 4: "list
+    which adapters exist and which are missing"). A count cannot be acted on."""
+    covered = {j.id for j in adapter_coverage(found)[0]}
+    missing: dict[str, list[str]] = {}
+    for record in found:
+        if record.id not in covered:
+            missing.setdefault(record.level, []).append(record.name)
+    return [
+        f"no closure adapter for {len(names)} {level}: {', '.join(sorted(names))}"
+        for level, names in sorted(missing.items())
+    ]
 
 
 def feed_lines(records: list[Any], today: Any) -> list[str]:
@@ -896,6 +1272,47 @@ def _extract_arrived(step: str, previous: StepRecord, spec: RegionSpec) -> bool:
     )
 
 
+def _reopen(manifest: BuildManifest, step: str, why: str) -> bool:
+    """Mark a finished step as one to run again, before anything it depends on is touched."""
+    record = manifest.steps.get(step)
+    if record is None or not record.done:
+        return False
+    record.status, record.detail = "pending", why
+    return True
+
+
+def behind(ctx: BuildContext, step: str, record: StepRecord) -> str | None:
+    """Why a finished step has to run again, or None: what it was built from has moved on.
+
+    `regions.state` says how each is told. The manifest alone cannot: a step's record is true of
+    the day it ran, and the thing it read may have been renewed by a build that then died.
+    """
+    from longrun.core.data.rasters import terrain_root
+    from longrun.regions import state
+
+    if step == "graph":
+        # Asked of a blocked one too: the graph there is may have fallen behind since.
+        word, why = state.graph_state(ctx.spec, ctx.connection)
+        return why if word == state.STALE or (word == state.MISSING and record.done) else None
+    if not record.done:
+        return None
+    if step == "layers":
+        return state.layers_behind(ctx.spec, ctx.connection)
+    if step == "way_lts":
+        return state.levels_behind(ctx.spec, ctx.connection)
+    if step == "terrain":
+        return state.terrain_missing(terrain_root() / ctx.spec.name)
+    if step in _RECORDS_THE_EXTRACT and record.built_from:
+        now = state.loaded_osm(ctx.connection, ctx.spec.name)
+        if now != record.built_from:
+            return f"it read the streets of {record.built_from} and those loaded are of {now}"
+    return None
+
+
+#: Steps that match something onto `osm.ways` and keep only the result.
+_RECORDS_THE_EXTRACT = ("speed_surveys", "hpms")
+
+
 def build_region(
     spec: RegionSpec,
     connection: Any,
@@ -903,9 +1320,18 @@ def build_region(
     *,
     force: bool = False,
     only: list[str] | None = None,
+    skip: tuple[str, ...] = (),
+    refresh: list[str] | None = None,
     log: Callable[[str], None] = print,
 ) -> BuildManifest:
     """Run the five steps, skipping what a previous run finished (scope 13).
+
+    `refresh` names sources to renew (`freshness.SOURCES`): they are fetched again, the steps
+    that read them run again whatever the manifest says, and so does any step not yet finished.
+    The manifest says so before the first of them starts, so the steps a refresh did not finish
+    are run by the next build. That build loads what is on disk: it does not fetch what the
+    refresh had not, and the source keeps its old date until a refresh has (`freshness`). A
+    finished step runs again too when what it read has changed (`behind`).
 
     A step that raises is recorded as `failed` and the build stops there rather than
     carrying on: steps 2 and 4 depend on step 2's TIGER load, and a coverage report written
@@ -919,24 +1345,49 @@ def build_region(
         manifest_path=manifest_path,
         force=force,
         log=log,
+        refresh=frozenset(refresh or ()),
     )
+    again = {"coverage_report"} if refresh else set()
+    for name in refresh or ():
+        again.update(BY_NAME[name].steps)
 
+    def selected(step: str) -> bool:
+        return (not only or step in only) and step not in skip
+
+    before = manifest.steps.get("layers")
+    ctx.whole = before is not None and before.status == "done"
+    asked = "asked for by --force" if force else f"to renew {', '.join(refresh or ())}"
     for step in STEPS:
-        if only and step not in only:
+        if step in again or (force and selected(step)):
+            _reopen(manifest, step, asked)
+    if again or force:
+        manifest.save(manifest_path)
+
+    moved = False
+    for step in STEPS:
+        if not selected(step):
             continue
         previous = manifest.steps.get(step)
-        if previous is not None and previous.complete and not force:
+        if previous is not None and previous.complete and not force and step not in again:
             if _extract_arrived(step, previous, spec):
                 log(f"{step}: was blocked on a missing extract, which now exists")
-            else:
+            elif why := behind(ctx, step, previous):
+                log(f"{step}: {why}")
+            elif not (step == "coverage_report" and moved):
                 log(f"{step}: already {previous.status} at {previous.at}, skipping")
                 continue
 
         log(f"{step}: running")
+        moved = True
+        if _reopen(manifest, step, "started and not finished"):
+            manifest.save(manifest_path)
         started = time.perf_counter()
         try:
             record = STEP_FUNCTIONS[step](ctx)
         except Exception as exc:  # noqa: BLE001 - the manifest is the report
+            if connection is not None:
+                # The CLI commits what it is left with, and this is half of something.
+                connection.rollback()
             record = StepRecord(status="failed", detail=f"{type(exc).__name__}: {exc}")
             record.elapsed_s = time.perf_counter() - started
             manifest.record(step, record)
@@ -945,9 +1396,13 @@ def build_region(
             return manifest
 
         record.elapsed_s = time.perf_counter() - started
+        if step in _RECORDS_THE_EXTRACT and connection is not None:
+            record.built_from = loaded_osm(connection, spec.name)
         manifest.record(step, record)
         manifest.save(manifest_path)
         log(f"{step}: {record.status} in {record.elapsed_s:.0f}s - {record.detail}")
+        for warning in record.warnings:
+            log(f"  warning: {warning}")
 
     return manifest
 

@@ -107,6 +107,38 @@ section records that decision and how far it reaches.
   payload's grant. A second publisher whose payload is silent needs its own decision, by a
   person, recorded the same way.
 
+## Michigan and New Mexico, from the map their own page draws (2026-12-24)
+
+Both states' WZDx feeds need a key or do not answer. Each state's traveller map fills itself
+from one JSON document that answers without one, and the rule above fits both unchanged:
+every record is a single point, so none can fail a route.
+
+* Neither document is described anywhere, so each parser refuses to read a changed page as an
+  empty state, and a `network` test reads both live.
+* No terms were found for either (looked for 2026-12-24: `nmroads.com` publishes none and its
+  `robots.txt` disallows nothing; `michigan.gov`'s policy page answers 403 to a program). They
+  are read live, once per plan day, and nothing from them is recorded or committed. *(Amended
+  2026-12-27, [ADR 0145](0145-the-answers-of-a-plan-are-kept-by-default-and-no-env-file-is-read.md):
+  a runner's own cache kept them all the same. They are now held for one run.)*
+* Mi Drive gives whole days and leaves a nightly schedule in prose. NMRoads gives one point
+  for a closure that runs for miles and an expiry it sets itself, which is not read.
+
+## A point near the route is told, not dropped (2026-12-24)
+
+A point more than 60 m from the route raised nothing, while the coverage line said the state
+had been checked. A route that crossed the same closed highway 300 m further on was told
+nothing at all.
+
+* **Within 400 m, a road closure given as one point is a soft flag**, `closure_point_nearby`:
+  "given as one point, 230 m from the route ... how far the closure runs is not stated, so it
+  may or may not reach the route". 400 m is the corridor the adapters are asked for.
+* One flag a segment, naming the nearest and counting the rest. A severity of 0.2 is under
+  every other closure flag's: it is a reason to look, not evidence about the route.
+* Lane closures and ones over by the time the runner arrives stay out.
+* **A source that has only points says so** on its coverage line: Michigan, New Mexico,
+  Oklahoma, Chicago, Louisville and the Chequamegon-Nicolet forest. New York and King County
+  publish points beside lines, so theirs do not.
+
 ## What would make us revisit
 
 * **A Caltrans feed that draws its closures**, such as a WZDx feed from Caltrans, or LCS

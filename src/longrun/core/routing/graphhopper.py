@@ -30,13 +30,33 @@ than fails.
 
 from __future__ import annotations
 
+import itertools
+import re
+import time
+from bisect import bisect_right
+from ipaddress import ip_address
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from longrun.core.data.cache import CacheMiss
-from longrun.core.geo.gpx import DEFAULT_DEDUPE_M, cumulative_after_normalize
-from longrun.core.models.geometry import LatLon, Route, RouteSource
-from longrun.core.models.routing import NOT_REQUESTED, NOT_RETURNED, Cue, CueSheet
-from longrun.core.routing.base import CostingModel, NoRouteError, RouterUnavailable
+from longrun.core.geo.gpx import DEFAULT_DEDUPE_M, cumulative_after_normalize, densify, normalize
+from longrun.core.models.context import BudgetExceeded
+from longrun.core.models.geometry import LatLon, Pin, Route, RoutePoint, RouteSource
+from longrun.core.models.routing import (
+    FERRY,
+    FERRY_SIGN,
+    NOT_REQUESTED,
+    NOT_RETURNED,
+    Cue,
+    CueSheet,
+    flag_ambiguity,
+)
+from longrun.core.routing.base import (
+    CostingModel,
+    NoRouteError,
+    RouterTooSlow,
+    RouterUnavailable,
+)
 from longrun.core.routing.custom_model import (
     COLLECTOR_ROAD_CLASSES,
     PATH_ROAD_CLASSES,
@@ -46,7 +66,8 @@ from longrun.core.routing.detour import detour_area, detour_waypoints
 from longrun.core.routing.tuning import RouteSummary, WayClass
 
 if TYPE_CHECKING:  # pragma: no cover
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 
 #: Where a local GraphHopper listens, and the environment variable that moves it.
 DEFAULT_URL = "http://localhost:8989"
@@ -56,16 +77,37 @@ URL_ENV_VAR = "LONGRUN_GRAPHHOPPER_URL"
 #: for a server that is starting up or swapping, not for the routing itself.
 TIMEOUT_S = 30.0
 
+#: How much longer than its limit the server has to send what it found.
+ANSWER_GRACE_S = 2.0
+
+#: How far a match looks for the way from one point of a line to the next, in junctions, and how
+#: near each other a line's points are for that to be plenty (ADR 0131). The server tries every
+#: street near a point against every one near the next, and where two of those hardly connect it
+#: walks the whole city to find that out: a stored 104 km plan that left Boston by ferry took it
+#: 36 s of the 30 it is given. No plan drawn now goes by boat, and a runner's own GPX still may.
+#: With points 200 m apart 500 junctions were enough on every line measured; a line this project
+#: draws has one at least every 50 m.
+MATCH_NODES = 1000
+MATCH_GAP_M = 100.0
+
 #: GraphHopper's own profile names, as `deploy/graphhopper/config-bayarea-lts.yml` defines
 #: them. `car` exists for `crew_points`' drive times (scope 7.7), not for runners.
 FOOT_PROFILE = "foot"
 CAR_PROFILE = "car"
+
+#: No boat, in a route on foot. GraphHopper's foot profile takes one, and paces it as running:
+#: a run from Long Wharf to East Boston was 1.8 km, 0.9 km of it by water. Sent with every
+#: request, because a rule in the router's own configuration wants its graph built again.
+NO_FERRY: dict[str, str] = {"if": "road_environment == FERRY", "multiply_by": "0"}
 
 
 #: The path details a route summary is read from: the three encoded values
 #: `tuning.WayClass` is made of, asked for in the router's own vocabulary so a summary
 #: counts exactly what a custom model's terms can match (ADR 0020, amended in M23).
 SUMMARY_DETAILS: tuple[str, ...] = ("lts", "surface", "road_class")
+
+#: The same and which way each edge is, for lines that are matched against a history.
+MATCH_DETAILS: tuple[str, ...] = ("osm_way_id", *SUMMARY_DETAILS)
 
 
 def url_from_env(env: dict[str, str] | None = None) -> str:
@@ -96,6 +138,15 @@ def _area_ids(polygons: list[dict[str, Any]]) -> list[str]:
             area_id = f"{area_id}_{index}"
         out.append(area_id)
     return out
+
+
+def _area_priority(polygon: dict[str, Any]) -> str:
+    """What an area multiplies priority by: closed, unless it is one that says otherwise.
+
+    Only `avoid.street_area` says so, for the corners beside a street's crossings.
+    """
+    said = (polygon.get("properties") or {}).get("multiply_by")
+    return f"{float(said):g}" if said else "0"
 
 
 def route_body(
@@ -149,20 +200,113 @@ def route_body(
         }
         model.setdefault("priority", [])
         model["priority"] = list(model["priority"]) + [
-            {"if": f"in_{feature['id']}", "multiply_by": "0"}
-            for feature in model["areas"]["features"]
+            {"if": f"in_{area_id}", "multiply_by": _area_priority(polygon)}
+            for area_id, polygon in zip(ids, avoid_polygons, strict=True)
         ]
+    if profile == FOOT_PROFILE:
+        model["priority"] = [*model.get("priority", ()), NO_FERRY]
     if model:
         body["custom_model"] = model
     if alternatives > 0:
         body["algorithm"] = "alternative_route"
-        body["alternative_route.max_paths"] = alternatives
+        body[MAX_PATHS] = alternatives
     if details:
         # Per-interval values of the named encoded values, indexed into `points`. Absent
         # unless asked for, and keyed in `cached.route_args` only when present, so every
         # request recorded before M23 hashes as it always did.
         body["details"] = list(details)
     return body
+
+
+MAX_PATHS = "alternative_route.max_paths"
+
+#: How far a place somebody gave may be moved before it is asked whether it was on a bridge or in
+#: a tunnel, and how near one it then has to be (ADR 0139). Of 937 mapped places within 40 m of
+#: one, two were taken onto it; of the bridges whose middle was moved that far, every one. The
+#: width of a deck is in the second: its walkway is up to 12 m from the middle of the road.
+GIVEN_FAR_M = 50.0
+NEAR_M = 15.0
+
+#: The same for a pin, which is on its line exactly where the line was drawn and as near as a
+#: watch where it was supplied. Between `PIN_FAR_M` and `NEAR_M` only the first kind is moved:
+#: a noisy line on a street over a tunnel is as near the tunnel as it is the street.
+PIN_FAR_M = 5.0
+PIN_ON_M = 1.0
+
+#: What is still kept off when a point is asked for where it is. A boat, always, and a tunnel for
+#: a car: a crew is met on the ground over it.
+KEPT_OFF: dict[str, list[str]] = {FOOT_PROFILE: ["ferry"], CAR_PROFILE: ["ferry", "tunnel"]}
+
+
+def where_asked(
+    ask: Callable[[dict[str, Any], list[LatLon]], list[dict[str, Any]]],
+    body: dict[str, Any],
+    waypoints: Sequence[LatLon],
+) -> list[dict[str, Any]]:
+    """The router's answer, with no point moved off the bridge or out of the tunnel it is on.
+
+    Every region's router is configured to take a point to the nearest way that is neither
+    (`routing.snap_preventions_default`), and says where it took it. That is right for a place
+    beside or over one: a corner above a tunnel must not begin inside it. So the router is asked
+    without that rule only where it moved a point far, and the answer is used only where that puts
+    the point back. The rule holds for a whole request, so a point that is not in question is asked
+    for where the first answer had it.
+
+    The first answer stands where another cannot be had.
+    """
+    first = ask(body, list(waypoints))
+    kept_off = {"snap_preventions": KEPT_OFF[body["profile"]]}
+    alone = {key: body[key] for key in body if key not in ("details", "algorithm", MAX_PATHS)}
+
+    def is_on_one(point: LatLon, was_m: float) -> bool:
+        """Asked of the point by itself. A place in a park is as far from any way, and there the
+        line, which can be 100 km, is not asked for twice to find that out."""
+        at = [point.lon, point.lat]
+        found = ask({**alone, "instructions": False, "points": [at, at], **kept_off}, [point] * 2)
+        return any(_is_back(point, was_m, now_m) for now_m in _moved_m(found, [point] * 2))
+
+    try:
+        moved = [
+            i
+            for i, (point, was_m) in enumerate(
+                zip(waypoints, _moved_m(first, waypoints), strict=False)
+            )
+            if _is_far(point, was_m) and is_on_one(point, was_m)
+        ]
+        if not moved:
+            return first
+        there = first[0]["snapped_waypoints"]["coordinates"]
+        points = [
+            point if i in moved else LatLon(lat=float(there[i][1]), lon=float(there[i][0]))
+            for i, point in enumerate(waypoints)
+        ]
+        again = [[point.lon, point.lat] for point in points]
+        return ask({**body, "points": again, **kept_off}, points)
+    except (NoRouteError, RouterUnavailable, BudgetExceeded):
+        return first
+
+
+def _moved_m(paths: list[dict[str, Any]], waypoints: Sequence[LatLon]) -> list[float]:
+    """How far the router took each point to reach a way, or nothing where it did not say."""
+    from longrun.core.geo.gpx import haversine_m
+
+    there = ((paths[0].get("snapped_waypoints") or {}) if paths else {}).get("coordinates") or []
+    if len(there) != len(waypoints):
+        return []
+    return [
+        haversine_m(p.lat, p.lon, float(at[1]), float(at[0]))
+        for p, at in zip(waypoints, there, strict=True)
+    ]
+
+
+def _is_far(point: LatLon, moved_m: float) -> bool:
+    return moved_m > (PIN_FAR_M if isinstance(point, Pin) else GIVEN_FAR_M)
+
+
+def _is_back(point: LatLon, was_m: float, now_m: float) -> bool:
+    if isinstance(point, Pin) and was_m <= NEAR_M:
+        return now_m <= PIN_ON_M
+    return now_m <= NEAR_M
 
 
 def path_way_classes(path: dict[str, Any]) -> list[tuple[WayClass, float]]:
@@ -215,6 +359,99 @@ def path_way_classes(path: dict[str, Any]) -> list[tuple[WayClass, float]]:
     return out
 
 
+#: Asked of every route and every match: which OSM way each edge is.
+WAY_ID_DETAIL = "osm_way_id"
+
+
+def _with_way_ids(
+    points: list[RoutePoint], path: dict[str, Any], raw: list[tuple[float, float, float | None]]
+) -> list[RoutePoint]:
+    """The decoded points, each knowing the OSM way the router drew it along.
+
+    GraphHopper's `[from, to, value]` ranges count the points **it** sent, and `normalize`
+    then drops some of those and `densify` adds others, so a range read against the decoded
+    points put every id some way along from where it belonged and left the end of the route
+    with none (ADR 0090). They meet at the one thing both have: distance along the line.
+
+    An edge runs from its first point up to its last, so a point where two ways meet is on
+    the one being entered, and the finish is on the one it ends.
+    """
+    edges: list[int | None] = [None] * (len(raw) - 1)
+    for entry in (path.get("details") or {}).get(WAY_ID_DETAIL) or []:
+        try:
+            start, end, value = int(entry[0]), int(entry[1]), entry[2]
+        except (TypeError, ValueError, IndexError):
+            continue
+        if value is not None:
+            for index in range(max(start, 0), min(end, len(edges))):
+                edges[index] = int(value)
+    if not any(edges):
+        return points
+    along = cumulative_after_normalize(raw)
+    # A centimetre of slack: `densify` measures the line again, and a vertex it leaves in
+    # place comes back a rounding error short of itself.
+    return [
+        p.model_copy(
+            update={
+                "way_id": edges[
+                    min(max(bisect_right(along, p.cum_dist_m + 0.01) - 1, 0), len(edges) - 1)
+                ]
+            }
+        )
+        for p in points
+    ]
+
+
+def encoded_along(path: dict[str, Any]) -> list[tuple[float, dict[str, Any]]]:
+    """The graph's own values along a routed path: `(from_m, {name: value})`, in order.
+
+    Metres and not point indices, for `_with_way_ids`'s reason: the decoded line has other
+    points. A new entry starts wherever any value changes, and `lts` 0 is None, a way the
+    importer could not score (docs/tuning.md).
+    """
+    raw: list[tuple[float, float, float | None]] = [
+        (float(c[1]), float(c[0]), None)
+        for c in (path.get("points") or {}).get("coordinates") or []
+    ]
+    if len(raw) < 2:
+        return []
+    edges: list[dict[str, Any]] = [{} for _ in range(len(raw) - 1)]
+    for name, intervals in (path.get("details") or {}).items():
+        if name == WAY_ID_DETAIL:
+            continue
+        for start, end, value in intervals:
+            for index in range(max(int(start), 0), min(int(end), len(edges))):
+                edges[index][name] = None if name == "lts" and value == 0 else value
+    along = cumulative_after_normalize(raw)
+    out: list[tuple[float, dict[str, Any]]] = []
+    for at, values in zip(along, edges, strict=False):
+        if not out or out[-1][1] != values:
+            out.append((at, values))
+    return out
+
+
+def _edges_under(path: dict[str, Any], route: Route) -> list[int]:
+    """The index of the server's own edge under each point of the route decoded from it.
+
+    `path_to_route` drops near-duplicate points and fills long gaps, so point *n* of the
+    route is not point *n* of the path - and every `details` range indexes the path.
+    `cumulative_after_normalize` says where each of the server's points landed on the
+    decoded line. Where several landed on one place, the last of them starts the edge that
+    leaves it. The last point belongs to the last edge.
+    """
+    coordinates = (path.get("points") or {}).get("coordinates") or []
+    landed = cumulative_after_normalize([(float(c[1]), float(c[0]), None) for c in coordinates])
+    last = max(len(landed) - 2, 0)
+    # 5 cm: `densify` re-adds the distances, and a point is at least a metre from the next.
+    return [min(bisect_right(landed, p.cum_dist_m + 0.05) - 1, last) for p in route.points]
+
+
+def _way_ids_on(path: dict[str, Any], route: Route) -> list[int | None]:
+    """The OSM way under each point of a decoded route."""
+    ids = path_way_ids(path)
+    return [ids[edge] for edge in _edges_under(path, route)]
+
+
 def path_to_summary(path: dict[str, Any], name: str) -> RouteSummary:
     """A routed path as metres per way class - what a preference pair stores (ADR 0020)."""
     return RouteSummary.from_ways(name, path_way_classes(path))
@@ -234,8 +471,6 @@ def path_to_route(path: dict[str, Any], route_id: str, source: RouteSource = "ge
     proportional fill would put segment boundaries in the wrong place on any path whose
     points are unevenly spaced, which is every path a router returns.
     """
-    from longrun.core.geo.gpx import densify, normalize
-
     coordinates = (path.get("points") or {}).get("coordinates") or []
     if len(coordinates) < 2:
         raise NoRouteError(
@@ -249,14 +484,26 @@ def path_to_route(path: dict[str, Any], route_id: str, source: RouteSource = "ge
     # nothing along a straight street, which is coarser than every per-point measurement in
     # the system assumes. Running `normalize` first means the deduplication sees the
     # router's own points rather than the ones interpolation just invented.
-    points = densify(normalize([(float(c[1]), float(c[0]), None) for c in coordinates]))
+    raw: list[tuple[float, float, float | None]] = [
+        (float(c[1]), float(c[0]), None) for c in coordinates
+    ]
+    points = densify(normalize(raw))
     if len(points) < 2:
         raise NoRouteError(
             LatLon(lat=float(coordinates[0][1]), lon=float(coordinates[0][0])),
             LatLon(lat=float(coordinates[-1][1]), lon=float(coordinates[-1][0])),
             detail="the router returned a path with no length",
         )
-    return Route(id=route_id, points=points, source=source)
+    return Route(id=route_id, points=_with_way_ids(points, path, raw), source=source)
+
+
+def on_this_machine(url: str) -> bool:
+    """Whether a URL is a loopback address, by its host as written: no name is looked up."""
+    host = urlsplit(url).hostname or ""
+    try:
+        return host == "localhost" or ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class GraphHopperRouter:
@@ -264,9 +511,14 @@ class GraphHopperRouter:
 
     name = "graphhopper"
 
+    #: Told before a second request is made for one question, by whoever counts them.
+    spend_again: Callable[[], None] | None = None
+
     def __init__(self, url: str | None = None, timeout_s: float = TIMEOUT_S) -> None:
         self.url = (url or url_from_env()).rstrip("/")
         self.timeout_s = timeout_s
+        #: Whether asking it is an outside call (scope 6.4, ADR 0154).
+        self.here = on_this_machine(self.url)
 
     # --- the protocol ---------------------------------------------------
 
@@ -277,8 +529,10 @@ class GraphHopperRouter:
         avoid_polygons: list[dict[str, Any]] | None = None,
         custom_model: CostingModel | None = None,
     ) -> Route:
-        paths = self.paths(route_body(waypoints, profile, avoid_polygons, custom_model), waypoints)
-        return path_to_route(paths[0], route_id="generated")
+        body = route_body(
+            waypoints, profile, avoid_polygons, custom_model, details=(WAY_ID_DETAIL,)
+        )
+        return path_to_route(where_asked(self.paths, body, waypoints)[0], route_id="generated")
 
     def route_cues(
         self,
@@ -288,8 +542,15 @@ class GraphHopperRouter:
         custom_model: CostingModel | None = None,
     ) -> tuple[Route, CueSheet]:
         """One request, two decoders - the route and its turns from the same path."""
-        body = route_body(waypoints, profile, avoid_polygons, custom_model, instructions=True)
-        paths = self.paths(body, waypoints)
+        body = route_body(
+            waypoints,
+            profile,
+            avoid_polygons,
+            custom_model,
+            instructions=True,
+            details=(WAY_ID_DETAIL,),
+        )
+        paths = where_asked(self.paths, body, waypoints)
         return path_to_route(paths[0], route_id="generated"), cue_sheet_of(paths[0])
 
     def route_summaries(
@@ -315,9 +576,18 @@ class GraphHopperRouter:
             avoid_polygons,
             custom_model,
             alternatives=alternatives if len(waypoints) == 2 else 0,
-            details=summary_details(has_lts=has_lts),
+            details=(*summary_details(has_lts=has_lts), WAY_ID_DETAIL),
         )
-        return summaries_of(self.paths(body, waypoints), name)
+        return summaries_of(where_asked(self.paths, body, waypoints), name)
+
+    def drive_legs(self, waypoints: list[LatLon]) -> list[DriveLeg]:
+        """The drive between each two consecutive points, on the car profile (scope 7.7)."""
+        return legs_of(where_asked(self.paths, drive_body(waypoints), waypoints)[0])
+
+    def walks_m(self, here: LatLon, places: list[LatLon], *, back: bool = False) -> list[float]:
+        """The walk to each place, or `back` from it, in metres (scope 7.7, ADR 0146)."""
+        paths = self.paths(walk_body(here, places), walk_points(here, places))
+        return walks_of(paths[0], here, places, back=back)
 
     def alternatives(
         self,
@@ -360,9 +630,9 @@ class GraphHopperRouter:
             return []
 
         if around is None:
-            waypoints = [
-                LatLon(lat=gpx.points[0].lat, lon=gpx.points[0].lon),
-                LatLon(lat=gpx.points[-1].lat, lon=gpx.points[-1].lon),
+            waypoints: list[LatLon] = [
+                Pin(lat=gpx.points[0].lat, lon=gpx.points[0].lon),
+                Pin(lat=gpx.points[-1].lat, lon=gpx.points[-1].lon),
             ]
             areas = list(avoid_polygons or [])
         else:
@@ -382,14 +652,15 @@ class GraphHopperRouter:
             # this method would then swallow into an empty list - a detour that silently
             # never happens.
             alternatives=k if len(waypoints) == 2 else 0,
+            details=(WAY_ID_DETAIL,),
         )
         try:
-            paths = self.paths(body, waypoints)
+            paths = where_asked(self.paths, body, waypoints)
         except (RouterUnavailable, NoRouteError):
             # An alternatives failure degrades scope 8.1 step 6 to flag-but-don't-fix,
             # exactly as `NullRouter` does. It must never take a plan down.
             return []
-        return [path_to_route(path, route_id=f"alt-{index}") for index, path in enumerate(paths)]
+        return lines_of(paths, "alt")
 
     def map_match(self, track: Route) -> tuple[Route, list[int | None]]:
         """Snap a track to the graph, returning per-point OSM way ids where the server can.
@@ -399,14 +670,117 @@ class GraphHopperRouter:
         enabled returns the track unchanged with no ids, which is what `NullRouter` does —
         an unmatched route is still scoreable from geometry alone.
         """
+        try:
+            return self.match_ids(track)
+        except RouterUnavailable:
+            return track, [None] * len(track.points)
+
+    def match_ids(self, track: Route) -> tuple[Route, list[int | None]]:
+        """`map_match`, raising `RouterUnavailable` when it was not this ground's graph that
+        answered: nothing did, or another city's router. The fall-back reads the same either
+        way, and only the graph's own "no match" is worth remembering."""
+        path = self._match(track, ("osm_way_id",))
+        if path is None:
+            return track, [None] * len(track.points)
+        # The track's own provenance, not this decoder's default: a match is a *reading*
+        # of the line it was given, snapped to the graph, and calling a matched user GPX
+        # "generated" would file the runner's own route under the router's name.
+        matched = path_to_route(path, route_id=track.id, source=track.source)
+        return matched, _way_ids_on(path, matched)
+
+    def matched_classes(
+        self, track: Route, *, has_lts: bool = True
+    ) -> tuple[Route, list[int | None], list[WayClass]]:
+        """`map_match`, plus what each point's edge is made of (scope 6.2's surfaces).
+
+        One request for both, because a history is hundreds of activities. Not on the
+        `Router` protocol: only `ingest-history` and `tune --history` ask, by name.
+
+        Asked again without `lts` when the first answer is nothing: a graph built without
+        the LTS importer refuses the detail, and its way ids and surfaces are still good.
+        """
+        path = self._match(track, ("osm_way_id", *summary_details(has_lts=has_lts)))
+        if path is None and has_lts:
+            path = self._match(track, ("osm_way_id", *summary_details(has_lts=False)))
+        if path is None:
+            raise RouterUnavailable("the server did not match this track")
+        matched = path_to_route(path, route_id=track.id, source=track.source)
+        classes = [klass for klass, _ in path_way_classes(path)]
+        return (
+            matched,
+            _way_ids_on(path, matched),
+            [classes[edge] for edge in _edges_under(path, matched)],
+        )
+
+    def _match(self, track: Route, details: Sequence[str]) -> dict[str, Any] | None:
+        """The match with these details, or `None` when this ground's graph has none to give."""
+        try:
+            return self._matched(track, details=list(details))
+        except NoRouteError as exc:
+            if exc.elsewhere(track.points):
+                raise RouterUnavailable(str(exc)) from exc
+            return None
+        except (CacheMiss, RouterUnavailable):
+            # Never swallowed. `CacheMiss` is a `LookupError`, so the bare handler below
+            # would turn an offline miss into a silent fall-back to geometric snapping -
+            # a wrong answer that looks exactly like a right one, in the one place the
+            # whole cassette design exists to make loud. Scope 4.4's rule, and M5.4's.
+            raise
+        except Exception as exc:  # matching is optional, so `map_match` falls back
+            raise RouterUnavailable(f"no match from GraphHopper at {self.url}: {exc}") from exc
+
+    def match_cues(self, track: Route) -> CueSheet:
+        """The turns along a line somebody already has, by matching it to the graph (7.2)."""
+        return cue_sheet_of(self.match_path(track))
+
+    # --- transport ------------------------------------------------------
+
+    def match_path(self, track: Route) -> dict[str, Any]:
+        """The server's raw answer to `/match` with instructions, as `paths` is for `/route`.
+
+        Raises where `map_match` falls back. A route scores without its way ids, so a match
+        that fails is a lowered confidence there; a cue sheet with no turns in it is a claim.
+        """
+        return self._matched(track, instructions="true")
+
+    def _matched(self, track: Route, **asked: Any) -> dict[str, Any]:
+        """What `/match` says of a line, raising whatever kept it from being an answer.
+
+        A line whose points are close together is asked about with a limit on how far the server
+        looks between two of them. A line that was drawn gets the same answer with it. One that
+        leaves the streets, or a noisy recording, may need a long way round to be matched at all,
+        so a refusal is asked again without it, in the time the first one left. On about one noisy
+        recording in fifty it answers with another line, and neither is the better one (ADR 0131).
+        """
+        if not _is_close_set(track):
+            return self._match_once(track, self.timeout_s, asked)
+        until = time.perf_counter() + self.timeout_s
+        try:
+            limited = {**asked, "max_visited_nodes": MATCH_NODES}
+            return self._match_once(track, self.timeout_s, limited)
+        except NoRouteError as exc:
+            if exc.elsewhere(track.points):
+                raise
+        if self.spend_again is not None:
+            self.spend_again()
+        return self._match_once(track, max(until - time.perf_counter(), 1.0), asked)
+
+    def _match_once(self, track: Route, wait_s: float, asked: dict[str, Any]) -> dict[str, Any]:
+        """One `POST /match`.
+
+        One request however long the line is. Cut into pieces and joined, a line that comes back
+        over its own ground is told another turn there: the server splits a street wherever a
+        point of the line falls on it, and a piece has only its own points (ADR 0090).
+
+        **A GPX body, not JSON.** `/match` is a different endpoint from `/route` with a
+        different content type, and posting JSON to it returns `415 Unsupported Media Type` -
+        which this used to swallow into "no match", so every generated route silently fell
+        back to no way ids at all.
+        """
         import httpx
 
         from longrun.core.geo.gpx import gpx_string
 
-        # **A GPX body, not JSON.** `/match` is a different endpoint from `/route` with a
-        # different content type, and posting JSON to it returns `415 Unsupported Media
-        # Type` - which this used to swallow into "no match", so every generated route
-        # silently fell back to no way ids at all.
         try:
             response = httpx.post(
                 f"{self.url}/match",
@@ -414,32 +788,38 @@ class GraphHopperRouter:
                 headers={"Content-Type": "application/gpx+xml"},
                 params={
                     "profile": FOOT_PROFILE,
-                    "details": "osm_way_id",
                     "points_encoded": "false",
                     "ch.disable": "true",
+                    **asked,
                 },
-                timeout=self.timeout_s,
+                timeout=wait_s,
             )
-            response.raise_for_status()
-            paths = response.json().get("paths") or []
-        except CacheMiss:
-            # Never swallowed. `CacheMiss` is a `LookupError`, so the bare handler below
-            # would turn an offline miss into a silent fall-back to geometric snapping -
-            # a wrong answer that looks exactly like a right one, in the one place the
-            # whole cassette design exists to make loud. Scope 4.4's rule, and M5.4's.
-            raise
-        except Exception:  # noqa: BLE001 - matching is optional, geometry is not
-            return track, [None] * len(track.points)
+        except httpx.HTTPError as exc:
+            raise RouterUnavailable(f"no GraphHopper at {self.url}: {exc}") from exc
+        ends = [LatLon(lat=p.lat, lon=p.lon) for p in (track.points[0], track.points[-1])]
+        if response.status_code >= 400:
+            raise self._refused(response, track.points, says_edges=False)
+        paths = response.json().get("paths") or []
         if not paths:
-            return track, [None] * len(track.points)
+            raise NoRouteError(
+                ends[0], ends[1], detail="the line could not be matched to the graph"
+            )
+        return dict(paths[0])
 
-        # The track's own provenance, not this decoder's default: a match is a *reading*
-        # of the line it was given, snapped to the graph, and calling a matched user GPX
-        # "generated" would file the runner's own route under the router's name.
-        matched = path_to_route(paths[0], route_id=track.id, source=track.source)
-        return matched, _way_ids_per_point(paths[0], len(matched.points))
+    def encoded_values(self) -> frozenset[str]:
+        """What a custom model may name on this graph, from `GET /info`.
 
-    # --- transport ------------------------------------------------------
+        Asked before a slope is named: a graph without one refuses the whole request, and
+        that refusal reads as "no route between these points".
+        """
+        import httpx
+
+        try:
+            response = httpx.get(f"{self.url}/info", timeout=self.timeout_s)
+            response.raise_for_status()
+            return frozenset(response.json().get("encoded_values") or {})
+        except (httpx.HTTPError, ValueError) as exc:
+            raise RouterUnavailable(f"no GraphHopper at {self.url}: {exc}") from exc
 
     def paths(self, body: dict[str, Any], waypoints: Sequence[LatLon]) -> list[dict[str, Any]]:
         """Post a routing request and return the server's **raw** path dicts.
@@ -452,17 +832,141 @@ class GraphHopperRouter:
         """
         import httpx
 
+        # The server is told the limit too. Without it a search nobody is waiting for any more
+        # goes on at full tilt: one abandoned set of alternatives over 80 km kept the graph
+        # busy for minutes, and every later request timed out behind it (ADR 0090). It goes in
+        # here and not in `route_body`, whose contents are what a recording is keyed on.
+        limit_s = self.timeout_s
+        sent = {**body, "timeout_ms": int(limit_s * 1000)}
+        too_slow = f"GraphHopper at {self.url} did not finish within {limit_s:.0f} s"
+        begun = time.monotonic()
         try:
-            response = httpx.post(f"{self.url}/route", json=body, timeout=self.timeout_s)
+            response = httpx.post(f"{self.url}/route", json=sent, timeout=limit_s + ANSWER_GRACE_S)
+        except httpx.ReadTimeout as exc:
+            raise RouterTooSlow(too_slow) from exc
         except httpx.HTTPError as exc:
             raise RouterUnavailable(f"no GraphHopper at {self.url}: {exc}") from exc
 
         if response.status_code >= 400:
-            raise _routing_error(response, waypoints)
+            # A search cut off at its limit answers "Connection between locations not found",
+            # word for word what it says of two points with no path between them. Recorded as
+            # that, it would be believed for as long as the graph lasts.
+            if time.monotonic() - begun >= limit_s:
+                raise RouterTooSlow(too_slow)
+            raise self._refused(response, waypoints)
         paths = response.json().get("paths") or []
         if not paths:
             raise NoRouteError(waypoints[0], waypoints[-1], detail="the router returned no paths")
         return list(paths)
+
+    def _refused(
+        self, response: Any, points: Sequence[LatLon | RoutePoint], *, says_edges: bool = True
+    ) -> Exception:
+        """`_routing_error`, naming this router when it serves none of the ground asked about.
+
+        `/route` says where its graph ends and `/match` only that the track is broken, so a
+        refusal without edges is checked against `/info`.
+        """
+        ends = [LatLon(lat=p.lat, lon=p.lon) for p in (points[0], points[-1])]
+        error = _routing_error(response, ends)
+        if not isinstance(error, NoRouteError):
+            return error
+        if error.bounds is None and not says_edges:
+            error.bounds = self._bounds()
+        if not error.elsewhere(points) or error.bounds is None:
+            return error
+        west, south, east, north = error.bounds
+        return NoRouteError(
+            ends[0],
+            ends[1],
+            detail=f"the router at {self.url} is another area's, latitude {south:.2f} to "
+            f"{north:.2f} and longitude {west:.2f} to {east:.2f} ({error.detail})",
+            bounds=error.bounds,
+        )
+
+    def _bounds(self) -> tuple[float, float, float, float] | None:
+        """West, south, east and north of the graph this server holds, if it says."""
+        import httpx
+
+        try:
+            box = httpx.get(f"{self.url}/info", timeout=self.timeout_s).json()["bbox"]
+            west, south, east, north = (float(each) for each in box[:4])
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
+        return west, south, east, north
+
+
+@dataclass(frozen=True)
+class DriveLeg:
+    """One drive between two points."""
+
+    seconds: float
+    metres: float
+
+
+#: GraphHopper's per-leg path details: one interval per pair of consecutive points.
+LEG_DETAILS = ("leg_time", "leg_distance")
+
+
+def _is_close_set(track: Route) -> bool:
+    """Whether every point of a line is near enough the next for `MATCH_NODES` to be plenty."""
+    marks = [p.cum_dist_m for p in track.points]
+    return all(b - a <= MATCH_GAP_M for a, b in itertools.pairwise(marks))
+
+
+def drive_body(waypoints: Sequence[LatLon]) -> dict[str, Any]:
+    """One request for every leg, rather than one per leg."""
+    return route_body(waypoints, CAR_PROFILE, details=LEG_DETAILS)
+
+
+#: What tells one walk from the next. Of its own, so that no answer to another question has it.
+WALK_DETAILS = ("leg_distance",)
+
+
+def walk_points(here: LatLon, places: Sequence[LatLon]) -> list[LatLon]:
+    """Out to each place and back again: every walk in one request and not one each."""
+    return [here, *(point for place in places for point in (place, here))]
+
+
+def walk_body(here: LatLon, places: Sequence[LatLon]) -> dict[str, Any]:
+    return route_body(walk_points(here, places), FOOT_PROFILE, details=WALK_DETAILS)
+
+
+def walks_of(
+    path: dict[str, Any], here: LatLon, places: Sequence[LatLon], *, back: bool = False
+) -> list[float]:
+    """The walk from `here` to each of `places`, or `back` from each, off a path that was asked for
+    with `walk_body`. What the router moved a point by to reach a way is walked too."""
+    points = walk_points(here, places)
+    legs = [float(m) for _, _, m in (path.get("details") or {}).get("leg_distance") or []]
+    if len(legs) != len(points) - 1:
+        raise RouterUnavailable("the router's answer has no length for each walk")
+    moved = _moved_m([path], points) or [0.0] * len(points)
+    return [legs[2 * n + back] + moved[0] + moved[2 * n + 1] for n in range(len(places))]
+
+
+def legs_of(path: dict[str, Any]) -> list[DriveLeg]:
+    """The legs of a path that was asked for `LEG_DETAILS`. Times arrive in milliseconds."""
+    details = path.get("details") or {}
+    return [
+        DriveLeg(seconds=float(ms) / 1000.0, metres=float(m))
+        for (_, _, ms), (_, _, m) in zip(
+            details.get("leg_time") or [], details.get("leg_distance") or [], strict=True
+        )
+    ]
+
+
+def lines_of(paths: list[dict[str, Any]], name: str) -> list[Route]:
+    """Every path that goes anywhere. The two ends of a flagged stretch can be one place, on a
+    line that runs up a street and back, and the way between them is then no line at all: it
+    took down the repair of an 80 km GPX."""
+    out = []
+    for index, path in enumerate(paths):
+        try:
+            out.append(path_to_route(path, route_id=f"{name}-{index}"))
+        except NoRouteError:
+            continue
+    return out
 
 
 def summaries_of(paths: list[dict[str, Any]], name: str) -> list[tuple[Route, RouteSummary]]:
@@ -492,39 +996,70 @@ def _routing_error(response: Any, waypoints: Sequence[LatLon]) -> Exception:
     # never record as "no route" (`CachedRouter` records the graph's answers, M28).
     if response.status_code >= 500 or response.status_code in (408, 429):
         return RouterUnavailable(f"GraphHopper returned {response.status_code}: {detail}")
-    return NoRouteError(waypoints[0], waypoints[-1], detail=detail)
+    return no_route(waypoints, detail)
 
 
-def _way_ids_per_point(path: dict[str, Any], point_count: int) -> list[int | None]:
-    """Expand GraphHopper's `[from, to, value]` detail ranges into one id per point.
+def path_way_ids(path: dict[str, Any]) -> list[int | None]:
+    """The OSM way of each of a path's own points, where `osm_way_id` was asked for.
 
     The ranges are over *point indices* and are half-open at the end, which is the detail
     that makes an off-by-one here invisible: a route would score with every way id shifted
     one point along, and every tag-driven scorer would quietly describe the wrong way.
     """
-    ids: list[int | None] = [None] * point_count
-    for entry in (path.get("details") or {}).get("osm_way_id") or []:
+    ids: list[int | None] = [None] * len((path.get("points") or {}).get("coordinates") or [])
+    for entry in (path.get("details") or {}).get(WAY_ID_DETAIL) or []:
         try:
             start, end, value = int(entry[0]), int(entry[1]), entry[2]
         except (TypeError, ValueError, IndexError):
             continue
         if value is None:
             continue
-        for index in range(max(start, 0), min(end, point_count)):
+        for index in range(max(start, 0), min(end, len(ids))):
             ids[index] = int(value)
     return ids
+
+
+_BOUNDS = re.compile(r"the bounds are: ([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)")
+
+
+_LOST_POINT = re.compile(r"Cannot find point (\d+)")
+
+
+def no_route(waypoints: Sequence[LatLon], detail: str) -> NoRouteError:
+    """The graph's refusal, with its edges when it said a point was past them, and which point
+    when it said no path comes near one.
+
+    One function for a live answer and a recorded one, which keeps only the words. GraphHopper
+    gives west, east, south, north.
+    """
+    found = _BOUNDS.search(detail)
+    bounds = None
+    if found is not None:
+        west, east, south, north = (float(each) for each in found.groups())
+        bounds = (west, south, east, north)
+    lost = _LOST_POINT.search(detail)
+    return NoRouteError(
+        waypoints[0],
+        waypoints[-1],
+        detail=detail,
+        bounds=bounds,
+        point=int(lost.group(1)) if lost else None,
+    )
 
 
 __all__ = [
     "CAR_PROFILE",
     "DEFAULT_URL",
     "FOOT_PROFILE",
+    "NO_FERRY",
     "TIMEOUT_S",
     "URL_ENV_VAR",
     "GraphHopperRouter",
+    "no_route",
     "path_to_route",
     "route_body",
     "url_from_env",
+    "where_asked",
 ]
 
 
@@ -549,14 +1084,8 @@ TURN_SIGNS: dict[int, str] = {
     6: "roundabout",
     7: "keep right",
     8: "right u-turn",
+    FERRY_SIGN: FERRY,
 }
-
-#: Two cues closer together than this cannot be separated at running pace.
-#:
-#: Scope 7.2 asks for ambiguity flags; this and an unnamed way are the two that are
-#: measurable from the response alone. Inventing a third from imagery or tags would make
-#: this a scorer rather than a decoder.
-AMBIGUOUS_GAP_M = 25.0
 
 
 def path_to_cues(path: dict[str, Any], *, dedupe_m: float = DEFAULT_DEDUPE_M) -> list[Cue]:
@@ -604,26 +1133,7 @@ def path_to_cues(path: dict[str, Any], *, dedupe_m: float = DEFAULT_DEDUPE_M) ->
             )
         )
 
-    return _flag_ambiguity(cues)
-
-
-def _flag_ambiguity(cues: list[Cue]) -> list[Cue]:
-    """Scope 7.2's ambiguity flags: an unnamed way, and two turns too close to separate."""
-    out: list[Cue] = []
-    for index, cue in enumerate(cues):
-        reasons: list[str] = []
-        if cue.street_name is None and cue.manoeuvre not in ("arrive", "arrive at via point"):
-            reasons.append("the way carries no name")
-        if index + 1 < len(cues):
-            gap = cues[index + 1].cum_dist_m - cue.cum_dist_m
-            if 0 <= gap < AMBIGUOUS_GAP_M:
-                reasons.append(f"{gap:.0f} m to the next turn")
-        out.append(
-            cue.model_copy(
-                update={"ambiguous": bool(reasons), "ambiguity": "; ".join(reasons) or None}
-            )
-        )
-    return out
+    return flag_ambiguity(cues)
 
 
 def cue_sheet_of(path: dict[str, Any]) -> CueSheet:

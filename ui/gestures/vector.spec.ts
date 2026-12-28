@@ -29,6 +29,7 @@ const FITTED_PROFILE = `routing:
 interface Sent {
   neutral: boolean;
   avoid_high_stress: boolean;
+  overrides?: Record<string, unknown>;
 }
 
 /** Click Plan and return the body the page sent, without letting it reach the server. */
@@ -43,6 +44,9 @@ async function submitted(page: Page): Promise<Sent> {
       body: JSON.stringify({ detail: "intercepted by the gesture suite" }),
     });
   });
+  // The page names no place of its own, so a request needs both ends typed.
+  await form(page).getByLabel("From", { exact: true }).fill("39.041,-94.587");
+  await form(page).getByLabel("To", { exact: true }).fill("39.03,-94.588");
   // Scoped to the form: the header's Plan / Review tabs have a "Plan" button too.
   await form(page).getByRole("button", { name: "Plan", exact: true }).click();
   await expect(page.getByText("intercepted by the gesture suite")).toBeVisible();
@@ -72,6 +76,31 @@ test("with no saved fit, the form offers neutral and avoid-high-stress, neutral 
   await expect(group.getByRole("radio", { name: /saved fit/ })).toHaveCount(0);
 
   expect(await submitted(page)).toMatchObject({ neutral: true, avoid_high_stress: false });
+});
+
+test("a preference changed for one run goes with the request and is not saved", async ({ page }) => {
+  await page.goto("/");
+  expect(await submitted(page)).not.toHaveProperty("overrides");
+
+  const saved = await (await page.request.get("/api/profile")).json();
+  const run = form(page).locator(".run-preferences");
+  await run.locator("summary").click();
+  const water = run.getByRole("group", { name: /water/i }).first().getByRole("spinbutton").first();
+  await water.fill("45");
+  await expect(run.locator("summary")).toContainText("1 changed");
+  expect((await submitted(page)).overrides).toEqual({ water_gap_max_min: 45 });
+  expect(await (await page.request.get("/api/profile")).json()).toEqual(saved);
+
+  await run.getByRole("button", { name: "Back to what is saved" }).click();
+  expect(await submitted(page)).not.toHaveProperty("overrides");
+
+  const surface = run.getByRole("group", { name: "Surface" });
+  // Not the one `library` saves: the profile is the suite's, and that would be no change.
+  await surface.getByLabel("prefer").selectOption("paved");
+  await surface.getByLabel("how strongly (-1 to 1)").fill("0.3");
+  await expect(run.locator("summary")).toContainText("1 changed");
+  expect((await submitted(page)).overrides).toEqual({ surface: "paved", "surface.weight": 0.3 });
+  expect(await (await page.request.get("/api/profile")).json()).toEqual(saved);
 });
 
 test.describe("with a saved fit", () => {

@@ -47,7 +47,7 @@ def _row(**overrides: Any) -> dict[str, Any]:
 def _refusal(**overrides: Any) -> dict[str, Any]:
     row: dict[str, Any] = {
         "status": "refused",
-        "jurisdiction": "padus:CITY:29",
+        "jurisdiction": "padus:CITY:29:city-of-kansas-city",
         "extent": {"bbox": [-94.8, 38.8, -94.3, 39.4]},
         "kind": "closures",
         "reason": "no_page",
@@ -142,14 +142,16 @@ def test_a_page_adopted_twice_is_a_failure(tmp_path: Path) -> None:
 
 
 def test_a_refusal_is_the_reason_given_for_its_jurisdiction(tmp_path: Path) -> None:
-    kansas_city_parks = Jurisdiction(id="padus:CITY:29", level="park", name="KC Parks")
+    kansas_city_parks = Jurisdiction(
+        id="padus:CITY:29:city-of-kansas-city", level="park", name="KC Parks"
+    )
     downtown = Polygon([(-94.6, 39.0), (-94.5, 39.0), (-94.5, 39.1), (-94.6, 39.1)])
     book = read(_write(tmp_path, _refusal()))
 
     reason = book.reason(ExtractionRequest(kansas_city_parks, "closures", downtown, DAY))
 
     assert reason == (
-        "pages.yaml refuses padus:CITY:29 for closures: no page "
+        "pages.yaml refuses padus:CITY:29:city-of-kansas-city for closures: no page "
         "(parks publishes events, not closures)"
     )
 

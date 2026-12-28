@@ -170,20 +170,22 @@ def test_a_second_run_the_same_day_replays_from_the_users_cache() -> None:
 
 
 def test_the_prompt_says_who_and_where_in_words_a_search_engine_knows() -> None:
-    """A PAD-US code is opaque to a search engine, and `padus:CITY:29`'s name is only the
-    first park PAD-US listed under it."""
+    """A PAD-US code is opaque to a search engine, which knows the manager by name and its
+    parks by theirs."""
     prompt = prompt_for(
         Target(
-            jurisdiction="padus:CITY:29",
-            name="Neighborhood 407",
+            jurisdiction="padus:CITY:29:city-of-kansas-city",
+            name="City of Kansas City",
             kinds=["access_hours"],
             extent={"bbox": [-94.66, 39.01, -94.55, 39.08]},
             state="Missouri",
             places=["Kansas City"],
+            parks=["Penn Valley Park"],
         )
     )
 
-    assert "the city's parks department (padus:CITY:29)" in prompt
+    assert "parks department (padus:CITY:29:city-of-kansas-city): City of Kansas City" in prompt
+    assert "Park units on this ground: Penn Valley Park" in prompt
     assert "in Missouri around Kansas City" in prompt
     assert "opening hours" in prompt
 
@@ -193,7 +195,11 @@ def test_the_prompt_says_how_many_searches_there_are() -> None:
     a `max_uses` of two, and an answer that every search had failed."""
     from longrun.agent.discovery import MAX_SEARCHES_PER_TARGET
 
-    prompt = prompt_for(Target(jurisdiction="padus:NGO:29", kinds=["trail_status"], extent={}))
+    prompt = prompt_for(
+        Target(
+            jurisdiction="padus:NGO:29:nelson-gallery-foundation", kinds=["trail_status"], extent={}
+        )
+    )
 
     assert f"you have {MAX_SEARCHES_PER_TARGET} web searches in all" in prompt
     assert "one at a time" in prompt
@@ -213,7 +219,7 @@ def test_a_dry_run_lists_its_targets_and_searches_nothing() -> None:
             "pages",
             "discover",
             "--jurisdiction",
-            "padus:CITY:20",
+            "padus:CITY:20:city-of-roeland-park",
             "--bbox",
             "-94.66,39.01,-94.55,39.08",
             "--name",
@@ -223,13 +229,15 @@ def test_a_dry_run_lists_its_targets_and_searches_nothing() -> None:
     )
 
     assert result.exit_code == 0, result.output
-    assert "padus:CITY:20 (Granada)" in result.output
+    assert "padus:CITY:20:city-of-roeland-park (Granada)" in result.output
     assert "1 target(s); --dry-run searched none" in result.output
 
 
 def test_a_goldens_targets_are_what_a_plan_would_send_to_tier_four() -> None:
-    """ozarks-thin against an empty list: the Riverways under NPS (per park unit), the same
-    land under another federal manager, and the NGO fee area."""
+    """ozarks-thin against an empty list: the Riverways under NPS, per park unit. Not the same
+    land under a federal agency PAD-US does not name, since a page has to be somebody's. The
+    NGO fee area in the route's bounding box is not on the way, and a page
+    nobody needs is one nobody should be asked to read."""
     from longrun.adapters.extraction.pages import PageBook
     from longrun.cli.pages import _route_inputs, route_targets
 
@@ -237,9 +245,7 @@ def test_a_goldens_targets_are_what_a_plan_would_send_to_tier_four() -> None:
     found = route_targets(route, root, pins, ["trail_status", "access_hours"], PageBook())
 
     assert sorted((t.jurisdiction, str(t.extent.get("nps_unit"))) for t in found) == [
-        ("padus:NGO:29", "None"),
         ("padus:NPS", "ozar"),
-        ("padus:OTHF", "None"),
     ]
 
 
@@ -265,7 +271,7 @@ def test_a_jurisdiction_a_page_already_answers_for_is_not_a_target() -> None:
         route, root, pins, ["trail_status", "access_hours"], PageBook(adopted=[adopted])
     )
 
-    assert sorted(t.jurisdiction for t in found) == ["padus:NGO:29", "padus:OTHF"]
+    assert found == []
 
 
 def test_discovery_does_not_run_offline_or_without_a_key(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -362,7 +368,7 @@ def test_the_worst_case_is_fixed_and_printed_before_anything_is_called() -> None
             "pages",
             "discover",
             "--jurisdiction",
-            "padus:CITY:20",
+            "padus:CITY:20:city-of-roeland-park",
             "--bbox",
             "-94.66,39.01,-94.55,39.08",
             "--dry-run",
@@ -422,7 +428,7 @@ def test_a_second_search_keeps_the_first_searchs_candidates(tmp_path: Path) -> N
 
     path = tmp_path / "candidates.yaml"
     other = Target(
-        jurisdiction="padus:OTHS:20",
+        jurisdiction="padus:OTHS:20:kansas-state-historical-society",
         name="Shawnee Indian Mission",
         kinds=["access_hours"],
         extent={},
@@ -433,6 +439,9 @@ def test_a_second_search_keeps_the_first_searchs_candidates(tmp_path: Path) -> N
     write_candidates(path, [Discovery(target=TARGET, reason="searched again")])
 
     targets = yaml.safe_load(path.read_text(encoding="utf-8"))["targets"]
-    assert [t["target"]["jurisdiction"] for t in targets] == ["padus:OTHS:20", "padus:NPS"]
+    assert [t["target"]["jurisdiction"] for t in targets] == [
+        "padus:OTHS:20:kansas-state-historical-society",
+        "padus:NPS",
+    ]
     assert targets[0]["candidates"][0]["url"] == "https://www.kshs.org/shawnee"
     assert targets[1]["reason"] == "searched again"

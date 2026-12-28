@@ -48,9 +48,12 @@ class SafetyFloors(BaseModel):
     Note the two entry points: direct construction surfaces pydantic's `ValidationError`
     (with the `FloorViolation` as its cause), while `tighten` raises `FloorViolation`
     itself. Use `tighten` where the caller means to catch it.
+
+    NaN is refused with the infinities: every comparison with it is false, so it would pass
+    each check below and then flag nothing.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False)
 
     wbgt_hard_c: float = Field(default=WBGT_HARD_C)
     lts_hard: int = Field(default=LTS_HARD)
@@ -111,3 +114,22 @@ def check_water_gap(minutes: float, floors: SafetyFloors = DEFAULT_FLOORS) -> fl
             f"{floors.dry_gap_hard_min} min"
         )
     return minutes
+
+
+def past_a_floor(key: str, value: float, floors: SafetyFloors) -> str | None:
+    """What a plan does with a preference looser than a floor the runner raised, or `None`.
+
+    The shipped floors refuse such a value. One of the runner's own does not: the preference
+    may outlive the floor, so it is kept, and whoever saves it is told it changes nothing.
+    """
+    if key == "water_gap_max_min" and value > floors.dry_gap_hard_min:
+        return (
+            f"your floor dry_gap_hard_min is {floors.dry_gap_hard_min:g} min, which is stricter: "
+            f"plans use {floors.dry_gap_hard_min:g}, not {value:g}"
+        )
+    if key == "traffic_tolerance" and value >= floors.lts_hard:
+        return (
+            f"your floor lts_hard is {floors.lts_hard}, which is stricter: a road at level "
+            f"{floors.lts_hard} is flagged although you accept {value:g}"
+        )
+    return None

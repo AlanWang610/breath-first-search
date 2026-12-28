@@ -22,10 +22,11 @@ from pydantic import BaseModel, Field, field_validator
 from longrun.core.models.coverage import CoverageManifest
 from longrun.core.models.geometry import LatLon, Route, Segment
 from longrun.core.models.measurement import ScorerResult
-from longrun.core.models.plan import Manifest, TradeOff
+from longrun.core.models.plan import Attempt, Manifest, TradeOff
 from longrun.core.models.profile import PreferenceProfile
 from longrun.core.models.request import LockedRange, LockSource, PlanRequest
 from longrun.core.models.routing import RoutingPolicy
+from longrun.core.plan.whole import read_whole, write_whole
 
 JobStatus = Literal["running", "complete", "failed"]
 
@@ -52,6 +53,8 @@ class Scratchpad(BaseModel):
     etas: list[datetime] = Field(default_factory=list)
     locked: list[LockedRange] = Field(default_factory=list)
     trade_offs: list[TradeOff] = Field(default_factory=list)
+    #: What each round tried, measured along `route` as it now stands.
+    attempts: list[Attempt] = Field(default_factory=list)
     coverage: CoverageManifest = Field(default_factory=CoverageManifest)
     manifest: Manifest = Field(default_factory=Manifest)
     round: int = 0
@@ -108,14 +111,12 @@ class Scratchpad(BaseModel):
         return freed
 
     def add_via(self, point: LatLon, *, at_m: float | None = None) -> int:
-        """Scope 7.8's `pin_waypoint`: add a via point to the request (scope 10.3's drag).
+        """Add a via point to the request of a plan that is being made.
 
-        **This is the owner `tools/editing.py` said did not exist yet.** Its refusal read
-        "a via point is a property of the request, and editing a stored request in place has
-        no owner yet - the loop takes its waypoints from `PlanRequest`", and that second
-        half fixes the location: `agent.loop` builds its router input as
+        On the request and nowhere else: `agent.loop` builds its router input as
         `[request.start, *request.via, request.end]`, so a via that is not on
-        `PlanRequest.via` is a via the next round will not route through.
+        `PlanRequest.via` is a via the next round will not route through. A stored plan's is
+        `insert_via` on the plan: `pin_waypoint` does not write here (ADR 0149).
 
         The route is deliberately **not** cleared. A line that no longer passes through
         every via is exactly what `gpx_verify` is for, and blanking it here would destroy
@@ -145,14 +146,44 @@ class Scratchpad(BaseModel):
 
     def save(self, path: Path | str) -> Path:
         target = Path(path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(self.model_dump_json(indent=2), encoding="utf-8")
+        write_whole(target, self.model_dump_json(indent=2))
         return target
 
     @classmethod
     def load(cls, path: Path | str) -> Scratchpad:
-        return cls.model_validate_json(Path(path).read_text(encoding="utf-8"))
+        return cls.model_validate_json(read_whole(Path(path)))
 
     @classmethod
     def loads(cls, blob: str) -> Scratchpad:
         return cls.model_validate(json.loads(blob))
+
+
+def plan_beside(path: Path) -> tuple[Path | None, str] | None:
+    """For a scratchpad: the `plan.json` it is the record of, and what to say of being given it.
+
+    `None` for any other file. `plan` and `repair` leave both files in one folder, and nothing
+    reads a scratchpad there again, so what is done to one is lost (ADR 0149). The two may be of
+    different plans: a repair that only scores leaves the scratchpad of the plan before it.
+    """
+    of = _json(path)
+    if "job_id" not in of or "plan_id" not in of:
+        return None
+    said = f"{path} is the working record of a plan and not the plan"
+    beside = path.with_name("plan.json")
+    if "id" not in (plan := _json(beside)):
+        why = "no plan.json is beside it"
+        if beside.exists():
+            why = "the plan.json beside it cannot be read"
+        return None, f"{said}, and {why}. Give the plan.json that was written"
+    if plan["id"] != of["plan_id"]:
+        return None, f"{said}, and {beside} is another plan. Give that one if it is the one meant"
+    return beside, f"{said}. Give the plan beside it: {beside}"
+
+
+def _json(path: Path) -> dict[str, Any]:
+    """The object in the file at `path`, empty where there is none to read."""
+    try:
+        found = json.loads(read_whole(path))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
