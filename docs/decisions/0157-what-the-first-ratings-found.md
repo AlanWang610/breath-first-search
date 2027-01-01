@@ -51,13 +51,15 @@ either.
 
 ### Two bounds for a phone
 
-* `no_signal_m`: the longest stretch where no carrier has a signal. It is what the sheet flags at 3 km.
+* `no_signal_m`: the longest stretch where no carrier has a signal. The sheet flags one of
+  3 km; the number is of the longest there is, however short. It used to be the longest single segment below that.
 * `one_carrier_gap_m`: the longest stretch without a signal on AT&T, T-Mobile or Verizon, whichever is worst there.
 
 The first alone would not have served. On `ozarks-thin` it is 0, because AT&T covers all of the loop; Verizon covers
 none of it, and the second is 10.4 km. In the other nine recorded plans the second is 0, but for the synthetic one.
 UScellular is left out: it has no network in most cities, and the worst of all four would be nearly the whole of every city route.
-Where one of the three was not read there is no value, and a bound on it is refused: that carrier may be the one with the gap.
+Where a carrier was not read neither number is given, and a bound on it is refused: that carrier may be the one with
+the gap, or without it.
 
 **No label was changed.** `ozarks-thin`'s still says `gap:`. Whether to put a number there is the person's.
 

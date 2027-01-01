@@ -546,6 +546,8 @@ def test_a_long_dark_stretch_is_flagged_and_a_short_one_is_not() -> None:
     short = _run_cell(_Layers(cell_coverage=nothing, vintage="fcc-bdc-2025-06-30"), points=21)
     assert _summary(short)["dark_fraction"] == 1.0
     assert not short.flags, "880 m is under the gap threshold"
+    length = _route(21).length_m
+    assert _summary(short)["longest_gap_m"] == pytest.approx(length, abs=1), "and is measured whole"
 
     long_route = _run_cell(_Layers(cell_coverage=nothing, vintage="fcc-bdc-2025-06-30"), points=121)
     assert long_route.flags

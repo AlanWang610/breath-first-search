@@ -138,8 +138,6 @@ def cell_coverage(
         # covered point still has somewhere to stand and make the call.
         all_dark = bool(span) and all(span)
         unknown = None in state[segment.start_idx : segment.end_idx + 1]
-        if all_dark:
-            worst_gap = max(worst_gap, segment.length_m)
         result.measurements.append(
             SegmentMeasurement(
                 segment_id=segment.id,
@@ -154,6 +152,8 @@ def cell_coverage(
 
     for start_m, end_m, first_segment in _runs(route, segments, dark):
         length = end_m - start_m
+        # Every gap is measured. Only a long one is worth a flag.
+        worst_gap = max(worst_gap, length)
         if length < GAP_FLAG_M:
             continue
         result.flags.append(
@@ -170,7 +170,6 @@ def cell_coverage(
                 ground_m=((start_m, end_m),),
             )
         )
-        worst_gap = max(worst_gap, length)
 
     # A runner carries one phone. Whether *somebody* has signal is the gap above; whether
     # their own carrier does is this.
@@ -191,7 +190,8 @@ def cell_coverage(
             segment_id=ROUTE_SUMMARY_ID,
             values={
                 "dark_fraction": round(sum(dark) / len(dark), 3) if dark else None,
-                "longest_gap_m": round(worst_gap, 1),
+                # Where a carrier was not read a gap may go on, so how long it is is not known.
+                "longest_gap_m": None if None in state else round(worst_gap, 1),
                 "gap_threshold_m": GAP_FLAG_M,
                 "carriers": ", ".join(c for c, marks in covered.items() if any(marks)) or None,
                 "longest_gap_by_carrier": "; ".join(
