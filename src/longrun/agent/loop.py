@@ -83,7 +83,7 @@ from longrun.core.plan.avoided import (
     with_avoided_check,
     with_places,
 )
-from longrun.core.plan.buildings import through_buildings
+from longrun.core.plan.between import between_points
 from longrun.core.plan.by_point import (
     BY_M,
     Beside,
@@ -3469,7 +3469,7 @@ def _finish(
             *still_there(_why_still_there(pad, search, ctx.layers)),
             *said_of_drawing(pad.policy),
             *said_of(loose, scored.route),
-            *through_buildings(scored.route, ctx.layers),
+            *between_points(scored.route, ctx.layers),
             *_not_nearer(pad, search),
             *lengths,
         ],

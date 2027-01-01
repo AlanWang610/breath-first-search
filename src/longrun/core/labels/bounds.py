@@ -39,6 +39,9 @@ METRICS: dict[str, str] = {
     "max_water_gap_m": "longest stretch without water, in metres",
     "worst_exit_m": "farthest the route gets from a way out, in metres",
     "unlit_dark_m": "metres run in the dark on unlit ways",
+    "no_signal_m": "longest stretch with no signal from any carrier, in metres",
+    "one_carrier_gap_m": "longest stretch with no signal on AT&T, T-Mobile or Verizon, whichever "
+    "is worst here, in metres",
 }
 
 #: Metrics that are one value in one scorer's route summary, and where. Read by name rather
@@ -51,6 +54,8 @@ SUMMARY_READS: dict[str, tuple[str, str]] = {
     "max_water_gap_m": ("services_along", "max_water_gap_m"),
     "worst_exit_m": ("bailouts", "worst_exit_m"),
     "unlit_dark_m": ("lighting", "unlit_dark_m"),
+    "no_signal_m": ("cell_coverage", "longest_gap_m"),
+    "one_carrier_gap_m": ("cell_coverage", "one_carrier_gap_m"),
 }
 
 #: `<metric>_max` or `<metric>_min`. A typo in a bound key would otherwise be a bound that

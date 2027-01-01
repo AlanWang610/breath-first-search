@@ -7,8 +7,8 @@ can pin it: `osm`, `hpms`, `overture`, `padus`, `nhd`, `tiger`, `gtfs`, `user_da
 double-quoted in every statement that touches it, and an unquoted reference fails at parse
 time rather than obviously.
 
-A loader makes what is not in the init SQL: `osm_lts`, the levels of traffic stress, and `osm_tidal`, beaches by the
-sea and tidal flats (ADR 0156). Each has a vintage of its own.
+A loader makes what is not in the init SQL: `osm_lts`, the levels of traffic stress, `osm_tidal`, beaches by the
+sea and tidal flats (ADR 0156), and `osm_water`, lakes, rivers and the sea (ADR 0157). Each has a vintage of its own.
 
 Vintages live in `meta.layer_vintage`, written by the loaders and read by
 `LayerStore.vintage()` for the manifest (scope 6.4).

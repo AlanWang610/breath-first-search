@@ -74,6 +74,8 @@ DEFAULT_LAYER_TABLES: dict[str, str] = {
     # Beaches by the sea and tidal flats, for `access_hours` (ADR 0156). A schema of its own, so a
     # region whose streets were loaded before it had them is not taken for one with no beach.
     "tidal_areas": "osm_tidal.tidal_areas",
+    # Lakes, rivers and the sea, for the line that is over them (ADR 0157).
+    "water_areas": "osm_water.water_areas",
     "parks": "padus.units",
     "buildings": "overture.buildings",
     # Shops, cafes and clinics beside OSM's amenities (ADR 0078). Optional: `services` reads

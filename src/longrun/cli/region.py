@@ -89,6 +89,7 @@ def load_osm(
         raise typer.Exit(code=1)
     if schema == "osm":
         load_tidal_areas(pbf, region=region, dsn=dsn, source_url=source_url)
+        load_water_areas(pbf, region=region, dsn=dsn, source_url=source_url)
 
 
 def load_tidal_areas(
@@ -113,6 +114,34 @@ def load_tidal_areas(
         typer.echo("error: the ingest extra is not installed: uv sync --extra ingest", err=True)
         raise typer.Exit(code=2) from exc
     from longrun.core.data.tidal_areas import load_tidal_areas as load
+
+    with _connect(dsn) as connection:
+        report = load(pbf, connection, region=region, source_url=source_url)
+    typer.echo(f"{region}: {report.line()}, vintage {report.vintage}")
+
+
+def load_water_areas(
+    pbf: Path = typer.Argument(..., help="OSM extract of the region, as `load-osm` takes it."),
+    region: str = typer.Option(..., "--region", help="Region name for meta.layer_vintage."),
+    dsn: str | None = typer.Option(None, "--dsn", help="PostGIS connection string."),
+    source_url: str | None = typer.Option(
+        None, "--source-url", help="Where the extract came from, recorded with the vintage."
+    ),
+) -> None:
+    """Load a region's lakes, rivers and sea, and nothing else (ADR 0157).
+
+    `load-osm` and a region build do this too. By itself it gives a region that is loaded already
+    what it lacks: its streets, their levels and its graph are left as they are.
+    """
+    if not pbf.exists():
+        typer.echo(f"error: no such file: {pbf}", err=True)
+        raise typer.Exit(code=2)
+    try:
+        import osmium  # noqa: F401
+    except ImportError as exc:
+        typer.echo("error: the ingest extra is not installed: uv sync --extra ingest", err=True)
+        raise typer.Exit(code=2) from exc
+    from longrun.core.data.water_areas import load_water_areas as load
 
     with _connect(dsn) as connection:
         report = load(pbf, connection, region=region, source_url=source_url)
@@ -1194,6 +1223,7 @@ def register(app: typer.Typer) -> None:
     app.command("router-serve")(router_serve)
     app.command("load-osm")(load_osm)
     app.command("load-tidal-areas")(load_tidal_areas)
+    app.command("load-water-areas")(load_water_areas)
     app.command("load-tiger")(load_tiger)
     app.command("load-nhd")(load_nhd)
     app.command("load-gtfs")(load_gtfs)

@@ -546,6 +546,8 @@ def test_a_long_dark_stretch_is_flagged_and_a_short_one_is_not() -> None:
     short = _run_cell(_Layers(cell_coverage=nothing, vintage="fcc-bdc-2025-06-30"), points=21)
     assert _summary(short)["dark_fraction"] == 1.0
     assert not short.flags, "880 m is under the gap threshold"
+    length = _route(21).length_m
+    assert _summary(short)["longest_gap_m"] == pytest.approx(length, abs=1), "and is measured whole"
 
     long_route = _run_cell(_Layers(cell_coverage=nothing, vintage="fcc-bdc-2025-06-30"), points=121)
     assert long_route.flags
@@ -566,6 +568,25 @@ def test_a_gap_is_measured_across_segment_boundaries() -> None:
     gaps = [f for f in result.flags if f.reason_code == "no_signal_gap"]
     assert len(gaps) == 1, [f.detail for f in gaps]
     assert _summary(result)["longest_gap_m"] > cells.GAP_FLAG_M
+
+
+def test_the_worst_of_the_national_carriers_is_known_only_where_all_three_were_read() -> None:
+    """UScellular has no network in most cities, so the worst of all four is nearly every route."""
+    from shapely.geometry import box
+
+    here = box(LON - 1, LAT - 1, LON + 1, LAT + 1)
+    start = box(LON - 0.001, LAT - 0.001, LON + 0.001, LAT + 0.001)
+    filed = {"AT&T Mobility": here, "T-Mobile USA": here, "Verizon Wireless": here, "US": start}
+
+    def worst(**changed: Any) -> Any:
+        each = filed | changed
+        frame = _frame([{"provider": carrier} for carrier in each], list(each.values()))
+        return _summary(_run_cell(_Layers(cell_coverage=frame), points=121))["one_carrier_gap_m"]
+
+    assert worst() == 0.0
+    assert worst(**{"T-Mobile USA": start}) > 3000
+    del filed["Verizon Wireless"]
+    assert worst() is None
 
 
 # --- drive times between meet points (scope 7.7) ----------------------------

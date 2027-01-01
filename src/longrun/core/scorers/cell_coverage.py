@@ -64,6 +64,10 @@ SELF_REPORT_CONFIDENCE = 0.6
 #: The same, from a map of 2021.
 OLD_MAP_CONFIDENCE = 0.5
 
+#: The three carriers that sell a phone everywhere. UScellular has no network in most cities, so the
+#: worst of all four is the whole of nearly every route.
+NATIONAL_CARRIERS = ("at&t", "t-mobile", "verizon")
+
 SEVERITY_BY_CODE: dict[str, float] = {"no_signal_gap": 0.5}
 
 
@@ -134,8 +138,6 @@ def cell_coverage(
         # covered point still has somewhere to stand and make the call.
         all_dark = bool(span) and all(span)
         unknown = None in state[segment.start_idx : segment.end_idx + 1]
-        if all_dark:
-            worst_gap = max(worst_gap, segment.length_m)
         result.measurements.append(
             SegmentMeasurement(
                 segment_id=segment.id,
@@ -150,6 +152,8 @@ def cell_coverage(
 
     for start_m, end_m, first_segment in _runs(route, segments, dark):
         length = end_m - start_m
+        # Every gap is measured. Only a long one is worth a flag.
+        worst_gap = max(worst_gap, length)
         if length < GAP_FLAG_M:
             continue
         result.flags.append(
@@ -166,7 +170,6 @@ def cell_coverage(
                 ground_m=((start_m, end_m),),
             )
         )
-        worst_gap = max(worst_gap, length)
 
     # A runner carries one phone. Whether *somebody* has signal is the gap above; whether
     # their own carrier does is this.
@@ -187,13 +190,15 @@ def cell_coverage(
             segment_id=ROUTE_SUMMARY_ID,
             values={
                 "dark_fraction": round(sum(dark) / len(dark), 3) if dark else None,
-                "longest_gap_m": round(worst_gap, 1),
+                # Where a carrier was not read a gap may go on, so how long it is is not known.
+                "longest_gap_m": None if None in state else round(worst_gap, 1),
                 "gap_threshold_m": GAP_FLAG_M,
                 "carriers": ", ".join(c for c, marks in covered.items() if any(marks)) or None,
                 "longest_gap_by_carrier": "; ".join(
                     f"{carrier} {gap / 1000:.1f} km" for carrier, gap in longest.items()
                 )
                 or None,
+                "one_carrier_gap_m": _worst_national(longest),
                 **({"carriers_not_read": ", ".join(lost)} if lost else {}),
             },
             confidence=confidence,
@@ -225,6 +230,20 @@ def cell_coverage(
             )
         )
     return result
+
+
+def _worst_national(longest: dict[str, float]) -> float | None:
+    """The longest gap a phone on one of the three national carriers has, whichever is worst.
+
+    None unless all three were read: the one that was not may be the one with the gap.
+    """
+    gaps = []
+    for carrier in NATIONAL_CARRIERS:
+        its = [gap for filed, gap in longest.items() if carrier in filed.lower()]
+        if not its:
+            return None
+        gaps.append(min(its))  # filed under more than one name, it is one network
+    return round(max(gaps), 1)
 
 
 def _runs(

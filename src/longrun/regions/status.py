@@ -40,6 +40,7 @@ RESOLUTION: dict[str, str] = {
     "ways": "each OSM way",
     "railways": "each OSM way",
     "tidal_areas": "each OSM area",
+    "water_areas": "each OSM area, and the sea by OSM's coastline",
     "nodes": "each OSM node",
     "places": "each Overture place",
     "amenities": "each OSM feature",

@@ -36,7 +36,25 @@ def test_separate_does_not_earn_a_stress_discount() -> None:
     separate = lts_from_tags({**tags, "sidewalk": "separate"})
     present = lts_from_tags({**tags, "sidewalk": "both"})
     assert separate.level > present.level
-    assert "no_sidewalk" in separate.reasons
+    assert separate.level == lts_from_tags({**tags, "sidewalk": "no"}).level
+
+
+@pytest.mark.parametrize(
+    ("tags", "said"),
+    [
+        ({"sidewalk": "no"}, "no_sidewalk"),
+        ({"sidewalk:left": "no", "sidewalk:right": "no"}, "no_sidewalk"),
+        ({"sidewalk": "separate"}, "sidewalk_on_its_own_way"),
+        ({"sidewalk:both": "separate"}, "sidewalk_on_its_own_way"),
+        ({"sidewalk:left": "no", "sidewalk:right": "separate"}, "sidewalk_on_its_own_way"),
+    ],
+)
+def test_a_road_with_its_sidewalk_on_the_map_is_not_said_to_have_none(
+    tags: dict[str, str], said: str
+) -> None:
+    """Memorial Drive in Boston has one on both sides, and its flag said "no_sidewalk"."""
+    reasons = lts_from_tags({"highway": "trunk", **tags}).reasons
+    assert [each for each in reasons if "sidewalk" in each] == [said]
 
 
 def test_unsurveyed_road_class_is_known_not_unknown() -> None:

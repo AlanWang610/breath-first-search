@@ -19,7 +19,7 @@ from shapely.geometry import LineString, box
 from longrun.core.data.file_store import LayerNotFound
 from longrun.core.geo.matching import DEFAULT_TOLERANCE_M, assign_way_ids
 from longrun.core.models.geometry import Route, RoutePoint
-from longrun.core.plan.buildings import through_buildings
+from longrun.core.plan.between import between_points
 from longrun.core.plan.pipeline import filled_along_roads, walkable_distances
 from longrun.core.verify.checks import check_2_on_network, check_3_no_gaps
 
@@ -289,16 +289,18 @@ def test_a_gap_is_a_road_where_one_way_or_ways_that_meet_run_along_all_of_it(
 
 
 class _Built(_Layers):
-    """Ways, and one block of houses either side of the line from 100 to 300 m."""
+    """Ways, one block of houses either side of the line from 100 to 300 m, and no water."""
 
     def polygons_intersecting(self, corridor: Any, layer: str) -> gpd.GeoDataFrame:
+        if layer == "water_areas":
+            return gpd.GeoDataFrame({"kind": []}, geometry=[], crs=4326)
         assert layer == "buildings"
         west, east = LON + 100 * EAST, LON + 300 * EAST
         return gpd.GeoDataFrame(geometry=[box(west, LAT - 30 * UP, east, LAT + 30 * UP)], crs=4326)
 
 
 def _through(line: Route, *ways: list[tuple[float, float]]) -> list[str]:
-    return through_buildings(line, _Built(_town(*ways).layers.ways))
+    return between_points(line, _Built(_town(*ways).layers.ways))
 
 
 @pytest.mark.parametrize("step", [10, 25, 90])
@@ -343,18 +345,20 @@ def test_with_no_map_to_look_at_it_is_said_that_nobody_looked() -> None:
 
     class _NoBuildings(_Built):
         def polygons_intersecting(self, corridor: Any, layer: str) -> gpd.GeoDataFrame:
-            raise LayerNotFound(layer)
+            if layer == "buildings":
+                raise LayerNotFound(layer)
+            return super().polygons_intersecting(corridor, layer)
 
     class _NoWays(_Built):
         def ways_in_corridor(self, corridor: Any) -> gpd.GeoDataFrame:
             raise LayerNotFound("ways")
 
-    [said] = through_buildings(line, _NoBuildings(town))
+    [said] = between_points(line, _NoBuildings(town))
     assert "was not looked at everywhere: there is no map of the buildings here" in said
-    [said] = through_buildings(line, _NoWays(town))
+    [said] = between_points(line, _NoWays(town))
     assert "no map of the ways here" in said
     along = _town([(0.0, 0.0), (400.0, 0.0)]).layers.ways
-    assert through_buildings(line, _NoBuildings(along)) == [], "a way runs along all of it"
+    assert between_points(line, _NoBuildings(along)) == [], "a way runs along all of it"
 
 
 def test_what_was_found_before_the_map_ran_out_is_still_said() -> None:
@@ -364,11 +368,11 @@ def test_what_was_found_before_the_map_ran_out_is_still_said() -> None:
         asked = 0
 
         def polygons_intersecting(self, corridor: Any, layer: str) -> gpd.GeoDataFrame:
-            self.asked += 1
-            if self.asked > 1:
+            self.asked += layer == "buildings"
+            if self.asked > 1 and layer == "buildings":
                 raise LayerNotFound(layer)
             return super().polygons_intersecting(corridor, layer)
 
-    found, unseen = through_buildings(line, _HalfAMap(_town(*CROSSED).layers.ways))
+    found, unseen = between_points(line, _HalfAMap(_town(*CROSSED).layers.ways))
     assert "goes through buildings for " in found and "was not looked at everywhere" in unseen
-    assert through_buildings(line, None) == []
+    assert between_points(line, None) == []

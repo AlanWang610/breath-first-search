@@ -126,6 +126,8 @@ def test_a_gap_every_carrier_leaves_is_flagged_from_where_it_starts(
     assert summary["carriers"] == "AT&T, T-Mobile, UScellular"
     assert 0.7 < summary["dark_fraction"] < 0.9
     assert "Verizon 5.3 km" in summary["longest_gap_by_carrier"]
+    assert summary["one_carrier_gap_m"] == pytest.approx(5300, abs=50)
+    assert summary["one_carrier_gap_m"] > summary["longest_gap_m"]
     assert [f.reason_code for f in result.flags] == ["no_signal_gap"]
     assert result.flags[0].segment_id != "s00000"
     checked = next(c for c in result.coverage if c.checked)
@@ -142,6 +144,9 @@ def test_a_carrier_that_could_not_be_read_leaves_the_rest_unknown_not_dark(
     result = _score(tmp_path, monkeypatch, services)
     assert not result.flags
     assert result.measurements[0].values["no_signal"] is None
+    assert (
+        _summary(result)["longest_gap_m"] is None and _summary(result)["one_carrier_gap_m"] is None
+    )
     assert result.measurements[0].confidence == 0.0
     assert any(not c.checked and "slow" in (c.reason or "") for c in result.coverage)
 

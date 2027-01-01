@@ -57,7 +57,7 @@ from longrun.core.plan.avoided import (
     through_areas,
     with_avoided_check,
 )
-from longrun.core.plan.buildings import through_buildings
+from longrun.core.plan.between import between_points
 from longrun.core.plan.by_water import water_not_taken
 from longrun.core.plan.cues import cues_for, keep_calls_for_turns
 from longrun.core.plan.diff import SAME_LINE_M, ResultDiff, RouteDiff, result_diff, route_diff
@@ -573,7 +573,7 @@ def rescore_plan(
             *along_avoided(scored.route, request.avoid_names, ctx.layers, read),
             *through_areas(scored.route, request.avoid_polygons),
             *said_of(loose, scored.route),
-            *through_buildings(scored.route, ctx.layers),
+            *between_points(scored.route, ctx.layers),
             *said,
             *told,
         ],

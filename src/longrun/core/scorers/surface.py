@@ -38,7 +38,7 @@ from longrun.core.models.measurement import (
     SegmentMeasurement,
     Tier,
 )
-from longrun.core.routing.lts import SEPARATED_HIGHWAYS, has_sidewalk
+from longrun.core.routing.lts import SEPARATED_HIGHWAYS, has_sidewalk, sidewalk_beside
 from longrun.core.scorers._common import (
     ROUTE_SUMMARY_ID,
     UNKNOWN_WAY_CONFIDENCE,
@@ -101,9 +101,6 @@ SHOULDER_SHARE = 0.5
 
 #: Tag values meaning the shoulder is positively absent.
 NO_SHOULDER_VALUES = frozenset({"no", "none", "0"})
-
-#: Where a sidewalk may be tagged as `separate`.
-SIDEWALK_KEYS = ("sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right")
 
 #: Where a shoulder may be tagged by the bicycles that use it.
 CYCLEWAY_KEYS = ("cycleway", "cycleway:both", "cycleway:left", "cycleway:right")
@@ -180,11 +177,6 @@ def on_shoulder(tags: dict[str, Any]) -> bool | None:
     if sidewalk or not shoulder:
         return False
     return None if sidewalk_beside(tags) else True
-
-
-def sidewalk_beside(tags: dict[str, Any]) -> bool:
-    """Whether the road's sidewalk is mapped as a way of its own, which this line is not on."""
-    return any(_says(tags.get(key)) == "separate" for key in SIDEWALK_KEYS)
 
 
 def in_roadway(tags: dict[str, Any]) -> bool | None:
