@@ -142,6 +142,10 @@ def parse_lanes(value: Any) -> int | None:
         return None
 
 
+#: Where a sidewalk may be tagged as `separate`.
+SIDEWALK_KEYS = ("sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right")
+
+
 def has_sidewalk(tags: dict[str, Any]) -> bool | None:
     """True, False, or None for unknown (scope 12).
 
@@ -175,6 +179,11 @@ def has_sidewalk(tags: dict[str, Any]) -> bool | None:
     if str(tags.get("foot", "")).lower() == "designated":
         return True
     return None
+
+
+def sidewalk_beside(tags: dict[str, Any]) -> bool:
+    """Whether the road's sidewalk is mapped as a way of its own, which this line is not on."""
+    return any(str(tags.get(key) or "").strip().lower() == "separate" for key in SIDEWALK_KEYS)
 
 
 def aadt_of(tags: dict[str, Any]) -> float | None:
@@ -279,7 +288,9 @@ def lts_from_tags(
         if level > 1:
             level -= 1
     elif sidewalk is False:
-        reasons.append("no_sidewalk")
+        # The level is the roadway's either way. What is said of it is not: the map shows a sidewalk
+        # beside this road, and "no sidewalk" is what a person looking at it knows is wrong.
+        reasons.append("sidewalk_on_its_own_way" if sidewalk_beside(tags) else "no_sidewalk")
         level += 1
     else:
         confidence -= MISSING_SIDEWALK_PENALTY

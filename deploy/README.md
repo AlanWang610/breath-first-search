@@ -81,7 +81,8 @@ row. A plan made from then on prints the terms and asks the live feed.
 
 Beaches by the sea and tidal flats are in a table of their own (ADR 0156). A region loaded before there was one is
 `tidal_areas: missing` in `region-status`. `longrun load-tidal-areas data/osm/boston.osm.pbf --region boston` gives it
-that and nothing else, in under a minute: no download, and no street, level or graph is touched.
+that and nothing else, in under a minute: no download, and no street, level or graph is touched. Lakes, rivers and the
+sea are in another (ADR 0157): `water_areas`, and `longrun load-water-areas`, the same way.
 
 A build does not notice that a region's polygon has changed: the clipped extract is kept, and the
 steps that are done stay done. After an edit to it, delete the clip (`data/osm/NAME.osm.pbf`) and
@@ -89,7 +90,7 @@ build with `--force`.
 
 | Refreshed | Sources |
 |---|---|
-| weekly | OSM, its beaches and tidal flats, GTFS, Overture places, and the graph with them |
+| weekly | OSM, its beaches, tidal flats and water, GTFS, Overture places, and the graph with them |
 | quarterly | Overture buildings |
 | yearly | HPMS, PAD-US, NHD, TIGER, 3DEP and canopy |
 

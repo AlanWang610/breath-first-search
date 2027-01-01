@@ -73,7 +73,7 @@ def register(server: Any, settings: ToolSettings) -> None:
     def gpx_verify_tool(gpx_path: str, date: str, start: str | None = None) -> dict[str, Any]:
         from longrun.core.geo.gpx import GpxError
         from longrun.core.models.verification import CheckResult
-        from longrun.core.plan.buildings import through_buildings
+        from longrun.core.plan.between import between_points
         from longrun.core.plan.pipeline import score_once
         from longrun.core.plan.unverified import sentences, unverified
         from longrun.core.verify.checks import CHECK_NAMES, check_1_gpx_file
@@ -103,7 +103,7 @@ def register(server: Any, settings: ToolSettings) -> None:
         request = _request(start_at)
         with scoring_context(settings, route, start_at) as ctx:
             scored = score_once(route, request, ctx, start_at=start_at)
-            between = through_buildings(scored.route, ctx.layers)
+            between = between_points(scored.route, ctx.layers)
         report = scored.verify
         if report is None:  # pragma: no cover - a pass always verifies
             return unavailable("gpx_verify", "the pass produced no verification report")

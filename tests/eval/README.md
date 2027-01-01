@@ -46,10 +46,11 @@ README used to say a case with its own route was legal and name `unrunnable-arte
 one; no such case ever existed and the suite never supported one. A route of your own gets
 a case by being promoted to a golden first.
 
-A bound is `<metric>_max` or `<metric>_min` for one of the twelve metrics in
+A bound is `<metric>_max` or `<metric>_min` for one of the fourteen metrics in
 `core.labels.bounds.METRICS` - the traffic-stress numbers, hard flags, scored fraction,
 detour ratio, length, climbing, unpaved share, water gaps, the farthest point from a way
-out, and unlit running in the dark. A bound on a metric the route has no value for is
+out, unlit running in the dark, and how far a phone is without a signal: every phone (`no_signal_m`), or one on
+the worst of AT&T, T-Mobile and Verizon (`one_carrier_gap_m`). A bound on a metric the route has no value for is
 refused rather than skipped.
 
 A human `no` whose reason no metric captures - "the path floods at high tide" - carries

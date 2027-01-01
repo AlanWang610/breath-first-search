@@ -89,7 +89,7 @@ def test_measured_names_every_metric_and_says_which_this_plan_has(client: Any) -
     body = client.get("/api/plans/p1/measured").json()
 
     values = {row["name"]: row["value"] for row in body["metrics"]}
-    assert len(values) == 12
+    assert len(values) == 14
     assert values["length_m"] == 440.0
     assert values["fraction_lts3_plus"] is None, "unmeasured is null, never zero"
     assert "synthetic-hazards" in body["goldens"]

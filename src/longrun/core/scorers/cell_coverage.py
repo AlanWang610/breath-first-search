@@ -64,6 +64,10 @@ SELF_REPORT_CONFIDENCE = 0.6
 #: The same, from a map of 2021.
 OLD_MAP_CONFIDENCE = 0.5
 
+#: The three carriers that sell a phone everywhere. UScellular has no network in most cities, so the
+#: worst of all four is the whole of nearly every route.
+NATIONAL_CARRIERS = ("at&t", "t-mobile", "verizon")
+
 SEVERITY_BY_CODE: dict[str, float] = {"no_signal_gap": 0.5}
 
 
@@ -194,6 +198,7 @@ def cell_coverage(
                     f"{carrier} {gap / 1000:.1f} km" for carrier, gap in longest.items()
                 )
                 or None,
+                "one_carrier_gap_m": _worst_national(longest),
                 **({"carriers_not_read": ", ".join(lost)} if lost else {}),
             },
             confidence=confidence,
@@ -225,6 +230,20 @@ def cell_coverage(
             )
         )
     return result
+
+
+def _worst_national(longest: dict[str, float]) -> float | None:
+    """The longest gap a phone on one of the three national carriers has, whichever is worst.
+
+    None unless all three were read: the one that was not may be the one with the gap.
+    """
+    gaps = []
+    for carrier in NATIONAL_CARRIERS:
+        its = [gap for filed, gap in longest.items() if carrier in filed.lower()]
+        if not its:
+            return None
+        gaps.append(min(its))  # filed under more than one name, it is one network
+    return round(max(gaps), 1)
 
 
 def _runs(

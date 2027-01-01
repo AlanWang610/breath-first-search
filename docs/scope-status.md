@@ -247,7 +247,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 | 7.8 `place_notes` | met | a note on a way near BOS reached the next re-score, and a refresh by any door: `test_refresh_settings.py` |
 | 7.8 `export` GPX, FIT, TCX | met | CLI, MCP, API: all written, FIT read back with `fitdecode` |
 | 7.9 `gpx_read`, `gpx_write` | met | MCP |
-| 7.9 `gpx_verify` | met | MCP; its checks follow. Beside them it says where a line goes through buildings, which no check looks at (ADR 0124) |
+| 7.9 `gpx_verify` | met | MCP; its checks follow. Beside them it says where a line goes through buildings, which no check looks at (ADR 0124), and where it is in a lake, a river or the sea (ADR 0157) |
 | 1 valid, 2 near a way, 3 no gaps | met | BOS passes |
 | 4 heights agree with the ground | met | LIVE: passes in all twelve |
 | 5 nothing illegal | met | BOS passes, and its bare GPX now does too. A supplied line that may be on such a way or beside it is skipped, with the places named (ADR 0096). A shut gate on the line fails it, and one that may be shut leaves it skipped with its kilometre (new here, ADR 0150). It passed both |
@@ -340,7 +340,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 |---|---|---|
 | Goldens through the CLI, no model | met | ten of them |
 | Adapter contract tests on recordings | met | `tests/contract` |
-| "Would you run this" labels | met | `tests/eval/cases` has eight labels, all one person's since 1 January 2027: four `yes`, three `no`, one `unsure`. They were judged from the sheet and the map, not by running. 50 pairs, a person's, are in `tests/eval/pairs` |
+| "Would you run this" labels | met | `tests/eval/cases` has eight labels, all one person's since 1 January 2027: four `yes`, three `no`, one `unsure`. They were judged from the sheet and the map, not by running. They found that a sheet did not say a line was in San Francisco Bay, said "no sidewalk" of a road with one, and had no number for a want of phone signal: all three are changed (ADR 0157). 50 pairs, a person's, are in `tests/eval/pairs` |
 | Boston, Phoenix, Ozarks, Kansas City state line, Bay Area | met | a golden each, and LIVE in each and in Portland |
 | Phoenix "verifies a `sun.hot > 0` user still gets a sane plan"; Boston's `sun.cool` and darkness tolerance | met | the two goldens' recordings run again with the weight set: every flag and warning of the heat and of the dark is as without it, and the sheet says the sun has a weight. After dark the weight flags nothing: there is neither sun nor shade. `tests/golden/test_sun_seekers.py`; on a stretch half in shade, `test_scorer_heat.py` |
 

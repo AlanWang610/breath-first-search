@@ -381,6 +381,15 @@ def step_layers(ctx: BuildContext) -> StepRecord:
         counts["tidal_areas"] = tidal.total
         ctx.log(f"  tidal areas: {tidal.line()}")
 
+    if (ctx.wants("osm") or ctx.wants("water_areas")) and (
+        ctx.spec.osm_extract and ctx.spec.osm_extract.exists()
+    ):
+        from longrun.core.data.water_areas import load_water_areas
+
+        water = load_water_areas(ctx.spec.osm_extract, ctx.connection, region=ctx.spec.name)
+        counts["water_areas"] = water.total
+        ctx.log(f"  open water: {water.line()}")
+
     year = newest_tiger_year(datetime.now(UTC).year) if "tiger" in ctx.refresh else str(TIGER_YEAR)
 
     def touched() -> list[str]:

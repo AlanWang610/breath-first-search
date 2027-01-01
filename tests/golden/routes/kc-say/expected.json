@@ -610,7 +610,7 @@
     "status": "complete",
     "trade_offs": []
   },
-  "measurements_sha256": "073a49ff2f475d3876329e688cdff5ec186992eeebf7fa0cf8976ff576d0a6bf",
+  "measurements_sha256": "cfde69e45b31be925409b7ffc7569cfe30bcd122c512e2119c8485b305ac8732",
   "pacing": {
     "duration_s": 1611.2,
     "finish": "2026-12-19T08:26:51"
@@ -1050,7 +1050,8 @@
         "dark_fraction": 0.0,
         "gap_threshold_m": 3000.0,
         "longest_gap_by_carrier": "AT&T 0.0 km; T-Mobile 0.0 km; UScellular 3.9 km; Verizon 0.0 km",
-        "longest_gap_m": 0.0
+        "longest_gap_m": 0.0,
+        "one_carrier_gap_m": 0.0
       },
       "waypoints": {},
       "worst": []

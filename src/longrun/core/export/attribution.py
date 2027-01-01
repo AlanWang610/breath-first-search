@@ -530,6 +530,7 @@ def _layer_sources() -> dict[str, str]:
 DERIVED_SOURCES: dict[str, str] = {
     "way_matching": "osm",
     "tidal_areas": "osm",
+    "water_areas": "osm",
     "dem": "3dep",
     "elevation": "3dep",
     "canopy_raster": "canopy",

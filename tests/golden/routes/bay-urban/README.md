@@ -80,6 +80,10 @@ unknown, which are the same fact seen twice. That figure now reaches the coverag
 on every run. Until this fixture existed it was recorded only below 50%, so a route like
 this one said nothing at all — a cliff no reader could see.
 
+**It is in the bay for 697 m.** The line is straight between six points, and from km 0.1 to 1.2 it goes
+from pier to pier over the water. The first person to rate the route saw that on a photograph. The
+sheet says so since ADR 0157, from `water_areas.geojson`, cut from the extract of 2026-12-24.
+
 ## Fixture extent
 
 The rasters and the buildings cover the route bounding box plus **990 m** on every side —

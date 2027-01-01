@@ -90,7 +90,8 @@ water gap in minutes and in metres, the farthest point from a way out, and unlit
 the dark — what a runner's `no` is usually about. Every one of the eight is already in every
 golden's `expected.json`, which is what makes a bound on it re-checkable. The list and the
 rule live in `core.labels.bounds`, shared by the suite and by the door a person writes
-through, so a label accepted when it was written is refused by neither.
+through, so a label accepted when it was written is refused by neither. ([ADR 0157](0157-what-the-first-ratings-found.md) adds
+two, for phone signal.)
 
 **4. A bound on a metric its route has no value for is refused.** It used to be skipped,
 which is the silent never-ran bound `BOUND_NAMES` exists to prevent, arriving by a second

@@ -51,6 +51,8 @@ MEASURED: dict[str, Any] = {
     "max_water_gap_m": 2000.0,
     "worst_exit_m": 300.0,
     "unlit_dark_m": 0.0,
+    "no_signal_m": 0.0,
+    "one_carrier_gap_m": 400.0,
     "residual_flags": 2,
 }
 
@@ -112,6 +114,16 @@ def test_the_digest_reading_matches_what_the_golden_records() -> None:
     # No golden plan has a detour ratio: `repair` never routes, and a golden's router is
     # a port nothing listens on.
     assert phoenix["detour_ratio"] is None and boston["detour_ratio"] is None
+
+
+def test_a_no_for_want_of_signal_can_say_so_with_a_number() -> None:
+    """A runner said no to the Ozarks loop because a phone had no signal. Somebody's phone always
+    had some there, so the one number a bound could have read was 0 on that route too."""
+    ozarks = measured_from_digest(_digest("ozarks-thin"))
+    assert (ozarks["no_signal_m"], ozarks["one_carrier_gap_m"]) == (0.0, 10395.3)
+    no = {"would_run": "no", "bounds": {"one_carrier_gap_m_max": 3000}}
+    assert _check(measured=ozarks, **no) == []
+    assert _check(measured=measured_from_digest(_digest("boston-winter")), **no) != []
 
 
 def test_a_scorer_with_no_summary_leaves_its_metric_unmeasured_rather_than_zero() -> None:

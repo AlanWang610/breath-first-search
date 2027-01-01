@@ -1,4 +1,4 @@
-"""A line that goes through buildings is said to on every surface that takes a line (ADR 0124).
+"""A line through buildings or over water is said on every surface that takes one (ADR 0124, 0157).
 
 The rule itself is in `test_matching.py`. This is that `repair`, `refresh`, `edit choose` and MCP's
 `gpx_verify` ask it, over a town whose streets the line crosses and never follows.
@@ -139,3 +139,28 @@ def test_mcp_says_so_beside_the_checks_that_pass(
     given = _line(tmp_path / "through.gpx", *((x, 60) for x in range(0, 785, 20)))
     said = tools["gpx_verify"](gpx_path=str(given), date=DAY)
     assert [each for each in said["unverified"] if each.startswith(SAID)]
+
+
+def test_a_line_over_water_is_said_in_the_same_places(
+    town: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 0157. Its points are near streets here, so that no check fails on them."""
+    pond = [box(*_at(560, 45), *_at(700, 75))]
+    gpd.GeoDataFrame({"kind": ["inland"]}, geometry=pond, crs=4326).to_file(
+        town / "water_areas.geojson", driver="GeoJSON"
+    )
+    wet = "This line is in the water for 140 m"
+    given = _line(tmp_path / "through.gpx", *((x, 60) for x in range(0, 785, 20)))
+    path = _repaired(town, given, tmp_path / "out")
+    assert not _failed(_plan(path)) & {2, 3}
+    [said] = [text for text in _plan(path).warnings if text.startswith(wet)]
+    assert "at km 0.6 to 0.7." in said
+    _run("refresh", str(path), "--fixtures", str(town))
+    assert said in _plan(path).warnings
+
+    pytest.importorskip("mcp.server.mcpserver", reason="the `tools` extra is not installed")
+    from longrun.tools.server import build_server
+
+    monkeypatch.setenv("LONGRUN_FIXTURES", str(town))
+    tools: dict[str, Any] = {t.name: t.fn for t in build_server()._tool_manager.list_tools()}
+    assert said in tools["gpx_verify"](gpx_path=str(given), date=DAY)["unverified"]
