@@ -1,0 +1,15 @@
+# Whether a runner would run this route, and what in the numbers says so.
+#
+# Written by `longrun label publish` from the labeler's own ledger (ADR 0048). A person
+# judged this route; to change the label, judge it again and publish, rather than editing
+# this file - a hand edit here is a label nobody gave.
+#
+# `would_run` is quoted because YAML 1.1 reads a bare yes/no as a boolean.
+
+golden: ozarks-thin
+would_run: 'no'
+by: human
+labeler: alan
+labelled_on: '2027-01-01'
+reason: water isn't an issue, elevation is fine, but no signal is problematic
+gap: No number given. The reason says why.

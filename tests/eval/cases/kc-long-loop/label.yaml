@@ -1,0 +1,24 @@
+# Whether a runner would run this route, and what in the numbers says so.
+#
+# Written by `longrun label publish` from the labeler's own ledger (ADR 0048). A person
+# judged this route; to change the label, judge it again and publish, rather than editing
+# this file - a hand edit here is a label nobody gave.
+#
+# `would_run` is quoted because YAML 1.1 reads a bare yes/no as a boolean.
+
+golden: kc-long-loop
+would_run: 'yes'
+by: human
+labeler: alan
+labelled_on: '2027-01-01'
+reason: only route to do this with, seems reasonably populated and with resources
+bounds:
+  fraction_lts3_plus_max: 0.007
+  lts4_count_max: 0.0
+  hard_flags_max: 1.0
+  unlit_dark_m_max: 0.0
+  max_dry_gap_min_max: 91.0
+  worst_exit_m_max: 127.0
+  unpaved_fraction_max: 0.0
+  gain_m_max: 287.0
+  length_m_max: 24884.0
