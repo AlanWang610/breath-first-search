@@ -222,13 +222,27 @@ def test_a_verdict_is_recorded_with_who_how_and_what_was_shown(ledger: Ledger) -
     assert kept.read_text(encoding="utf-8") == plan_json
 
 
-def test_recording_says_what_it_would_replace_in_tests_eval(ledger: Ledger) -> None:
-    """synthetic-hazards holds a `by: synthetic` label; a person's answer replaces it on
-    publish, and they are told so rather than finding out from the diff."""
-    result = _verdict()
+@pytest.mark.parametrize(
+    ("author", "said"),
+    [
+        ("synthetic", ["holds a synthetic label", "Yours agrees"]),
+        ("human", ["already holds a human label", "publish replaces it"]),
+    ],
+)
+def test_recording_says_what_it_would_replace_in_tests_eval(
+    ledger: Ledger, tmp_path: Path, author: str, said: list[str]
+) -> None:
+    """A person's answer replaces the label a case holds on publish, and they are told so
+    rather than finding out from the diff. The case is the test's own: who wrote the ones in
+    `tests/eval` changes whenever somebody publishes."""
+    case = tmp_path / "cases" / GOLDEN
+    case.mkdir(parents=True)
+    (case / "label.yaml").write_text(f'would_run: "no"\nby: {author}\n', encoding="utf-8")
 
-    assert "holds a synthetic label" in result.output
-    assert "Yours agrees" in result.output
+    result = _verdict("--cases", str(tmp_path / "cases"))
+
+    for words in said:
+        assert words in result.output
 
 
 def test_a_stored_plan_with_no_golden_stays_in_the_ledger(ledger: Ledger) -> None:

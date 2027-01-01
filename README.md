@@ -97,10 +97,10 @@ length and dangerous places changed (ADR 0097).
 What is **not** here, stated because a status line that only lists successes is the same
 failure in a new costume:
 
-- **No eval verdict is a person's yet.** Every eval label is `by: claude` or `synthetic`; the
-  suite prints the count of human labels on every run, and it is 0 of 5 (ADR 0022). Three more
-  cases - `boston-winter`, `ozarks-thin`, `kc-long-loop` - ask their question and have no label at
-  all: they wait for a person (`longrun label status` names them).
+- **The eval verdicts are one person's, and from the sheet.** All eight labels are `by: human`
+  since 1 January 2027, and the suite prints the count on every run (ADR 0022). One runner read a
+  map and a sheet; nobody has run the routes. The three that say `no` give a reason and no number,
+  so the suite counts them and cannot check them.
   Preference pairs are a person's: 50 judged by one runner are in `tests/eval/pairs/` (ADR
   0049, 0050), and a fit on them beats neutral held out. The shipped custom model is still
   neutral (ADR 0021); a runner's plans are drawn with their own fit only after they save it

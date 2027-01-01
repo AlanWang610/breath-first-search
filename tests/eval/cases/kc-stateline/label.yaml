@@ -1,18 +1,24 @@
 # Whether a runner would run this route, and what in the numbers says so.
 #
-# `by` is required and is not decoration: a label this project wrote about its own
-# output is not the same claim as one a runner made (ADR 0022).
+# Written by `longrun label publish` from the labeler's own ledger (ADR 0048). A person
+# judged this route; to change the label, judge it again and publish, rather than editing
+# this file - a hand edit here is a label nobody gave.
 #
-# `would_run` is quoted because YAML 1.1 reads a bare yes/no as a boolean, and an
-# unquoted `no` would arrive as False and match none of the three legal values.
+# `would_run` is quoted because YAML 1.1 reads a bare yes/no as a boolean.
 
 golden: kc-stateline
-would_run: "yes"
-by: claude
-reason: >-
-  1.8% at LTS 3 or worse over 3.2 km, one LTS 4 segment. The route exists to cross a state
-  line, not to be pleasant, and it is still a route a runner would run.
-
+would_run: 'yes'
+by: human
+labeler: alan
+labelled_on: '2027-01-01'
+reason: looks like a normal road in a suburban area, don't have many other choices
 bounds:
-  fraction_lts3_plus_max: 0.1
-  lts4_count_max: 2
+  fraction_lts3_plus_max: 0.02
+  lts4_count_max: 0.0
+  hard_flags_max: 3.0
+  unlit_dark_m_max: 0.0
+  max_dry_gap_min_max: 12.0
+  worst_exit_m_max: 65.0
+  unpaved_fraction_max: 0.0
+  gain_m_max: 37.0
+  length_m_max: 3515.0

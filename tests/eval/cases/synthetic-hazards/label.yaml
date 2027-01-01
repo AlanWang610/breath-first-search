@@ -1,23 +1,15 @@
 # Whether a runner would run this route, and what in the numbers says so.
 #
-# `by` is required and is not decoration: a label this project wrote about its own
-# output is not the same claim as one a runner made (ADR 0022).
+# Written by `longrun label publish` from the labeler's own ledger (ADR 0048). A person
+# judged this route; to change the label, judge it again and publish, rather than editing
+# this file - a hand edit here is a label nobody gave.
 #
-# `would_run` is quoted because YAML 1.1 reads a bare yes/no as a boolean, and an
-# unquoted `no` would arrive as False and match none of the three legal values.
+# `would_run` is quoted because YAML 1.1 reads a bare yes/no as a boolean.
 
 golden: synthetic-hazards
-would_run: "no"
-by: synthetic
-reason: >-
-  Built to be bad and known to be bad by construction: 395 m of motorway, an unsignalized
-  60 kph primary crossing, 791 m of gravel. 20% of its length at LTS 3 or worse and four
-  LTS 4 segments. The one case in this directory whose answer needs no judgement at all,
-  which is what makes it the control.
-
-bounds:
-  # Bounds are always the *acceptable* envelope, never a description of what is
-  # wrong. A route labelled "no" is one that breaches them, and stating it the other
-  # way round made the breach test pass vacuously - which is how this was found.
-  fraction_lts3_plus_max: 0.15
-  lts4_count_max: 2
+would_run: 'no'
+by: human
+labeler: alan
+labelled_on: '2027-01-01'
+reason: motorway is obviously not ideal to run on, and speed is too fast
+gap: No number given. The reason says why.

@@ -45,8 +45,6 @@ runs below, or by a command, a test or a file. A state says what *this* tree doe
 
 | What | Why it matters | Where |
 |---|---|---|
-| Rate `boston-winter`, `ozarks-thin`, `kc-long-loop` | no label in `tests/eval` is a person's (11) | `longrun label show --golden NAME`, then `label verdict` |
-| Look at the five labels written by `claude` or `synthetic` | they are no ground truth | the same |
 | Decide on a fit of your 50 pairs | until it is saved every plan is drawn neutral (7.1) | `longrun tune`, then `--save` |
 | `ANTHROPIC_API_KEY` | item 1 above: nothing that needs a model has run live | environment |
 | `LONGRUN_MASSDOT_API_KEY` | every closure source Boston has (counted in section 13) | https://api-app.massdot-swzm.com/ |
@@ -342,7 +340,7 @@ scorer answers with its measurements, its flags and a `worst` list of at most fi
 |---|---|---|
 | Goldens through the CLI, no model | met | ten of them |
 | Adapter contract tests on recordings | met | `tests/contract` |
-| "Would you run this" labels | person | `tests/eval/cases` has five labels, none by a person, and three cases that ask and wait: `boston-winter`, `ozarks-thin`, `kc-long-loop`. 50 pairs, a person's, are in `tests/eval/pairs` |
+| "Would you run this" labels | met | `tests/eval/cases` has eight labels, all one person's since 1 January 2027: four `yes`, three `no`, one `unsure`. They were judged from the sheet and the map, not by running. 50 pairs, a person's, are in `tests/eval/pairs` |
 | Boston, Phoenix, Ozarks, Kansas City state line, Bay Area | met | a golden each, and LIVE in each and in Portland |
 | Phoenix "verifies a `sun.hot > 0` user still gets a sane plan"; Boston's `sun.cool` and darkness tolerance | met | the two goldens' recordings run again with the weight set: every flag and warning of the heat and of the dark is as without it, and the sheet says the sun has a weight. After dark the weight flags nothing: there is neither sun nor shade. `tests/golden/test_sun_seekers.py`; on a stretch half in shade, `test_scorer_heat.py` |
 

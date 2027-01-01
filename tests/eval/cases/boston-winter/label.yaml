@@ -1,0 +1,23 @@
+# Whether a runner would run this route, and what in the numbers says so.
+#
+# Written by `longrun label publish` from the labeler's own ledger (ADR 0048). A person
+# judged this route; to change the label, judge it again and publish, rather than editing
+# this file - a hand edit here is a label nobody gave.
+#
+# `would_run` is quoted because YAML 1.1 reads a bare yes/no as a boolean.
+
+golden: boston-winter
+would_run: 'yes'
+by: human
+labeler: alan
+labelled_on: '2027-01-01'
+reason: the path is lit well, and the trunk road does have a sidewalk, this is is incorrect
+bounds:
+  fraction_lts3_plus_max: 0.003
+  lts4_count_max: 1.0
+  hard_flags_max: 1.0
+  unlit_dark_m_max: 311.0
+  worst_exit_m_max: 194.0
+  unpaved_fraction_max: 0.0
+  gain_m_max: 0.0
+  length_m_max: 2703.0

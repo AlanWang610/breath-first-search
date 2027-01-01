@@ -21,8 +21,9 @@ has tested nothing. So:
 | `synthetic` | A route built to have a known answer | no |
 
 `test_the_suite_reports_how_many_labels_a_person_wrote` prints the count on every run. It
-was **zero** from M6 to M23. Until it is not, this suite is a regression detector and not a
-measure of quality, and `docs/tuning.md` says the same thing about the fitted parameters.
+was **zero** from M6 until 1 January 2027, when one runner rated all eight cases. Eight answers
+from one person say what that person would run. They are not yet a measure of quality for anybody
+else, and `docs/tuning.md` says the same thing about the fitted parameters.
 
 **A `human` label arrives only through `longrun label`** (ADR 0048): recorded in the runner's
 own ledger at `~/.longrun/labels/`, then written here by `longrun label publish`, whose diff
@@ -60,9 +61,10 @@ then a number says why and property 1 should be checking it.
 
 `cases/<name>/case.yaml` is a route somebody should rate and nobody has: a question, what to weigh, and
 bounds that hold its numbers still. It carries no answer and no author, and a test refuses one that
-does. Three wait now:
+does. None waits now. These three did, and were rated on 1 January 2027; the question stays beside the
+answer:
 
-| Case | What only a person can say |
+| Case | What only a person could say |
 |---|---|
 | `boston-winter` | whether the river path in the dark is a run you would do |
 | `ozarks-thin` | whether a sheet that knows this little is enough to go on |
